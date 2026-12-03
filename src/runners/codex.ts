@@ -8,6 +8,7 @@
 // the branch after the run (run.ts). The rules ride at the head of the
 // prompt, read from stdin: Codex takes no appended system prompt.
 import { type ClaudeResult, type ClaudeRun, rules, type Spawn, spawnClaude } from "../claude";
+import { runEnv } from "../launchers";
 import { modelArgs } from "../models";
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -122,8 +123,10 @@ export function describeCodexEvent(line: string): string | null {
 export async function runCodex(o: ClaudeRun, spawn: Spawn = spawnClaude): Promise<ClaudeResult> {
   let failure: string | null = null;
   let finished = false;
+  const env = runEnv(o.bin);
   const done = await spawn(codexArgs(o), {
     cwd: o.cwd,
+    ...(env ? { env } : {}),
     stdin: codexPrompt(o),
     timeoutMs: o.timeoutMs,
     ...(o.signal ? { signal: o.signal } : {}),

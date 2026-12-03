@@ -9,6 +9,7 @@ import { appRunsIt } from "./daemon";
 import { linuxChecks } from "./doctor-linux";
 import type { Exec } from "./exec";
 import type { AppAgent } from "./launchd";
+import { SIGN_IN, toolSignedIn } from "./tool-signin";
 import { programOf, TOOL_NAMES, toolInstalled } from "./tools";
 import { someOf, tildify } from "./ui";
 
@@ -107,6 +108,19 @@ export async function machineChecks(run: Exec, probe: Probe): Promise<Check[]> {
           fix: "Install Claude Code: https://claude.com/claude-code",
         },
   );
+  // A tool whose login expired fails every run in a second (tool-signin.ts).
+  for (const tool of tools) {
+    const signedIn = await toolSignedIn(run, tool);
+    if (signedIn === true) checks.push({ level: "ok", what: `${TOOL_NAMES[tool]}, signed in` });
+    if (signedIn === false) {
+      checks.push({
+        level: "warn",
+        what: TOOL_NAMES[tool],
+        detail: "Not signed in: its runs fail until it is.",
+        fix: SIGN_IN[tool],
+      });
+    }
+  }
   checks.push(
     (await has(run, "herdr"))
       ? { level: "info", what: "herdr", detail: "Runs can open as tabs: wakectl mode herdr" }

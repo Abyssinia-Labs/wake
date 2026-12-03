@@ -27,7 +27,9 @@ that support Wake, are at [wakectl.dev](https://wakectl.dev).
 
 macOS or Linux, [Bun](https://bun.sh) 1.3.3 or later, git, and at least
 one of Claude Code (`claude`), Codex (`codex`) or Cursor (`cursor-agent`),
-signed in to the app's MCP server. `gh` for pull requests. On Linux, also
+signed in (`wakectl doctor` says if one isn't, and a run whose tool is
+signed out fails at once with the command that signs it in) and signed in
+to the app's MCP server. `gh` for pull requests. On Linux, also
 `bubblewrap` and `socat` for Claude Code's sandbox, and a systemd user
 session (`loginctl enable-linger $USER` keeps Wake running after you log
 out); `wakectl doctor` checks each.
@@ -233,8 +235,10 @@ folder and your toolchains (`~/.bun`, `~/.cargo`, `~/.gitconfig` and the
 like). Nothing but Wake's own run tools runs outside the sandbox:
 `wakectl push` pushes the run's branch, `wakectl fetch` fetches origin, and
 `wakectl gh` runs a short list of gh's pull request, issue and run commands
-for the run's repository alone, with a body as text, from a file in the
-worktree's top folder, or from a quoted here-document. They work only
+for the run's repository alone, with a body as text or from a file in the
+worktree's top folder. A run's `wakectl` is the listener's own: launchers
+for it come first on the run's PATH, from Wake's folder, which no run may
+write, so an older `wakectl` elsewhere on your PATH never answers. They work only
 inside a run's worktree, load nothing the branch ships, turn the clone's
 git hooks off, and refuse when the run changed the git settings a push
 obeys. A Claude Code run's every shell line passes Wake's check first

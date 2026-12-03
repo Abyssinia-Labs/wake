@@ -33,13 +33,20 @@ export async function hook(kind: string | undefined): Promise<void> {
 export type HookCommand = { command: string; args: string[] };
 
 /**
- * The hook as a program and its arguments, so no shell reads it: this Wake,
- * by its own path, with no bunfig or .env from the worktree.
+ * This Wake as a program and the arguments that start it, by its own path,
+ * with no bunfig or .env from the worktree: the hook, and the launchers a
+ * run's `wakectl` finds first (launchers.ts).
  */
-export function hookCommand(exe: string = process.execPath, main: string = Bun.main): HookCommand {
+export function selfCommand(exe: string = process.execPath, main: string = Bun.main): HookCommand {
   // A compiled wakectl is its own program; otherwise Bun runs this file.
   const compiled = main.startsWith("/$bunfs/") || main.startsWith("B:/~BUN/");
   return compiled
-    ? { command: exe, args: ["hook", "bash"] }
-    : { command: exe, args: ["--config=/dev/null", "--no-env-file", main, "hook", "bash"] };
+    ? { command: exe, args: [] }
+    : { command: exe, args: ["--config=/dev/null", "--no-env-file", main] };
+}
+
+/** The hook as a program and its arguments, so no shell reads it. */
+export function hookCommand(exe: string = process.execPath, main: string = Bun.main): HookCommand {
+  const self = selfCommand(exe, main);
+  return { command: self.command, args: [...self.args, "hook", "bash"] };
 }

@@ -14,6 +14,7 @@ import { Shareable } from "../errors";
 import type { Exec } from "../exec";
 import { gitOk } from "../exec";
 import { cursorPermissions } from "../fence";
+import { runEnv } from "../launchers";
 import { modelArgs } from "../models";
 import { excludeFromGit } from "../worktree";
 import { requireCursorSignIn } from "./cursor-signin";
@@ -132,8 +133,10 @@ export async function runCursor(
   let session = false;
   const approve = !(await branchListsMcps(o.cwd));
   if (!approve) o.onEvent?.("the branch lists its own MCP servers; none are approved for this run");
+  const env = runEnv(o.bin);
   const done = await spawn(cursorArgs(o, approve), {
     cwd: o.cwd,
+    ...(env ? { env } : {}),
     stdin: "",
     timeoutMs: o.timeoutMs,
     ...(o.signal ? { signal: o.signal } : {}),

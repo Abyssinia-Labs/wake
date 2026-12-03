@@ -6,6 +6,7 @@ import type { PermissionMode } from "./config";
 import type { AgentTool } from "./contract";
 import { claudeSettings } from "./fence";
 import type { Waiting } from "./herdr-waiting";
+import { runEnv } from "./launchers";
 import { modelArgs, type ToolModel } from "./models";
 import { TOOL_NAMES } from "./tools";
 
@@ -24,6 +25,8 @@ export type ClaudeRun = {
   writeDenials?: string[];
   /** How the person's Claude Code signs in, from their own settings (claude-user.ts). */
   signIn?: Record<string, unknown>;
+  /** The folder of this Wake's launchers, first on the run's PATH (launchers.ts). */
+  bin?: string;
   /** The default branch when the run has a repository; absent for a room. */
   defaultBranch?: string;
   /** The run's own branch, the one it may push (fence.ts). */
@@ -170,6 +173,8 @@ export type Spawn = (
     onLine: (line: string) => void;
     /** Ends the tool when aborted; run.ts then reports the run as stopped. */
     signal?: AbortSignal;
+    /** The tool's environment; the listener's when absent. */
+    env?: NodeJS.ProcessEnv;
   },
 ) => Promise<{ code: number; timedOut: boolean }>;
 
@@ -192,6 +197,7 @@ async function eachLine(
 export const spawnClaude: Spawn = async (args, o) => {
   const proc = Bun.spawn(args, {
     cwd: o.cwd,
+    ...(o.env ? { env: o.env } : {}),
     stdin: new Blob([o.stdin]),
     stdout: "pipe",
     // Into the listener's log, where a failed run is diagnosed.
@@ -213,8 +219,10 @@ export const spawnClaude: Spawn = async (args, o) => {
 
 export async function runClaude(o: ClaudeRun, spawn: Spawn = spawnClaude): Promise<ClaudeResult> {
   let result: Record<string, unknown> | null = null;
+  const env = runEnv(o.bin);
   const done = await spawn(claudeArgs(o), {
     cwd: o.cwd,
+    ...(env ? { env } : {}),
     stdin: o.prompt,
     timeoutMs: o.timeoutMs,
     ...(o.signal ? { signal: o.signal } : {}),

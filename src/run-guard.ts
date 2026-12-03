@@ -6,9 +6,11 @@ import { readdir, realpath } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { readSignIn } from "./claude-user";
+import type { HookCommand } from "./commands/hook";
 import type { PairedApp } from "./config";
 import type { AgentTool } from "./contract";
 import type { Exec } from "./exec";
+import { writeLaunchers } from "./launchers";
 import { messageOf } from "./log";
 import { mcpOwner } from "./mcp-owner";
 import { readDenials, TOOLCHAINS } from "./read-fence";
@@ -29,6 +31,8 @@ export type Guarded = {
   elsewhere?: string;
   /** How the person's Claude Code signs in (claude-user.ts). */
   signIn?: Record<string, unknown>;
+  /** The folder of this Wake's launchers, first on the run's PATH (launchers.ts). */
+  bin?: string;
 };
 
 export type GuardInput = {
@@ -76,7 +80,11 @@ async function linkedTools(home: string): Promise<string[]> {
   return found;
 }
 
-export function realGuard(fences: string, home: string = userInfo().homedir): Guard {
+export function realGuard(
+  fences: string,
+  home: string = userInfo().homedir,
+  self?: HookCommand,
+): Guard {
   return async (o) => {
     const owner = await mcpOwner(o.tool, o.app.mcpServer ?? o.app.app, o.app.domain);
     const cwd = await real(o.cwd);
@@ -129,6 +137,8 @@ export function realGuard(fences: string, home: string = userInfo().homedir): Gu
       ...(o.tool === "claude" ? { signIn: await readSignIn(home) } : {}),
       mcpRefused: !owner.ok,
       ...(owner.ok ? {} : { elsewhere: owner.elsewhere }),
+      // Beside the fence records, where no run may write.
+      bin: await writeLaunchers(join(dirname(fences), "bin"), self),
     };
   };
 }

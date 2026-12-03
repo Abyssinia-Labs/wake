@@ -15,6 +15,7 @@
 // The deny list is a guardrail, not a wall; branch protection is the wall.
 import type { ClaudeRun } from "./claude";
 import { type HookCommand, hookCommand } from "./commands/hook";
+import { firstOnPath } from "./launchers";
 
 /** The person's other credentials: never read by a run, by any tool. */
 export const SECRETS = [
@@ -121,9 +122,14 @@ export function claudeSettings(
   o: ClaudeRun,
   hook: HookCommand = hookCommand(),
 ): Record<string, unknown> {
+  const signIn = o.signIn ?? {};
+  const env = (signIn.env ?? {}) as Record<string, unknown>;
+  const path = typeof env.PATH === "string" ? env.PATH : process.env.PATH;
   return {
     // How the person signs in, and nothing else of theirs (claude-user.ts).
-    ...(o.signIn ?? {}),
+    ...signIn,
+    // The run's `wakectl` is this Wake, in headless runs and herdr tabs alike (launchers.ts).
+    ...(o.bin ? { env: { ...env, PATH: firstOnPath(o.bin, path) } } : {}),
     // Every shell line passes Wake's check first: a run tool's line runs
     // outside the sandbox, shell and all (run-line.ts; the PR 68 review).
     hooks: {

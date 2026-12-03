@@ -35,6 +35,7 @@ import { runName, runTitle } from "./run-name";
 import { runCodex } from "./runners/codex";
 import { runCursor } from "./runners/cursor";
 import { STOPPED } from "./stop";
+import { SIGN_IN, signedOutReason, toolSignedIn } from "./tool-signin";
 import { toolOf } from "./tools";
 import { isMade, prepareWorktree, worktreeRoot } from "./worktree";
 
@@ -63,6 +64,8 @@ export type RunDeps = {
   madeBranches?: () => Promise<string[]>;
   /** Pushes a Codex run's branch after it ends, saying what it did (run-tools.ts). */
   pushAfter?: (cwd: string) => Promise<string | null>;
+  /** Whether the tool is signed in; null when it doesn't say (tool-signin.ts). */
+  signedIn?: (tool: AgentTool) => Promise<boolean | null>;
 };
 
 export const realDeps = (exec: Exec, fences: string = paths().fences): RunDeps => ({
@@ -70,6 +73,7 @@ export const realDeps = (exec: Exec, fences: string = paths().fences): RunDeps =
   guard: realGuard(fences),
   pushAfter: (cwd) => pushAfterRun(exec, fences, cwd),
   herdrUp: () => herdrRunning(exec),
+  signedIn: (tool) => toolSignedIn(exec, tool),
   claude: async (run, how) => {
     if (how.mode === "herdr") return await runInHerdr({ ...run, ref: how.ref }, exec);
     // The tool that paired the agent runs it (GAT-68): Claude Code, Codex or Cursor.
@@ -178,6 +182,11 @@ async function runOne(
   let defaultBranch: string | undefined;
   let clone = "";
   const tool = toolOf(app) ?? "claude";
+  // Before anything is made: a signed-out tool would fail in a second, unexplained.
+  if ((await o.deps.signedIn?.(tool)) === false) {
+    o.onEvent?.(`${tool} isn't signed in: ${SIGN_IN[tool]}`);
+    return { id: summons.id, outcome: "failed", reason: signedOutReason(tool) };
+  }
 
   if (summons.repo && summons.branch) {
     if (!repoApproved(o.config, app.domain, summons.repo)) {
@@ -296,6 +305,7 @@ async function runOne(
         ...(guarded.readDenials.length > 0 ? { readDenials: guarded.readDenials } : {}),
         ...(guarded.writeDenials.length > 0 ? { writeDenials: guarded.writeDenials } : {}),
         ...(guarded.signIn ? { signIn: guarded.signIn } : {}),
+        ...(guarded.bin ? { bin: guarded.bin } : {}),
         defaultBranch,
         ...(summons.branch ? { branch: summons.branch } : {}),
         extraAllowedTools: o.config.extraAllowedTools,

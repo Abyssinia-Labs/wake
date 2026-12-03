@@ -59,6 +59,19 @@ function deps(seen: ClaudeRun[], ok = true): RunDeps {
 }
 
 describe("runSummons", () => {
+  test("a tool that isn't signed in fails the run plainly, before anything is made", async () => {
+    const seen: ClaudeRun[] = [];
+    const outcome = await runSummons(page, { prompt: "Read the thread." }, app, {
+      config: defaults(),
+      paths: p,
+      deps: { ...deps(seen), signedIn: async () => false },
+      onStart: () => undefined,
+    });
+    expect(outcome.outcome).toBe("failed");
+    expect(outcome.reason).toContain("claude auth login");
+    expect(seen).toEqual([]);
+  });
+
   test("a summons with no repository runs in the app's room with its tools only", async () => {
     const seen: ClaudeRun[] = [];
     const started: string[] = [];

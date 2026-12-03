@@ -46,6 +46,23 @@ test("a ready machine passes; gh signed out is a warning with its fix", async ()
   expect(checks.some((check) => check.what === "Agents: Claude Code")).toBe(true);
 });
 
+test("a tool that isn't signed in is a warning with the command that signs it in", async () => {
+  const base = machine(["git", "gh", "claude", "codex"]);
+  const signedOut: Exec = async (cmd, o) => {
+    if (cmd[0] === "claude") return { code: 1, stdout: '{"loggedIn":false}', stderr: "" };
+    if (cmd[0] === "codex") return { code: 0, stdout: "Logged in using ChatGPT", stderr: "" };
+    return await base(cmd, o);
+  };
+  const checks = await machineChecks(signedOut, probe());
+  expect(checks.find((check) => check.what === "Claude Code")).toEqual({
+    level: "warn",
+    what: "Claude Code",
+    detail: "Not signed in: its runs fail until it is.",
+    fix: "claude auth login",
+  });
+  expect(checks.some((check) => check.what === "Codex, signed in")).toBe(true);
+});
+
 test("a listener an app runs is installed: running, or said not to be", () => {
   const app = { app: "com.example.listener" };
   const running = wakeChecks(defaults(), probe({ exists: () => false, appAgent: app }));

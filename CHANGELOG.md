@@ -66,6 +66,12 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
 
 ### Fixed
 
+- **A run's `wakectl` is always the listener's own.** An older `wakectl` earlier on your PATH,
+  such as one `bun add -g` left, answered a run's `wakectl push` and had no `push`. Wake now puts
+  launchers for itself first on each run's PATH.
+- **A signed-out agent tool is said plainly.** `wakectl doctor` warns when Claude Code, Codex or
+  Cursor isn't signed in, with the command that signs it in, and a run whose tool is signed out
+  fails at once and tells the app that, rather than failing a second in with no reason.
 - **`wakectl check` says when an app's rate limit stopped it.** A 429 reads as "rate-limited,
   run it again in a few minutes", not as a wrong answer.
 - **A run longer than a day keeps its claim.** Wake tells the app again every four hours that a

@@ -18,8 +18,12 @@ async function errorOf(res: Response): Promise<string | undefined> {
   }
 }
 
+/** A 429 is the app's rate limit (wake/v1, "Rate limits"), not a wrong answer: say so. */
+export const RATE_LIMITED =
+  "rate-limited (429): the app limits tries from one address; run wakectl check again in a few minutes";
+
 const answered = (status: number, code?: string): string =>
-  `answered ${status}${code ? ` ${code}` : ""}`;
+  status === 429 ? RATE_LIMITED : `answered ${status}${code ? ` ${code}` : ""}`;
 
 export async function expectStatus(
   what: string,

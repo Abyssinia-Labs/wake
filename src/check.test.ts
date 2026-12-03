@@ -24,3 +24,17 @@ test("discovery that points at plain http elsewhere fails", async () => {
   const [first] = await checkApp("app.example.com", fetcher);
   expect(first?.ok).toBe(false);
 });
+
+// The server's review: pair, watch and forget now answer 429 past a rate
+// limit, which check reported as a wrong answer.
+test("a 429 reads as the app's rate limit, not a wrong answer", async () => {
+  const { expectStatus } = await import("./commands/check-probe");
+  const probe = await expectStatus(
+    "Pair refuses a body of the wrong shape: 400 invalid_body",
+    async () => new Response(JSON.stringify({ error: "rate_limited" }), { status: 429 }),
+    400,
+    "invalid_body",
+  );
+  expect(probe.ok).toBe(false);
+  expect(probe.detail).toContain("rate-limited (429)");
+});

@@ -18,7 +18,7 @@ import { messageOf, say } from "../log";
 import { keychain } from "../secrets";
 import { bold, dim, mark } from "../ui";
 import { httpProbes } from "./check-http";
-import { expectStatus, expectUnpaired, NOBODY, type Probe } from "./check-probe";
+import { expectStatus, expectUnpaired, NOBODY, type Probe, RATE_LIMITED } from "./check-probe";
 import { watchProbes } from "./check-watch";
 
 export type { Probe };
@@ -49,7 +49,12 @@ export async function checkApp(
     probes.push({
       what: "Pair refuses a code nobody issued: 400 code_invalid",
       ok,
-      ...(ok ? {} : { detail: messageOf(error) }),
+      ...(ok
+        ? {}
+        : {
+            detail:
+              error instanceof HttpError && error.status === 429 ? RATE_LIMITED : messageOf(error),
+          }),
     });
   }
   const route = (path: string, init: RequestInit) => () =>

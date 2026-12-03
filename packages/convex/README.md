@@ -113,10 +113,36 @@ and it is served for you.
 
 ```ts
 import { pairCommand, Wake } from "@abyssinia-labs/wake-convex";
-import { components } from "./_generated/api";
+import { components, internal } from "./_generated/api";
 
-const wake = new Wake(components.wake, { app: "acme" });
+const wake = new Wake(components.wake, { app: "acme", onEnded: internal.tasks.onWakeEnded });
 ```
+
+**`onEnded`: keep your own record in step.** A summons ends in many ways,
+some of them on its own: a run's finish, your `settle`, the owner's no, a
+deadline or a lease, a forgotten place, a revoke. If you keep your own row
+for it (a task with a "live" flag), give `onEnded` a mutation of yours; it
+runs in the same transaction as every end, so your row never stays live
+after ours ended:
+
+```ts
+import { endedArgs } from "@abyssinia-labs/wake-convex";
+
+export const onWakeEnded = internalMutation({
+  args: endedArgs, // { id, subject, agent, state, reason? }
+  handler: async (ctx, ended) => {
+    // e.g. clear the task for `ended.subject`
+  },
+});
+```
+
+It is kept on each summons as a function handle when `summon` makes it,
+so summonses made before you passed it learn it the next time they are
+asked about. Don't throw in it: a throw is logged and the end stands.
+`components.wake.wire.finish`, if you wrap it yourself, answers whether
+it ended the place's run: false, never a throw, for another place's
+summons or one already ended (`exposeApi`'s `finish` answers `null`, as
+the spec has it). `summon` throws `AGENT_UNAVAILABLE` for a revoked agent.
 
 **Pairing.** Give your agents a tool (MCP or API) that answers "pair Wake".
 Make the code in an action or HTTP action (it needs real randomness):

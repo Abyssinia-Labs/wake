@@ -181,9 +181,25 @@ The same calls as the Convex component:
 
 It has no notion of who is signed in: check who may do what first. A
 summons Wake would refuse is refused at `summon` with
-`WakeError("INVALID_SUMMONS")`, and a code Wake couldn't pair with (an
+`WakeError("INVALID_SUMMONS")`, a summons of a revoked agent with
+`WakeError("AGENT_UNAVAILABLE")`, and a code Wake couldn't pair with (an
 agent id or name the spec refuses) at `issueCode` with
 `WakeError("INVALID_BODY")`.
+
+**Keep your own record in step: `hooks.ended`.** A summons ends in many
+ways, some of them on its own: a run's finish, your `settle`, the owner's
+no, a deadline or a lease in the sweep, a forgotten place, a revoke. If
+you keep your own row for it (a task with a "live" flag), clear it here,
+or it stays live for good:
+
+```ts
+new Wake({ app: "acme", store, hooks: { ended: (summons) => markTaskEnded(summons.subject, summons.state) } });
+```
+
+It is called after the change is kept, and awaited; a hook that throws is
+ignored. `hooks.finished` hears only claimed runs. `wake.finish(...)`
+answers whether it ended the place's run: false, never a throw, for
+another place's summons or one already ended.
 
 The prompt is read only by the claim that wins it: every list leaves the
 column out, so a list of fifty costs fifty small rows however long the

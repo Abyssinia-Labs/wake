@@ -125,7 +125,8 @@ Errors, each `{ "error": <code>, "message": <words for a person> }`:
 | --- | --- | --- |
 | `400` | `invalid_body` | The body is not the shape above. |
 | `400` | `code_invalid` | The code is wrong, used or expired. |
-| `403` | `agent_unavailable` | The agent that asked for the code can no longer pair (revoked, removed). |
+| `403` | `agent_unavailable` | The agent that asked for the code can no longer pair (revoked, removed). The code is spent. |
+| `429` | `rate_limited` | Too many tries ([Rate limits](#rate-limits)). A `Retry-After` header gives the seconds to wait. |
 
 The app MUST store the place key only as its SHA-256 hash, in lower-case
 hex, and MUST make the key in a runtime with real randomness (an HTTP
@@ -135,8 +136,34 @@ action or an action, not a deterministic query or mutation).
 
 The place key as `Authorization: Bearer <placeKey>`, no body. `204` when
 the place is forgotten; `401` with `error: "unpaired"` when the key opened
-nothing already. After it, the key MUST open nothing. A device forgets its
-watch key the same way ([Devices that watch](#devices-that-watch)).
+nothing already; `429 rate_limited` as pairing's. After it, the key MUST
+open nothing, and a summons its place had claimed ends as `failed`: nothing
+will finish it. A device forgets its watch key the same way
+([Devices that watch](#devices-that-watch)).
+
+### Rate limits
+
+Anyone on the internet can reach pair, watch and forget, and every live
+code is a chance for a guess to hit, so an app SHOULD limit tries at them:
+per caller's address where the platform gives one, and across all callers,
+whose limit bounds guessing and cost even when an address can be forged.
+It SHOULD stop an address, or the route, for a while after many wrong codes
+or keys, and SHOULD hold few live codes per agent. A try refused for this
+answers `429` with `error: "rate_limited"` and a `Retry-After` header in
+seconds, before it spends or looks up anything. A body of the wrong shape
+is refused before it is counted.
+
+Both packages do it by default, in fixed windows per route: 10 tries a
+minute from one address and 60 in all, and 30 wrong codes an hour from one
+address or 600 in all lock it until the hour is out (forget: 30, 300, 60
+and 3,000); an agent holds at most three live codes of each kind.
+
+`429` is new in `wake/v1`, as additive as a new field: a Wake that doesn't
+know it reports it as an error with its status and code (`Pairing answered
+429 (rate_limited).`) and tries nothing again on its own, and the person
+runs the command again later. `wakectl check` sends a few wrong codes, so
+running it many times an hour from one address can see `429` where it
+expects `400 code_invalid`.
 
 ## The functions
 
@@ -336,8 +363,10 @@ Request, JSON:
 | `watchKey` | As `placeKey`: 16 to 512 printable ASCII characters, at least 128 bits of entropy, an app prefix allowed. Shown once. |
 | `app`, `agent` | As in the pairing answer. |
 
-Errors are pairing's: `400 invalid_body`, `400 code_invalid` and
-`403 agent_unavailable`. The app MUST store the watch key only as its
+Errors are pairing's: `400 invalid_body`, `400 code_invalid`,
+`403 agent_unavailable` and `429 rate_limited`. An app that makes no watch
+codes doesn't serve this route: it answers `404`, which `wakectl check`
+reads as devices not served. The app MUST store the watch key only as its
 SHA-256 hash, in lower-case hex, made with real randomness, as a place key
 is. It SHOULD list the device under its agent, for the owner to remove.
 

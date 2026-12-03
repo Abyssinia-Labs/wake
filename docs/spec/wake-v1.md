@@ -145,18 +145,22 @@ will finish it. A device forgets its watch key the same way
 
 Anyone on the internet can reach pair, watch and forget, and every live
 code is a chance for a guess to hit, so an app SHOULD limit tries at them:
-per caller's address where the platform gives one, and across all callers,
-whose limit bounds guessing and cost even when an address can be forged.
-It SHOULD stop an address, or the route, for a while after many wrong codes
-or keys, and SHOULD hold few live codes per agent. A try refused for this
-answers `429` with `error: "rate_limited"` and a `Retry-After` header in
-seconds, before it spends or looks up anything. A body of the wrong shape
-is refused before it is counted.
+across all callers, a backstop on cost that also keeps guessing hopeless,
+and per caller's address where it knows one the caller can't forge. It MAY
+stop one address for a while after many wrong codes or keys, but MUST NOT
+stop a route for every caller because of wrong tries: one attacker could
+keep it shut. It SHOULD count an IPv6 address by its /64, and SHOULD hold
+few live codes per agent. A code for a revoked agent was real, so its
+`403` is not a wrong try. A try refused for this answers `429` with
+`error: "rate_limited"` and a `Retry-After` header in seconds, before it
+spends or looks up anything. A body of the wrong shape is refused before it
+is counted.
 
-Both packages do it by default, in fixed windows per route: 10 tries a
-minute from one address and 60 in all, and 30 wrong codes an hour from one
-address or 600 in all lock it until the hour is out (forget: 30, 300, 60
-and 3,000); an agent holds at most three live codes of each kind.
+Both packages do it by default, in fixed windows per route: 600 tries a
+minute in all (forget: 1,000), and an agent holds at most three live codes
+of each kind. Where the host names a header its proxy writes, also 10 tries
+a minute from one address, and 30 wrong codes an hour from one address lock
+that address out until the hour is out (forget: 30 and 60).
 
 `429` is new in `wake/v1`, as additive as a new field: a Wake that doesn't
 know it reports it as an error with its status and code (`Pairing answered
@@ -522,9 +526,15 @@ Exactly one of `apns` and `webPush`, as the device's platform says. The
 app sends only alerts of these kinds, and only while `alerts` is
 `included`. An alert carries no text: only the app, the summons's `id`,
 the alert's kind, `target.ref`, the run's name and tool, the asker's name
-(`ask` only) and `reason` (`failed` only). Whoever sends a Web Push SHOULD
-send only to the push services browsers use, so a device cannot aim the
-app's server at another host. Over HTTP, `POST …/push` → `204`.
+(`ask` only) and `reason` (`failed` only). Over HTTP, `POST …/push` →
+`204`.
+
+A `webPush.endpoint` MUST be on a browser's push service, so a device
+cannot aim the app's server at another host: its host is, or ends in a dot
+and, one of `fcm.googleapis.com` (Chrome, Edge on Android, most Chromium
+browsers), `push.services.mozilla.com` (Firefox), `push.apple.com` (Safari)
+or `notify.windows.com` (Edge on Windows). Any other is `invalid_body`, and
+an app that took one before this rule sends it nothing.
 
 #### `wake:activity` (mutation)
 
@@ -549,10 +559,24 @@ asking ──owner says yes──▶ open ──claim──▶ claimed ──fin
   (`wake:answer`). A summons made by the owner starts open.
 - **open**: listed by `wake:pending`. If nothing claims it within thirty
   minutes, the app SHOULD tell the asker where it was made. It stays open:
-  a machine that wakes later still claims it.
+  a machine that wakes later still claims it, for a week.
+- **claimed**: its run's to end with `wake:finish`. The place that claimed
+  it says the run goes on with `wake:started` or `wake:waiting`: Wake sends
+  `wake:started` again for a running run every four hours, the same report,
+  so the app knows the run is alive.
 - **dropped**: no longer wanted (unassigned, closed, answered from a live
-  session, or the owner said no) while asking or open. A claimed summons is
-  its run's to end.
+  session, or the owner said no) while asking or open.
+- **Nothing waits for ever.** An app MAY end what waits past these, each
+  with a `reason` people read: an ask nobody answered in seven days and an
+  open summons nobody claimed in seven days are `dropped`; a claimed one
+  whose place has said nothing (claim, `wake:started`, `wake:waiting`) in
+  24 hours, or in seven days while its run waits on its owner, is
+  `failed`. A summons whose place is forgotten, or whose agent is revoked,
+  ends then (`failed` if claimed). An app that ends quiet claims MUST
+  serve `wake:started`, and MUST NOT end a claim its place spoke for after
+  the app read it. Both packages do all of this. A Wake that doesn't send
+  `wake:started` again loses a claim it holds over 24 hours without a word:
+  its later `wake:finish` changes nothing.
 - One live summons (asking, open or claimed) per agent per target; a
   second ask joins the first.
 - Only a person's action makes a summons. An agent's own write never does,

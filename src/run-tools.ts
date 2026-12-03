@@ -33,7 +33,9 @@ export function pushArgs(r: FenceRecord): string[] {
     throw new Refused(`${r.branch} is the default branch; a run never pushes it.`);
   }
   const ref = `refs/heads/${r.branch}`;
-  return [...gitBase(r), "push", "--set-upstream", "origin", `${ref}:${ref}`];
+  // No --set-upstream: it writes the clone's config, which the next push
+  // would then find changed and refuse (run-fence.ts, configHash).
+  return [...gitBase(r), "push", "origin", `${ref}:${ref}`];
 }
 
 export function fetchArgs(r: FenceRecord): string[] {

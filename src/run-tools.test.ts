@@ -85,6 +85,11 @@ describe("wakectl push and fetch", () => {
     expect(pushed.code).toBe(0);
     expect(await Bun.file(join(dir, "hook-ran")).exists()).toBe(false);
     expect(await git(exec, ["rev-parse", "--verify", "refs/heads/gat-9-x"], origin)).not.toBe("");
+    // A second push still finds the git settings as they were before the run.
+    await Bun.write(join(cwd, "c.txt"), "c\n");
+    await git(exec, ["add", "c.txt"], cwd);
+    await git(exec, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c"], cwd);
+    expect(await pushAfterRun(exec, fences, cwd)).toBe("pushed gat-9-x");
   });
 
   test("never the default branch, and fetch takes no arguments to carry a command", async () => {

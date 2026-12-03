@@ -92,6 +92,7 @@ export const COMMANDS = [
   "push",
   "fetch",
   "gh",
+  "hook",
   "pause",
   "resume",
   "mode",

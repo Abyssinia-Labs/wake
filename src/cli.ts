@@ -8,6 +8,7 @@ import { parseArgs } from "node:util";
 import pkg from "../package.json";
 import { check } from "./commands/check";
 import { doctor, setup } from "./commands/doctor";
+import { hook } from "./commands/hook";
 import { JSON_COMMANDS, printJson, takesJson } from "./commands/json";
 import { limits } from "./commands/limits";
 import { model } from "./commands/model";
@@ -96,6 +97,8 @@ async function main(argv: string[]): Promise<void> {
       return logs(values.follow);
     case "read":
       return read(rest[0]);
+    case "hook":
+      return hook(rest[0]);
     case "push":
       return push();
     case "fetch":

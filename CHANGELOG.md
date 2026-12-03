@@ -8,6 +8,12 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
 
 ## Unreleased
 
+### Changed
+
+- **wake/v1 adds rate limits and a lease on claims.** An app may answer pairing with 429 when it
+  is tried too often, and may fail a claim it hears nothing of for a day; Wake (from this release)
+  tells it every four hours that a run is still going.
+
 ## 0.6.0 — 2026-10-25
 
 ### Added

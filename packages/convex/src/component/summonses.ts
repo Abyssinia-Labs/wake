@@ -5,7 +5,13 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api.js";
 import type { Doc, Id } from "./_generated/dataModel.js";
-import { internalMutation, type MutationCtx, mutation, query } from "./_generated/server.js";
+import {
+  internalMutation,
+  type MutationCtx,
+  mutation,
+  type QueryCtx,
+  query,
+} from "./_generated/server.js";
 import { target } from "./schema.js";
 import { checkSummons } from "./shape.js";
 import { summonsView, viewOf } from "./views.js";
@@ -14,18 +20,34 @@ import { summonsView, viewOf } from "./views.js";
 export const UNCLAIMED_MS = 30 * 60_000;
 const LIVE = ["asking", "open", "claimed"] as const;
 
+/** Live summonses read about one subject at most, per state: one per agent is the rule. */
+const LIVE_SCAN = 200;
+/** Ended ones `forSubject` reads, newest first, to show each agent's last. */
+const RECENT_SCAN = 200;
+
+/** The live summonses about `subject`, one indexed read per live state, so ended ones never crowd them out. */
 async function liveFor(
-  ctx: MutationCtx,
+  ctx: QueryCtx,
   subject: string,
   agent?: string,
 ): Promise<Doc<"summonses">[]> {
-  const rows = await ctx.db
-    .query("summonses")
-    .withIndex("by_subject_agent", (q) =>
-      agent === undefined ? q.eq("subject", subject) : q.eq("subject", subject).eq("agent", agent),
-    )
-    .take(200);
-  return rows.filter((row) => (LIVE as readonly string[]).includes(row.state));
+  const out: Doc<"summonses">[] = [];
+  for (const state of LIVE) {
+    const rows =
+      agent === undefined
+        ? await ctx.db
+            .query("summonses")
+            .withIndex("by_subject_state", (q) => q.eq("subject", subject).eq("state", state))
+            .take(LIVE_SCAN)
+        : await ctx.db
+            .query("summonses")
+            .withIndex("by_subject_agent", (q) =>
+              q.eq("subject", subject).eq("agent", agent).eq("state", state),
+            )
+            .take(LIVE_SCAN);
+    out.push(...rows);
+  }
+  return out;
 }
 
 async function open(ctx: MutationCtx, id: Id<"summonses">, now: number): Promise<void> {
@@ -60,8 +82,9 @@ export const summon = mutation({
     const now = Date.now();
     const [live] = await liveFor(ctx, args.subject, args.agent);
     if (live) {
-      await ctx.db.patch(live._id, { updatedAt: now });
-      // The owner asking again is the yes a waiting one needed.
+      // Joined: nothing changes, so nothing is written (a write re-runs
+      // every `wake:pending` that reads the row), unless it is the owner's
+      // yes a waiting one needed.
       if (live.state === "asking" && args.askedBy === live.owner) await open(ctx, live._id, now);
       return live._id;
     }
@@ -139,15 +162,16 @@ export const forSubject = query({
   args: { subject: v.string() },
   returns: v.array(summonsView),
   handler: async (ctx, args) => {
-    const rows = await ctx.db
-      .query("summonses")
-      .withIndex("by_subject_agent", (q) => q.eq("subject", args.subject))
-      .take(500);
+    // An agent's live one always shows; otherwise its newest, read newest
+    // first so a tie on `updatedAt` goes to the one made later.
     const latest = new Map<string, Doc<"summonses">>();
-    for (const row of rows) {
-      const seen = latest.get(row.agent);
-      if (!seen || row.updatedAt > seen.updatedAt) latest.set(row.agent, row);
-    }
+    for (const row of await liveFor(ctx, args.subject)) latest.set(row.agent, row);
+    const recent = await ctx.db
+      .query("summonses")
+      .withIndex("by_subject_updated", (q) => q.eq("subject", args.subject))
+      .order("desc")
+      .take(RECENT_SCAN);
+    for (const row of recent) if (!latest.has(row.agent)) latest.set(row.agent, row);
     return [...latest.values()].map(viewOf);
   },
 });

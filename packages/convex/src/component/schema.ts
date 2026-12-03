@@ -162,6 +162,8 @@ export default defineSchema({
     finishedAt: v.optional(v.number()),
   })
     .index("by_subject_agent", ["subject", "agent", "state"])
+    .index("by_subject_state", ["subject", "state", "agent"])
+    .index("by_subject_updated", ["subject", "updatedAt"])
     .index("by_agent_state", ["agent", "state", "at"])
     .index("by_agent_at", ["agent", "at"])
     .index("by_owner_state", ["owner", "state", "at"])

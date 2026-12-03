@@ -37,6 +37,13 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
 
 ### Fixed
 
+- **A subject's live summons is never lost behind ended ones.** `summon`, `settle` and
+  `forSubject` read the live states through their own indexes; before, after 200 ended summonses
+  for an agent and a subject the open one went unseen, so a second ask made a second run and
+  `settle` missed it. `forSubject` shows an agent's live summons over an ended one changed in the
+  same millisecond.
+- **Asking again about a live summons writes nothing.** Every `wake:pending` reading it used to
+  re-run.
 - **Discovery's `httpBase` loses a trailing slash.** Wake's routes were `//wake/v1/pair`.
 
 ### Added

@@ -13,6 +13,7 @@ type DeviceStore = Pick<
   | "useWatchCode"
   | "insertDevice"
   | "deviceByKeyHash"
+  | "deviceById"
   | "devicesOf"
   | "patchDevice"
 >;
@@ -48,11 +49,15 @@ export function sqliteDeviceStore<R, S extends Record<string, unknown>>(
       const [row] = await db.select().from(wakeDevices).where(eq(wakeDevices.keyHash, keyHash));
       return row ? device(row) : null;
     },
+    async deviceById(id) {
+      const [row] = await db.select().from(wakeDevices).where(eq(wakeDevices.id, id));
+      return row ? device(row) : null;
+    },
     async devicesOf(agent) {
       const rows = await db
         .select()
         .from(wakeDevices)
-        .where(eq(wakeDevices.agent, agent))
+        .where(and(eq(wakeDevices.agent, agent), isNull(wakeDevices.forgottenAt)))
         .orderBy(desc(wakeDevices.madeAt))
         .limit(100);
       return rows.map(device);

@@ -47,8 +47,29 @@ export function text(value: unknown, max: number): string | null {
     : null;
 }
 
+/**
+ * The caller's address, for the per-address limits: `cf-connecting-ip`
+ * where Cloudflare sets it, else the last `x-forwarded-for` entry (the one
+ * the nearest proxy added), else null. Behind another proxy, pass your own
+ * `clientIp` to `wakeHandler`.
+ */
+export function defaultClientIp(req: Request): string | null {
+  const cloudflare = req.headers.get("cf-connecting-ip")?.trim();
+  const forwarded = req.headers.get("x-forwarded-for")?.split(",").pop()?.trim();
+  const ip = cloudflare || forwarded;
+  return ip ? ip.slice(0, 64) : null;
+}
+
 /** A refusal the spec names becomes its answer; anything else is the host's to see. */
 export function answerFor(error: unknown): Response {
+  if (error instanceof WakeError && error.code === "RATE_LIMITED") {
+    const res = refuse(429, "rate_limited", error.detail ?? "Too many tries.");
+    res.headers.set("retry-after", String(error.retryAfter ?? 60));
+    return res;
+  }
+  if (error instanceof WakeError && error.code === "AGENT_UNAVAILABLE") {
+    return refuse(403, "agent_unavailable", "This agent can no longer pair. Ask in the app.");
+  }
   if (error instanceof WakeError && error.code === "UNPAIRED") return unpaired();
   if (error instanceof WakeError && error.code === "INVALID_BODY") {
     return invalidBody("what the spec allows");

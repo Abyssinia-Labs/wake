@@ -2,7 +2,7 @@
 // bun:sqlite, better-sqlite3, libSQL / Turso. The same columns as the
 // Postgres ones; times are integer milliseconds, `target`, `run`, `push`
 // and `activities` JSON, `waiting` 0 or 1.
-import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import type {
   ActivityToken,
   Platform,
@@ -29,7 +29,12 @@ export const wakePlaces = sqliteTable(
     lastClaimAt: integer("last_claim_at"),
     forgottenAt: integer("forgotten_at"),
   },
-  (t) => [index("wake_places_agent_idx").on(t.agent), index("wake_places_scope_idx").on(t.scope)],
+  (t) => [
+    index("wake_places_agent_idx").on(t.agent),
+    index("wake_places_scope_idx").on(t.scope),
+    index("wake_places_agent_live_idx").on(t.agent, t.forgottenAt, t.pairedAt),
+    index("wake_places_forgotten_idx").on(t.forgottenAt),
+  ],
 );
 
 const code = {
@@ -47,12 +52,14 @@ const code = {
 export const wakeCodes = sqliteTable("wake_codes", code, (t) => [
   index("wake_codes_agent_idx").on(t.agent),
   index("wake_codes_scope_idx").on(t.scope),
+  index("wake_codes_expires_idx").on(t.expiresAt),
 ]);
 
 /** Watch codes, apart from pair codes so neither opens the other's door. */
 export const wakeWatchCodes = sqliteTable("wake_watch_codes", code, (t) => [
   index("wake_watch_codes_agent_idx").on(t.agent),
   index("wake_watch_codes_scope_idx").on(t.scope),
+  index("wake_watch_codes_expires_idx").on(t.expiresAt),
 ]);
 
 export const wakeDevices = sqliteTable(
@@ -76,6 +83,8 @@ export const wakeDevices = sqliteTable(
   (t) => [
     index("wake_devices_agent_idx").on(t.agent, t.madeAt),
     index("wake_devices_scope_idx").on(t.scope),
+    index("wake_devices_agent_live_idx").on(t.agent, t.forgottenAt, t.madeAt),
+    index("wake_devices_forgotten_idx").on(t.forgottenAt),
   ],
 );
 
@@ -111,8 +120,31 @@ export const wakeSummonses = sqliteTable(
     index("wake_summonses_agent_at_idx").on(t.agent, t.at),
     index("wake_summonses_owner_idx").on(t.owner, t.updatedAt),
     index("wake_summonses_scope_idx").on(t.scope),
+    index("wake_summonses_subject_state_idx").on(t.subject, t.state),
+    index("wake_summonses_state_updated_idx").on(t.state, t.updatedAt),
+    index("wake_summonses_place_state_idx").on(t.place, t.state),
   ],
 );
+
+/** A rate limit's fixed window: how many tries a bucket (a route, an address) had in it. */
+export const wakeLimits = sqliteTable(
+  "wake_limits",
+  {
+    bucket: text("bucket").notNull(),
+    windowStart: integer("window_start").notNull(),
+    count: integer("count").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.bucket, t.windowStart] }),
+    index("wake_limits_window_idx").on(t.windowStart),
+  ],
+);
+
+/** Agents the host revoked: none of their codes pairs again, and none of their keys opens. */
+export const wakeRevoked = sqliteTable("wake_revoked", {
+  agent: text("agent").primaryKey(),
+  at: integer("at").notNull(),
+});
 
 /** Tables new with devices that watch: made the same way whether the rest is new or not. */
 const DEVICE_TABLES = [
@@ -123,6 +155,26 @@ const DEVICE_TABLES = [
   "CREATE INDEX IF NOT EXISTS wake_devices_agent_idx ON wake_devices (agent, made_at)",
   "CREATE INDEX IF NOT EXISTS wake_devices_scope_idx ON wake_devices (scope)",
   "CREATE INDEX IF NOT EXISTS wake_summonses_agent_at_idx ON wake_summonses (agent, at)",
+];
+
+/**
+ * What 0.6 adds to 0.5's tables: rate-limit windows, revoked agents, and
+ * the indexes the sweep and the live reads use. Only `CREATE ... IF NOT
+ * EXISTS`, so it is safe to run again.
+ */
+export const WAKE_SQLITE_0_6_UPGRADE: readonly string[] = [
+  "CREATE INDEX IF NOT EXISTS wake_places_agent_live_idx ON wake_places (agent, forgotten_at, paired_at)",
+  "CREATE INDEX IF NOT EXISTS wake_places_forgotten_idx ON wake_places (forgotten_at)",
+  "CREATE INDEX IF NOT EXISTS wake_codes_expires_idx ON wake_codes (expires_at)",
+  "CREATE INDEX IF NOT EXISTS wake_watch_codes_expires_idx ON wake_watch_codes (expires_at)",
+  "CREATE INDEX IF NOT EXISTS wake_devices_agent_live_idx ON wake_devices (agent, forgotten_at, made_at)",
+  "CREATE INDEX IF NOT EXISTS wake_devices_forgotten_idx ON wake_devices (forgotten_at)",
+  "CREATE INDEX IF NOT EXISTS wake_summonses_subject_state_idx ON wake_summonses (subject, state)",
+  "CREATE INDEX IF NOT EXISTS wake_summonses_state_updated_idx ON wake_summonses (state, updated_at)",
+  "CREATE INDEX IF NOT EXISTS wake_summonses_place_state_idx ON wake_summonses (place, state)",
+  "CREATE TABLE IF NOT EXISTS wake_limits (bucket text NOT NULL, window_start integer NOT NULL, count integer NOT NULL, PRIMARY KEY (bucket, window_start))",
+  "CREATE INDEX IF NOT EXISTS wake_limits_window_idx ON wake_limits (window_start)",
+  "CREATE TABLE IF NOT EXISTS wake_revoked (agent text PRIMARY KEY, at integer NOT NULL)",
 ];
 
 /** The same tables as SQL, one statement per entry (D1's `batch` and `exec` take them so). */
@@ -139,17 +191,19 @@ export const WAKE_SQLITE_TABLES: readonly string[] = [
   "CREATE INDEX IF NOT EXISTS wake_summonses_owner_idx ON wake_summonses (owner, updated_at)",
   "CREATE INDEX IF NOT EXISTS wake_summonses_scope_idx ON wake_summonses (scope)",
   ...DEVICE_TABLES,
+  ...WAKE_SQLITE_0_6_UPGRADE,
 ];
 
 /**
  * What brings tables made before devices that watch (wake-server 0.4 and
- * earlier) up to these, one statement per entry. Run them once: SQLite
- * can't add a column only if it is missing, so a second run fails on the
- * first column.
+ * earlier) up to these, one statement per entry, `WAKE_SQLITE_0_6_UPGRADE`
+ * included. Run them once: SQLite can't add a column only if it is
+ * missing, so a second run fails on the first column.
  */
 export const WAKE_SQLITE_DEVICES_UPGRADE: readonly string[] = [
   "ALTER TABLE wake_places ADD COLUMN last_claim_at integer",
   "ALTER TABLE wake_summonses ADD COLUMN asker_name text",
   "ALTER TABLE wake_summonses ADD COLUMN waiting integer",
   ...DEVICE_TABLES,
+  ...WAKE_SQLITE_0_6_UPGRADE,
 ];

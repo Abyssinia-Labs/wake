@@ -19,6 +19,9 @@ import { isDevice, PLATFORMS, type PushShape } from "./shape";
 import { listStream, type StreamOptions } from "./stream";
 import type { Wake } from "./wake";
 
+/** A request's route under `/wake/v1/`, the caller's address when known, and the handler's options. */
+export type Route = { route: string; ip: string | null; o: StreamOptions };
+
 export const WATCH_ROUTES: ReadonlySet<string> = new Set([
   "watch",
   "runs",
@@ -58,7 +61,7 @@ function pushOf(body: Record<string, unknown>): PushShape | null {
 }
 
 /** `POST /wake/v1/watch`: `{ code, device: { name, platform } }` → the watch key, once. */
-async function watch(wake: Wake, req: Request): Promise<Response> {
+async function watch(wake: Wake, req: Request, ip: string | null): Promise<Response> {
   const body = await bodyOf(req);
   const device = record(body.device) ?? {};
   const code = text(body.code, 20);
@@ -68,7 +71,7 @@ async function watch(wake: Wake, req: Request): Promise<Response> {
     return invalidBody("{ code, device: { name, platform } }");
   }
   try {
-    return json(200, await wake.watch({ code, device: { name, platform } }));
+    return json(200, await wake.watch({ code, device: { name, platform }, ip }));
   } catch (error) {
     if (error instanceof WakeError && error.code === "CODE_INVALID") {
       return refuse(
@@ -85,10 +88,9 @@ async function watch(wake: Wake, req: Request): Promise<Response> {
 export async function watchRoute(
   wake: Wake,
   req: Request,
-  route: string,
-  o: StreamOptions,
+  { route, ip, o }: Route,
 ): Promise<Response | null> {
-  if (req.method === "POST" && route === "watch") return await watch(wake, req);
+  if (req.method === "POST" && route === "watch") return await watch(wake, req, ip);
   const key = bearer(req);
   if (!key) return unpaired();
   const calls = wake.watchCalls;

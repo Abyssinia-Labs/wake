@@ -5,7 +5,7 @@
 // failing, and why the upgrade comes before the new release.)
 import { describe, expect, test } from "bun:test";
 import { WAKE_TABLES_SQL } from "./drizzle";
-import { WAKE_SQLITE_DEVICES_UPGRADE } from "./sqlite";
+import { WAKE_SQLITE_0_6_UPGRADE, WAKE_SQLITE_DEVICES_UPGRADE } from "./sqlite";
 import { ask, databaseOf, pairedKey, STORES, type StoreKind, testWake, watchKey } from "./test-db";
 
 /** What takes these tables back to wake-server 0.4's. */
@@ -20,6 +20,27 @@ const BACK = [
 const UPGRADE: Record<StoreKind, readonly string[]> = {
   postgres: [WAKE_TABLES_SQL],
   sqlite: WAKE_SQLITE_DEVICES_UPGRADE,
+};
+
+/** What takes these tables back to wake-server 0.5's: 0.6 adds two tables and indexes only. */
+const BACK_TO_0_5 = [
+  "DROP TABLE wake_limits",
+  "DROP TABLE wake_revoked",
+  ...[
+    "wake_places_agent_live_idx",
+    "wake_places_forgotten_idx",
+    "wake_codes_expires_idx",
+    "wake_watch_codes_expires_idx",
+    "wake_devices_agent_live_idx",
+    "wake_devices_forgotten_idx",
+    "wake_summonses_subject_state_idx",
+    "wake_summonses_state_updated_idx",
+    "wake_summonses_place_state_idx",
+  ].map((index) => `DROP INDEX ${index}`),
+];
+const UPGRADE_0_6: Record<StoreKind, readonly string[]> = {
+  postgres: [WAKE_TABLES_SQL],
+  sqlite: WAKE_SQLITE_0_6_UPGRADE,
 };
 
 for (const kind of STORES) {
@@ -43,6 +64,26 @@ for (const kind of STORES) {
       expect((await wake.watchCalls.places(device))[0]?.lastClaimAt).toEqual(expect.any(Number));
       // Postgres's is safe to run again; SQLite's is run once.
       if (kind === "postgres") await db.run(WAKE_TABLES_SQL);
+    });
+
+    test("0.5's tables, rows and all, take limits, revoking and the sweep after the upgrade", async () => {
+      const db = await databaseOf(kind);
+      const { wake, advance } = await testWake(kind, {}, db.store);
+      const place = await pairedKey(wake);
+      const id = await wake.summon(ask());
+      await wake.claim(place, id);
+      for (const sql of BACK_TO_0_5) await db.run(sql);
+      await expect(pairedKey(wake, "laptop")).rejects.toThrow();
+      for (const sql of UPGRADE_0_6[kind]) await db.run(sql);
+      // Safe to run twice on either.
+      for (const sql of UPGRADE_0_6[kind]) await db.run(sql);
+      await pairedKey(wake, "laptop");
+      advance(2 * 24 * 3_600_000);
+      // A claim made before the upgrade has no lease of its own: the sweep reads its updated_at.
+      expect((await wake.sweep()).changed).toBeGreaterThanOrEqual(1);
+      expect((await wake.forSubject("ticket-1"))[0]?.state).toBe("failed");
+      await wake.revokeAgent("agent-1");
+      await expect(wake.pending(place)).rejects.toThrow("UNPAIRED");
     });
   });
 }

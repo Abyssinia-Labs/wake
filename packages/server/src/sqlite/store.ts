@@ -2,13 +2,18 @@
 // bun:sqlite, better-sqlite3, libSQL. Each change of state is one
 // conditional UPDATE with RETURNING, so two places claiming at once can't
 // both win, as on Postgres (WAK-9); SQLite runs one writer at a time, and
-// the WHERE settles which.
-import { and, asc, desc, eq, gte, inArray, isNull } from "drizzle-orm";
+// the WHERE settles which. Reads of summonses leave the prompt out
+// (`listed`): only a claim reads it (`promptOf`).
+import { and, asc, desc, eq, getTableColumns, gte, inArray, isNull, lt, or } from "drizzle-orm";
 import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core";
 import { present } from "../rows";
 import type { CodeRow, PlaceRow, State, SummonsPatch, SummonsRow, WakeStore } from "../store";
 import { sqliteDeviceStore } from "./device-store";
-import { wakeCodes, wakeDevices, wakePlaces, wakeSummonses, wakeWatchCodes } from "./schema";
+import { wakeCodes, wakePlaces, wakeSummonses } from "./schema";
+import { sqliteUpkeepStore } from "./upkeep-store";
+
+const LIVE: State[] = ["asking", "open", "claimed"];
+const { prompt: _prompt, ...listed } = getTableColumns(wakeSummonses);
 
 /** D1, libSQL and other async drivers; a sync one (bun:sqlite) goes through `drizzle-orm/sqlite-proxy`. */
 export function sqliteStore<R, S extends Record<string, unknown>>(
@@ -16,10 +21,13 @@ export function sqliteStore<R, S extends Record<string, unknown>>(
 ): WakeStore {
   const place = (row: typeof wakePlaces.$inferSelect): PlaceRow => present(row);
   const code = (row: typeof wakeCodes.$inferSelect): CodeRow => present(row);
-  const summons = (row: typeof wakeSummonses.$inferSelect): SummonsRow => present(row);
+  const summons = (row: Omit<typeof wakeSummonses.$inferSelect, "prompt">): SummonsRow =>
+    present(row);
+  const summonses = () => db.select(listed).from(wakeSummonses);
 
   return {
     ...sqliteDeviceStore(db),
+    ...sqliteUpkeepStore(db),
     async insertCode(row) {
       await db.insert(wakeCodes).values(row);
     },
@@ -44,78 +52,102 @@ export function sqliteStore<R, S extends Record<string, unknown>>(
       const [row] = await db.select().from(wakePlaces).where(eq(wakePlaces.keyHash, keyHash));
       return row ? place(row) : null;
     },
+    async placesByIds(ids) {
+      if (ids.length === 0) return [];
+      const rows = await db
+        .select()
+        .from(wakePlaces)
+        .where(inArray(wakePlaces.id, [...ids]));
+      return rows.map(place);
+    },
     async placesOf(agent) {
-      const rows = await db.select().from(wakePlaces).where(eq(wakePlaces.agent, agent)).limit(100);
+      const rows = await db
+        .select()
+        .from(wakePlaces)
+        .where(and(eq(wakePlaces.agent, agent), isNull(wakePlaces.forgottenAt)))
+        .orderBy(desc(wakePlaces.pairedAt))
+        .limit(100);
       return rows.map(place);
     },
     async patchPlace(id, patch) {
       await db.update(wakePlaces).set(patch).where(eq(wakePlaces.id, id));
     },
-    async retireAgent(agent, now) {
-      for (const table of [wakePlaces, wakeDevices] as const) {
-        await db
-          .update(table)
-          .set({ forgottenAt: now })
-          .where(and(eq(table.agent, agent), isNull(table.forgottenAt)));
-      }
-      for (const table of [wakeCodes, wakeWatchCodes] as const) {
-        await db
-          .update(table)
-          .set({ usedAt: now })
-          .where(and(eq(table.agent, agent), isNull(table.usedAt)));
-      }
-    },
     async insertSummons(row) {
-      await db.insert(wakeSummonses).values(row);
+      await db.insert(wakeSummonses).values({ ...row, prompt: row.prompt ?? "" });
     },
     async summonsById(id) {
-      const [row] = await db.select().from(wakeSummonses).where(eq(wakeSummonses.id, id));
+      const [row] = await summonses().where(eq(wakeSummonses.id, id));
       return row ? summons(row) : null;
     },
-    async summonsesAbout(subject, agent) {
-      const rows = await db
-        .select()
+    async promptOf(id) {
+      const [row] = await db
+        .select({ prompt: wakeSummonses.prompt })
         .from(wakeSummonses)
+        .where(eq(wakeSummonses.id, id));
+      return row?.prompt ?? null;
+    },
+    async liveAbout(subject, agent) {
+      const rows = await summonses()
         .where(
-          agent === undefined
-            ? eq(wakeSummonses.subject, subject)
-            : and(eq(wakeSummonses.subject, subject), eq(wakeSummonses.agent, agent)),
+          and(
+            eq(wakeSummonses.subject, subject),
+            inArray(wakeSummonses.state, LIVE),
+            agent === undefined ? undefined : eq(wakeSummonses.agent, agent),
+          ),
         )
-        .orderBy(asc(wakeSummonses.updatedAt))
-        .limit(500);
+        .orderBy(asc(wakeSummonses.at))
+        .limit(100);
+      return rows.map(summons);
+    },
+    async summonsesAbout(subject) {
+      const rows = await summonses()
+        .where(eq(wakeSummonses.subject, subject))
+        .orderBy(desc(wakeSummonses.updatedAt))
+        .limit(200);
       return rows.map(summons);
     },
     async summonsesOf(agent, state, limit) {
-      const rows = await db
-        .select()
-        .from(wakeSummonses)
+      const rows = await summonses()
         .where(and(eq(wakeSummonses.agent, agent), eq(wakeSummonses.state, state)))
         .orderBy(asc(wakeSummonses.at))
         .limit(limit);
       return rows.map(summons);
     },
+    async claimedBy(placeId, limit) {
+      const rows = await summonses()
+        .where(and(eq(wakeSummonses.place, placeId), eq(wakeSummonses.state, "claimed")))
+        .limit(limit);
+      return rows.map(summons);
+    },
+    async staleSummonses(state, before, limit, waiting) {
+      const waits =
+        waiting === undefined
+          ? undefined
+          : waiting
+            ? eq(wakeSummonses.waiting, true)
+            : or(isNull(wakeSummonses.waiting), eq(wakeSummonses.waiting, false));
+      const rows = await summonses()
+        .where(and(eq(wakeSummonses.state, state), lt(wakeSummonses.updatedAt, before), waits))
+        .orderBy(asc(wakeSummonses.updatedAt))
+        .limit(limit);
+      return rows.map(summons);
+    },
     async latestOf(agent, limit) {
-      const rows = await db
-        .select()
-        .from(wakeSummonses)
+      const rows = await summonses()
         .where(eq(wakeSummonses.agent, agent))
         .orderBy(desc(wakeSummonses.at))
         .limit(limit);
       return rows.map(summons);
     },
     async summonsesOwnedBy(owner, limit) {
-      const rows = await db
-        .select()
-        .from(wakeSummonses)
+      const rows = await summonses()
         .where(eq(wakeSummonses.owner, owner))
         .orderBy(desc(wakeSummonses.updatedAt))
         .limit(limit);
       return rows.map(summons);
     },
     async summonsesInScope(scope, limit) {
-      const rows = await db
-        .select()
-        .from(wakeSummonses)
+      const rows = await summonses()
         .where(eq(wakeSummonses.scope, scope))
         .orderBy(desc(wakeSummonses.updatedAt))
         .limit(limit);
@@ -132,26 +164,8 @@ export function sqliteStore<R, S extends Record<string, unknown>>(
             placeId === undefined ? undefined : eq(wakeSummonses.place, placeId),
           ),
         )
-        .returning();
+        .returning(listed);
       return row ? summons(row) : null;
-    },
-    async deleteScope(scope, limit) {
-      let deleted = 0;
-      const tables = [wakeSummonses, wakeCodes, wakePlaces, wakeWatchCodes, wakeDevices] as const;
-      for (const table of tables) {
-        if (deleted >= limit) break;
-        const ids = db
-          .select({ id: table.id })
-          .from(table)
-          .where(eq(table.scope, scope))
-          .limit(limit - deleted);
-        const gone = await db
-          .delete(table)
-          .where(inArray(table.id, ids))
-          .returning({ id: table.id });
-        deleted += gone.length;
-      }
-      return deleted;
     },
   };
 }

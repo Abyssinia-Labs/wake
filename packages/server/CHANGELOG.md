@@ -6,6 +6,68 @@ that serves wake/v1 over HTTP. What changed in `wakectl` is in
 
 ## Unreleased
 
+### Security
+
+- **Pair, watch and forget are rate-limited.** Tries are counted per address and for everyone
+  each minute, and wrong ones each hour; past a limit the route answers `429 rate_limited` with
+  `Retry-After`, and thirty wrong codes in an hour lock an address out until the hour is out.
+  Guessing a code, or running up your bill with guesses, is bounded even when an address can be
+  forged. Set your own numbers with `limits`, and where the address comes from with `clientIp`.
+- **An agent holds at most three live codes of each kind.** Making a fourth pair or watch code
+  spends the oldest, so fewer codes are there to guess.
+- **A revoked agent stays revoked.** A code made for it later answers `403 agent_unavailable`, as
+  the spec says, and spends the code; its place and watch keys open nothing, even one paired while
+  the revoke ran. Revoking is permanent.
+- **Web Push goes only to the browsers' push services.** `wake:push` refuses an endpoint off
+  Google's, Mozilla's, Apple's or Microsoft's push hosts, so a device can't have your server post
+  anywhere it likes.
+
+### Added
+
+- **`wake.sweep()`: nothing waits for ever, and old rows are deleted.** Call it from a timer every
+  5 to 15 minutes. A claimed run with no word from its machine in 24 hours (7 days while it waits
+  on its owner) fails with a reason; an ask nobody answered and an open summons nobody took in 7
+  days are dropped; codes, rate-limit windows, places and devices forgotten 30 days ago, and
+  summonses ended 90 days ago are deleted. Each call reads at most 100 rows of each kind, only
+  rows that are due.
+- **`wakeHandler(wake, { devices: false })` serves none of the watch routes.** An app that makes
+  no watch codes answers 404 for them, as the spec says, and `wakectl check` sees devices aren't
+  served.
+
+### Changed
+
+- **New tables and indexes: migrate before you deploy.** `wake_limits` and `wake_revoked` are new,
+  with indexes for the sweep and the live reads; no columns change. drizzle-kit finds them,
+  `WAKE_TABLES_SQL` run again adds them, and on SQLite `WAKE_SQLITE_0_6_UPGRADE` does (safe to run
+  twice). Rows you have need nothing.
+- **A `WakeStore` of your own needs new methods.** `spendOldCodes`, `revoke`, `isRevoked`,
+  `limitCount`, `limitHit`, `sweepDelete`, `liveAbout`, `claimedBy`, `staleSummonses`,
+  `placesByIds`, `promptOf` and `deviceById`. `placesOf` and `devicesOf` now answer only what isn't
+  forgotten, newest first, and `summonsesAbout` the newest 200.
+- **`SummonsRow.prompt` is optional: reads leave the prompt out.** Only the winning claim reads it,
+  so the pending list, a device's runs and a person's runs list never load up to 64 KiB a row. A
+  `finished` or `started` hook no longer sees it.
+- **Asking again about a live summons writes nothing.** Only the owner's ask that opens a waiting
+  one changes it, so open streams aren't sent the same list again.
+- **A place's last sight is written at most every five minutes.** Wake's calls during a run no
+  longer rewrite the place row each time.
+- **Pairing refuses a platform Wake wouldn't send, and `issueCode` an agent Wake couldn't pair
+  with.** A platform must match `^[a-z][a-z0-9_-]{0,39}$`; an agent's id and name must be the
+  spec's, or `issueCode` throws `INVALID_BODY` before a code is spent.
+
+### Fixed
+
+- **A claimed summons whose machine died no longer blocks its subject for good.** The next ask
+  about it fails the quiet claim and makes a new summons; forgetting the place fails what it was
+  running.
+- **A subject with a long history still finds its live summons.** `summon`, `settle` and
+  `forSubject` read the live ones by index instead of the first 500 rows, and `forSubject` shows
+  the live one even when an ended one changed in the same millisecond.
+- **An agent's newest places and devices are listed.** `places`, `wake:places`, `devices` and
+  `alertTargets` read those not forgotten, newest first, instead of the first 100 ever made.
+- **A finish's reason loses control and format characters.** People read it as Wake wrote it.
+- **`discovery` drops a trailing slash from `httpBase`.** Wake no longer calls `//wake/v1/pair`.
+
 ## 0.5.0 — 2026-10-24
 
 ### Added

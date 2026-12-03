@@ -133,7 +133,10 @@ export function claudeSettings(o: ClaudeRun): Record<string, unknown> {
       // A room has no worktree and no code to run: its shell still asks.
       autoAllowBashIfSandboxed: o.defaultBranch !== undefined,
       excludedCommands: o.defaultBranch ? OUTSIDE : [],
-      filesystem: { denyRead: [...SECRETS, ...(o.readDenials ?? [])] },
+      filesystem: {
+        denyRead: [...SECRETS, ...(o.readDenials ?? [])],
+        ...(o.writeDenials?.length ? { denyWrite: o.writeDenials } : {}),
+      },
       network: { allowedDomains: o.defaultBranch ? HOSTS : [] },
     },
   };

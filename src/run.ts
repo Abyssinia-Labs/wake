@@ -3,6 +3,7 @@
 import { mkdir } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { type ClaudeResult, type ClaudeRun, runClaude } from "./claude";
+import { checkClone } from "./clone-guard";
 import { codexSettingsIn } from "./codex-trust";
 import { approveLine } from "./commands/repos";
 import {
@@ -179,6 +180,7 @@ async function runOne(
         reason: `No clone of ${summons.repo} in the folders Wake looks in (wakectl status).`,
       };
     }
+    await checkClone(o.deps.exec, clone, o.paths.clones);
     const prepared = await prepareWorktree(o.deps.exec, {
       clone,
       branch: summons.branch,
@@ -215,7 +217,7 @@ async function runOne(
     ...(summons.repo && summons.branch && defaultBranch
       ? { repo: { name: summons.repo, branch: summons.branch, defaultBranch } }
       : {}),
-  })) ?? { readDenials: [], writable: [], mcpRefused: false };
+  })) ?? { readDenials: [], writeDenials: [], mcpRefused: false };
   if (guarded.mcpRefused) {
     o.onEvent?.(
       `the MCP server ${app.mcpServer ?? app.app} points at ${guarded.elsewhere ?? "another app"}, not ${app.domain}: this run may not use it`,
@@ -266,7 +268,7 @@ async function runOne(
       mcpServer: app.mcpServer ?? app.app,
       ...(guarded.mcpRefused ? { mcpRefused: true } : {}),
       ...(guarded.readDenials.length > 0 ? { readDenials: guarded.readDenials } : {}),
-      ...(guarded.writable.length > 0 ? { writable: guarded.writable } : {}),
+      ...(guarded.writeDenials.length > 0 ? { writeDenials: guarded.writeDenials } : {}),
       ...(guarded.signIn ? { signIn: guarded.signIn } : {}),
       defaultBranch,
       ...(summons.branch ? { branch: summons.branch } : {}),

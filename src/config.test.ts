@@ -21,6 +21,7 @@ test("Wake's files are the person's alone, an older install's included", async (
     made: join(home, "worktrees.json"),
     branches: join(home, "branches.json"),
     fences: join(home, "fences"),
+    clones: join(home, "clones.json"),
     asked: join(home, "asked-repos.json"),
     history: join(home, "runs.json"),
     stops: join(home, "stop"),

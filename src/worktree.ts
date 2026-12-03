@@ -33,6 +33,7 @@ export const WORKTREES_DIR = join(".claude", "worktrees");
 // `worktree add` runs the clone's post-checkout hook, which a repository with
 // a committed hooks folder (husky) controls: Wake starts the agent, not that.
 const NO_HOOKS = ["-c", "core.hooksPath=/dev/null"];
+const SAFE = [...NO_HOOKS, "-c", "core.fsmonitor=false", "-c", "protocol.ext.allow=never"];
 
 /**
  * Where each tool keeps its worktrees, so a run's sits with the tool's own:
@@ -142,7 +143,8 @@ export async function prepareWorktree(
 ): Promise<Prepared> {
   const ours = o.ours ?? (async () => true);
   const madeBranch = o.madeBranch ?? (async () => false);
-  await git(run, ["fetch", "origin", "--prune", "--quiet"], o.clone);
+  // Hooks, fsmonitor and ext:: off: Wake's own git runs outside every sandbox.
+  await git(run, [...SAFE, "fetch", "origin", "--prune", "--quiet"], o.clone);
   // Forget worktrees whose folders were deleted by hand, so their branches
   // can be checked out again. Only folders already gone; never a locked one.
   await git(run, ["worktree", "prune"], o.clone);

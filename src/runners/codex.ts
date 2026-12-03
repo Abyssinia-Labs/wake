@@ -22,7 +22,8 @@ function tomlString(v: string): string {
 /**
  * The run's sandbox as Codex configuration: a permission profile, `wake`,
  * that reads the disk but not what read-fence.ts denies in the home, writes
- * the worktree, the clone's git folder and the temporary folders, and has
+ * the worktree and the temporary folders only (never the clone's git folder,
+ * whose config Wake's own git obeys: the PR 68 review), and has
  * no network, and the MCP server of the app's name switched off when it
  * points at another app (mcp-owner.ts).
  */
@@ -31,7 +32,6 @@ export function codexFence(o: ClaudeRun): string[] {
     [":root", "read"],
     ...(o.readDenials ?? []).map((path): [string, string] => [path, "none"]),
     [":workspace_roots", "write"],
-    ...(o.writable ?? []).map((path): [string, string] => [path, "write"]),
     [":tmpdir", "write"],
   ];
   const table = entries.map(([path, access]) => `${tomlString(path)}=${tomlString(access)}`);

@@ -76,6 +76,8 @@ export type Paths = {
   branches: string;
   /** What each run's tools may reach (run-fence.ts). */
   fences: string;
+  /** Each clone's git settings that can run a command, as Wake first saw them (clone-guard.ts). */
+  clones: string;
   /** The repositories each app has named in a summons (asked.ts). */
   asked: string;
   /** The runs this machine made, by name, for `wakectl open` (history.ts). */
@@ -113,7 +115,9 @@ export function paths(env: NodeJS.ProcessEnv = process.env, platform = process.p
     worktrees: join(home, "worktrees"),
     made: join(home, "worktrees.json"),
     branches: join(home, "branches.json"),
-    fences: env.WAKE_HOME ? join(home, "fences") : fenceDir(platform),
+    // Always here, $WAKE_HOME or not: the run tools read only here (run-fence.ts).
+    fences: fenceDir(platform),
+    clones: join(home, "clones.json"),
     asked: join(home, "asked-repos.json"),
     history: join(home, "runs.json"),
     stops: join(home, "stop"),

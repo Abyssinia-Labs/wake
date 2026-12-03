@@ -19,7 +19,11 @@ const base: ClaudeRun = {
 describe("Codex", () => {
   // The 2026-12-03 review (C2): workspace-write with network on let a prompt send ~/.ssh anywhere.
   test("headless in the worktree, in a profile with no network that reads none of the home", () => {
-    const args = codexArgs({ ...base, readDenials: ["/h/.ssh"], writable: ["/repo/.git"] });
+    const args = codexArgs({
+      ...base,
+      readDenials: ["/h/.ssh"],
+      writeDenials: ["/repo/.git/config"],
+    });
     expect(args.slice(0, 3)).toEqual(["codex", "exec", "--json"]);
     expect(args.join(" ")).not.toContain("network_access");
     expect(args).not.toContain("workspace-write");
@@ -27,7 +31,8 @@ describe("Codex", () => {
     const table = args.find((one) => one.startsWith("permissions.wake.filesystem=")) ?? "";
     expect(table).toContain('"/h/.ssh"="none"');
     expect(table).toContain('":workspace_roots"="write"');
-    expect(table).toContain('"/repo/.git"="write"');
+    // The PR 68 review (item 2): never the clone's git folder.
+    expect(table).not.toContain(".git");
     expect(table).not.toContain("network");
     expect(args.at(-1)).toBe("-");
     expect(args).not.toContain("--dangerously-bypass-approvals-and-sandbox");

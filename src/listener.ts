@@ -294,6 +294,7 @@ export async function listen(): Promise<void> {
         exec,
         now: Date.now(),
         herdrOpen: (run) => agentOpen(exec, agentName(run.ref, run.sessionId)),
+        clones: p.clones,
       },
     );
     for (const { path, why } of done.removed) note(`Removed the worktree ${path}: ${why}.`);

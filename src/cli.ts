@@ -1,5 +1,9 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --config=/dev/null --no-env-file
 // wakectl: pair Wake with an app, run the listener, and look after it.
+// Bun is told to load no bunfig.toml and no .env from where it starts: a
+// run's agent starts Wake's run tools from its worktree, outside its
+// sandbox, and the branch could ship either to run code there (the PR 68
+// review). The compiled binary is built with the same two switched off.
 import { parseArgs } from "node:util";
 import pkg from "../package.json";
 import { check } from "./commands/check";

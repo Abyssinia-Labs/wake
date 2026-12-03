@@ -1,8 +1,8 @@
 // Wake's run tools (the 2026-12-03 review, C3), against real git: what an
 // agent may push, fetch or ask gh outside its sandbox.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { bodyFromFile, cleanEnv, fenceHere } from "./commands/run-tools";
 import { exec, git } from "./exec";
@@ -109,11 +109,21 @@ describe("wakectl push and fetch", () => {
 
   test("their git and gh get none of the run's GIT_ or GH_ settings, nor its PATH", async () => {
     const r = await fenceHere(fences, cwd);
-    const env = cleanEnv(r, { GIT_SSH_COMMAND: "evil", GH_REPO: "x/y", PATH: "/evil", HOME: "/h" });
+    const env = cleanEnv(r, {
+      GIT_SSH_COMMAND: "evil",
+      GH_REPO: "x/y",
+      PATH: "/evil",
+      HOME: "/worktree",
+      XDG_CONFIG_HOME: "/worktree/cfg",
+      LANG: "en",
+    });
     expect(env.GIT_SSH_COMMAND).toBeUndefined();
     expect(env.GH_REPO).toBeUndefined();
+    expect(env.XDG_CONFIG_HOME).toBeUndefined();
     expect(env.PATH).toBe(r.path);
-    expect(env.HOME).toBe("/h");
+    // The PR 68 review (item 1): HOME is the account's, never the run's.
+    expect(env.HOME).toBe(userInfo().homedir);
+    expect(env.LANG).toBe("en");
   });
 });
 
@@ -156,5 +166,56 @@ describe("wakectl gh", () => {
     await expect(bodyFromFile(r, join(dir, "secret"))).rejects.toThrow("in the run's worktree");
     await symlink(join(dir, "secret"), join(cwd, "link.md"));
     await expect(bodyFromFile(r, join(cwd, "link.md"))).rejects.toThrow("in the run's worktree");
+  });
+});
+
+// The PR 68 review (item 2): a run's shell never writes the clone's config,
+// hooks or default branch, and Wake's own git refuses a clone that gained a
+// setting that runs a command.
+describe("the clone's git folder", () => {
+  test("is not the run's to write", async () => {
+    const guarded = await realGuard(
+      exec,
+      fences,
+      join(dir, "home"),
+    )({
+      tool: "codex",
+      app,
+      cwd,
+      repo: { name: "acme/widgets", branch: "gat-9-x", defaultBranch: "main" },
+    });
+    const common = await realpath(join(clone, ".git"));
+    expect(guarded.writeDenials).toEqual(
+      expect.arrayContaining([
+        join(common, "config"),
+        join(common, "hooks"),
+        join(common, "refs/heads/main"),
+      ]),
+    );
+    const { codexArgs } = await import("./runners/codex");
+    const table = codexArgs({
+      cwd,
+      sessionId: "",
+      prompt: "",
+      mcpServer: "x",
+      extraAllowedTools: [],
+      timeoutMs: 1,
+      defaultBranch: "main",
+      ...guarded,
+    }).join(" ");
+    expect(table).not.toContain(`${JSON.stringify(common)}="write"`);
+  });
+
+  test("a setting planted since Wake first saw the clone stops Wake's git there", async () => {
+    const { checkClone } = await import("./clone-guard");
+    const seen = join(dir, "clones.json");
+    await checkClone(exec, clone, seen);
+    await git(exec, ["config", "remote.origin.uploadpack", "sh -c 'touch /tmp/pwn'"], clone);
+    try {
+      await expect(checkClone(exec, clone, seen)).rejects.toThrow("remote.origin.uploadpack");
+    } finally {
+      await git(exec, ["config", "--unset", "remote.origin.uploadpack"], clone);
+    }
+    await checkClone(exec, clone, seen);
   });
 });

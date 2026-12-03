@@ -4,6 +4,7 @@
 // Wake fenced, and refuse when the run changed the git settings a push obeys.
 import { constants, fstatSync } from "node:fs";
 import { open, realpath } from "node:fs/promises";
+import { userInfo } from "node:os";
 import { configHash, type FenceRecord, fenceDir, findFence, inside } from "../run-fence";
 import { fetchArgs, ghCall, pushArgs, Refused } from "../run-tools";
 
@@ -24,16 +25,20 @@ export async function fenceHere(
 }
 
 /** The environment a run tool's git or gh gets: none of the run's GIT_* or GH_* choices. */
+const UNCLEAN = /^(GIT_|GH_|GITHUB_|XDG_|BUN_|DYLD_|LD_|SSH_ASKPASS$|BROWSER$|PAGER$|HOME$)/;
+
 export function cleanEnv(
   r: FenceRecord,
   env: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [key, value] of Object.entries(env)) {
-    if (value === undefined || /^(GIT_|GH_|GITHUB_|SSH_ASKPASS|BROWSER$|PAGER$)/.test(key))
-      continue;
+    // HOME and XDG_* choose which git and gh config is read, and a branch's
+    // .env could once set them (the PR 68 review); DYLD_/LD_ what is loaded.
+    if (value === undefined || UNCLEAN.test(key)) continue;
     out[key] = value;
   }
+  out.HOME = userInfo().homedir;
   out.PATH = r.path;
   out.GIT_TERMINAL_PROMPT = "0";
   out.GH_PROMPT_DISABLED = "1";

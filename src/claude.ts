@@ -20,8 +20,8 @@ export type ClaudeRun = {
   mcpRefused?: boolean;
   /** What the run's shell may not read in the home (read-fence.ts). */
   readDenials?: string[];
-  /** Folders outside the worktree the run's shell writes: its clone's git folder, for commits. */
-  writable?: string[];
+  /** What the run's shell may never write in its clone's git folder (run-guard.ts). */
+  writeDenials?: string[];
   /** How the person's Claude Code signs in, from their own settings (claude-user.ts). */
   signIn?: Record<string, unknown>;
   /** The default branch when the run has a repository; absent for a room. */

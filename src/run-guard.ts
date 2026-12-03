@@ -16,8 +16,12 @@ import { pushArgs } from "./run-tools";
 
 export type Guarded = {
   readDenials: string[];
-  /** Outside the worktree, what its commits write: the clone's git folder. */
-  writable: string[];
+  /**
+   * In the clone's git folder, what a run's shell may never write: its
+   * config and hooks, which Wake's own git and the person's obey, and the
+   * default branch's ref (the PR 68 review, item 2).
+   */
+  writeDenials: string[];
   mcpRefused: boolean;
   /** Where the refused server points, for the log. */
   elsewhere?: string;
@@ -69,14 +73,25 @@ export function realGuard(run: Exec, fences: string, home: string = userInfo().h
     const owner = await mcpOwner(o.tool, o.app.mcpServer ?? o.app.app, o.app.domain);
     const cwd = await real(o.cwd);
     const keep = [cwd, ...TOOLCHAINS.map((one) => join(home, one)), ...(await linkedTools(home))];
-    const writable: string[] = [];
+    const writeDenials: string[] = [];
     if (o.repo) {
       const gitDir = await git(run, ["rev-parse", "--path-format=absolute", "--git-dir"], cwd);
       const commonDir = await real(
         await git(run, ["rev-parse", "--path-format=absolute", "--git-common-dir"], cwd),
       );
       keep.push(commonDir);
-      writable.push(commonDir);
+      writeDenials.push(
+        ...[
+          "config",
+          "hooks",
+          "modules",
+          "info",
+          "packed-refs",
+          "shallow",
+          `refs/heads/${o.repo.defaultBranch}`,
+        ].map((part) => join(commonDir, part)),
+        join(gitDir, "config.worktree"),
+      );
       const where = { cwd, gitDir, commonDir };
       await writeFence(fences, {
         ...where,
@@ -92,7 +107,7 @@ export function realGuard(run: Exec, fences: string, home: string = userInfo().h
     }
     return {
       readDenials: await readDenials({ home: await real(home), keep }),
-      writable,
+      writeDenials,
       ...(o.tool === "claude" ? { signIn: await readSignIn(home) } : {}),
       mcpRefused: !owner.ok,
       ...(owner.ok ? {} : { elsewhere: owner.elsewhere }),

@@ -6,6 +6,7 @@
 // tab still shows, and one a follow-up may still continue (run.ts).
 import { stat } from "node:fs/promises";
 import { dirname } from "node:path";
+import { checkClone } from "./clone-guard";
 import { untrustCodexFolder } from "./codex-trust";
 import type { Paths } from "./config";
 import { type Exec, git, gitOk } from "./exec";
@@ -27,6 +28,8 @@ export type TidyDeps = {
   now: number;
   /** Whether a run's herdr tab is still open, its session on screen. */
   herdrOpen: (run: RunRecord) => Promise<boolean>;
+  /** Each clone's git settings that can run a command, as Wake first saw them (clone-guard.ts). */
+  clones?: string;
 };
 
 /** The latest run in a folder, and when it last did anything. */
@@ -91,13 +94,22 @@ async function judge(
   const last = lastIn(history, path);
   if (last?.herdr && (await deps.herdrOpen(last)))
     return { remove: false, why: "its herdr tab is open" };
-  if ((await git(run, ["status", "--porcelain"], path)) !== "") {
+  // Outside every sandbox: no fsmonitor the clone's config names (the PR 68 review).
+  if ((await git(run, ["-c", "core.fsmonitor=false", "status", "--porcelain"], path)) !== "") {
     return { remove: false, why: "it has uncommitted changes" };
   }
   const branch = await git(run, ["rev-parse", "--abbrev-ref", "HEAD"], path);
   const repo = dirname(
     await git(run, ["rev-parse", "--path-format=absolute", "--git-common-dir"], path),
   );
+  // A clone whose settings gained one that runs a command gets no git from Wake.
+  if (deps.clones) {
+    try {
+      await checkClone(run, repo, deps.clones);
+    } catch {
+      return { remove: false, why: "its clone's git settings changed since Wake last ran there" };
+    }
+  }
   // Once a tidy per clone: what the remote has now, without asking for a password.
   if (!fetched.has(repo)) {
     await run(
@@ -105,6 +117,12 @@ async function judge(
         "/usr/bin/env",
         "GIT_TERMINAL_PROMPT=0",
         "git",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "protocol.ext.allow=never",
         "-c",
         "http.lowSpeedLimit=1000",
         "-c",

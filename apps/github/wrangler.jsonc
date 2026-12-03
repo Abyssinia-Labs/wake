@@ -9,6 +9,10 @@
   "compatibility_flags": ["nodejs_compat"],
   "routes": [{ "pattern": "github.wakectl.dev", "custom_domain": true }],
   "observability": { "enabled": true },
+  // wake-server 0.6's sweep (createSweep): leases on claims, deadlines on asks,
+  // and deleting what is done with. Every 15 minutes; each run reads only rows
+  // that are due, in batches of 100.
+  "triggers": { "crons": ["*/15 * * * *"] },
   // A pending stream re-reads D1 every 10 s for two minutes; give it room. Paid plan only.
   "limits": { "cpu_ms": 60000 },
   "vars": {

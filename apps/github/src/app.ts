@@ -40,20 +40,59 @@ export type BridgeConfig = {
   marketplaceSecret?: string;
 };
 
+type Storage = { store: WakeStore; asks: Asks; kv: Kv };
+
+/** The bridge's Wake, the same for its requests and its sweep, so an end posts its comment either way. */
+function bridgeWake(storage: Storage, github: ReturnType<typeof gitHub>, now?: () => number): Wake {
+  return new Wake({
+    app: "github",
+    store: storage.store,
+    keyPrefix: "ghw_",
+    hooks: githubHooks(storage.asks, github),
+    plan: devicePlan(storage.kv),
+    ...(now ? { now } : {}),
+  });
+}
+
+/** Sweep rounds a scheduled run takes at most: 10 of wake-server's batches of 100 per kind. */
+export const SWEEP_ROUNDS = 10;
+
+/**
+ * The bridge's upkeep, run by the Worker's cron (wrangler.jsonc): wake-server
+ * 0.6 ends quiet claims, unanswered asks and untaken summonses, and deletes
+ * what is done with, only in a sweep. Rounds until there is nothing more, or
+ * SWEEP_ROUNDS; the next cron takes up the rest.
+ */
+export function createSweep(
+  storage: Storage,
+  config: Pick<BridgeConfig, "appId" | "privateKey">,
+  fetcher: typeof fetch = fetch,
+  now?: () => number,
+): () => Promise<{ changed: number; rounds: number; done: boolean }> {
+  const wake = bridgeWake(
+    storage,
+    gitHub({ appId: config.appId, privateKey: config.privateKey }, fetcher),
+    now,
+  );
+  return async () => {
+    let changed = 0;
+    for (let round = 1; round <= SWEEP_ROUNDS; round++) {
+      const swept = await wake.sweep();
+      changed += swept.changed;
+      if (swept.done) return { changed, rounds: round, done: true };
+    }
+    return { changed, rounds: SWEEP_ROUNDS, done: false };
+  };
+}
+
 export function createBridge(
-  storage: { store: WakeStore; asks: Asks; kv: Kv },
+  storage: Storage,
   config: BridgeConfig,
   fetcher: typeof fetch = fetch,
 ): (req: Request) => Promise<Response> {
   const github = gitHub({ appId: config.appId, privateKey: config.privateKey }, fetcher);
   const { asks, kv } = storage;
-  const wake = new Wake({
-    app: "github",
-    store: storage.store,
-    keyPrefix: "ghw_",
-    hooks: githubHooks(asks, github),
-    plan: devicePlan(kv),
-  });
+  const wake = bridgeWake(storage, github);
   const routes = wakeHandler(wake, config.maxStreamMs ? { maxStreamMs: config.maxStreamMs } : {});
   const host = new URL(config.origin).host;
 

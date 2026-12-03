@@ -36,6 +36,9 @@ that serves wake/v1 over HTTP. What changed in `wakectl` is in
 
 ### Changed
 
+- **`summon` refuses a branch Wake would drop.** One that starts with `refs/`, is `HEAD`, or has a
+  part that starts with a dot or ends in `.lock` is `INVALID_SUMMONS`, instead of a summons no
+  machine ever takes.
 - **New tables and indexes: migrate before you deploy.** `wake_limits` and `wake_revoked` are new,
   with indexes for the sweep and the live reads; no columns change. drizzle-kit finds them,
   `WAKE_TABLES_SQL` run again adds them, and on SQLite `WAKE_SQLITE_0_6_UPGRADE` does (safe to run

@@ -25,6 +25,9 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
 
 ### Changed
 
+- **`summon` refuses a branch Wake would drop.** One that starts with `refs/`, is `HEAD`, or has a
+  part that starts with a dot or ends in `.lock` is `INVALID_SUMMONS: branch`, instead of a
+  summons no machine ever takes.
 - **`places.pair` and `devices.watch` answer a refusal instead of throwing `CODE_INVALID`.** They
   answer `{ refused: "code_invalid" }` (or `"agent_unavailable"`, `"rate_limited"`), so the try
   stays counted. Only a host that called them directly, rather than through `registerRoutes`,

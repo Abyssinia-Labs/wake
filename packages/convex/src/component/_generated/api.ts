@@ -22,6 +22,7 @@ import type * as runs from "../runs.js";
 import type * as scopes from "../scopes.js";
 import type * as shape from "../shape.js";
 import type * as summonses from "../summonses.js";
+import type * as tell from "../tell.js";
 import type * as upkeep from "../upkeep.js";
 import type * as views from "../views.js";
 import type * as watch from "../watch.js";
@@ -50,6 +51,7 @@ const fullApi: ApiFromModules<{
   scopes: typeof scopes;
   shape: typeof shape;
   summonses: typeof summonses;
+  tell: typeof tell;
   upkeep: typeof upkeep;
   views: typeof views;
   watch: typeof watch;

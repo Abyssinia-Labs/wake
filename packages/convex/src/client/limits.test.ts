@@ -115,6 +115,29 @@ describe("pair", () => {
     expect(await t.run(async (ctx) => await ctx.db.query("limits").take(5))).toEqual([]);
   });
 
+  test("a cleanup job that died is replaced by the next new window", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.UTC(2026, 11, 3, 12, 0, 0));
+    const { t, ctx } = harness();
+    const sweeps = () =>
+      t.run(async (ctx) =>
+        (await ctx.db.system.query("_scheduled_functions").collect()).filter(
+          (job) => job.name.includes("limits") && job.state.kind === "pending",
+        ),
+      );
+    expect((await handlePair(ctx, guess("10.0.0.1"), component, o)).status).toBe(400);
+    // The job dies, as a throw or a cancel would leave it.
+    await t.run(async (ctx) => {
+      for (const job of await ctx.db.system.query("_scheduled_functions").collect()) {
+        if (job.name.includes("limits")) await ctx.scheduler.cancel(job._id);
+      }
+    });
+    expect(await sweeps()).toEqual([]);
+    vi.advanceTimersByTime(2 * 60_000);
+    expect((await handlePair(ctx, guess("10.0.0.2"), component, o)).status).toBe(400);
+    expect(await sweeps()).toHaveLength(1);
+  });
+
   test("trustHeader reads the entry its proxies' count names, from the end", () => {
     const req = new Request("https://h/", {
       headers: { "x-forwarded-for": "6.6.6.6, 1.2.3.4, 10.0.0.1" },

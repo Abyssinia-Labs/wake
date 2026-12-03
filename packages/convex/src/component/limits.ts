@@ -13,6 +13,7 @@
 // job per row.
 import { v } from "convex/values";
 import { internal } from "./_generated/api.js";
+import type { Doc } from "./_generated/dataModel.js";
 import type { MutationCtx } from "./_generated/server.js";
 import { internalMutation } from "./_generated/server.js";
 import { HOUR, type Limit, type LimitRoute, MINUTE, type RateLimited } from "./guards.js";
@@ -34,15 +35,26 @@ async function countOf(ctx: MutationCtx, bucket: string, windowStart: number) {
     .unique();
 }
 
-/** The one sweep, scheduled for `at` unless one already waits. */
+/** Schedules the sweep for `at`, and keeps its job on the `jobs` row. */
+async function schedule(ctx: MutationCtx, row: Doc<"jobs"> | null, at: number): Promise<void> {
+  const job = await ctx.scheduler.runAt(at, internal.limits.sweep, {});
+  if (row) await ctx.db.patch(row._id, { at, job });
+  else await ctx.db.insert("jobs", { name: SWEEPER, at, job });
+}
+
+/**
+ * The one sweep, scheduled for `at` unless one already waits. A job that
+ * died (failed, canceled, gone) waits for nothing, so it is replaced.
+ */
 async function sweepBy(ctx: MutationCtx, at: number): Promise<void> {
-  const job = await ctx.db
+  const row = await ctx.db
     .query("jobs")
     .withIndex("by_name", (q) => q.eq("name", SWEEPER))
     .unique();
-  if (job) return;
-  await ctx.db.insert("jobs", { name: SWEEPER, at });
-  await ctx.scheduler.runAt(at, internal.limits.sweep, {});
+  const job = row?.job ? await ctx.db.system.get(row.job) : null;
+  const kind = job?.state.kind;
+  if (kind === "pending" || kind === "inProgress") return;
+  await schedule(ctx, row, at);
 }
 
 async function hit(ctx: MutationCtx, bucket: string, windowStart: number) {
@@ -131,9 +143,7 @@ export const sweep = internalMutation({
       if (job) await ctx.db.delete(job._id);
       return null;
     }
-    if (job) await ctx.db.patch(job._id, { at: next });
-    else await ctx.db.insert("jobs", { name: SWEEPER, at: next });
-    await ctx.scheduler.runAt(next, internal.limits.sweep, {});
+    await schedule(ctx, job, next);
     return null;
   },
 });

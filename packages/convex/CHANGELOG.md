@@ -80,8 +80,9 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
   `new Wake(...)`: your mutation, with `endedArgs`, runs in the same transaction whenever a
   summons ends, whatever ended it (a run's finish, `settle`, the owner's no, a deadline, a
   forgotten place, a revoked agent), so your own record of it (a task's "live") moves with it.
-  A throw in it is logged and the end stands. Summonses made before you pass it take it the next
-  time they are asked about.
+  If it throws, the end stands, the failure is logged with why, and it is tried again a minute
+  on, doubling, five times at most. Summonses made before you pass it take it the next time they
+  are asked about.
 - **`registerRoutes` takes `devices: false`.** An app that makes no watch codes leaves
   `POST /wake/v1/watch` unmounted, so it answers 404 and `wakectl check` passes without the watch
   calls.

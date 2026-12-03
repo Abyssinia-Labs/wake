@@ -129,6 +129,15 @@ wakeHandler(wake, { clientIp: trustHeader("fly-client-ip") }); // Fly
 wakeHandler(wake, { clientIp: trustHeader("x-forwarded-for", { hops: 2 }) }); // CDN, then a load balancer
 ```
 
+**An origin reachable around the proxy goes around it.** If your server
+also answers on an address that skips your proxy (a platform URL like
+`*.fly.dev` or `*.vercel.app`, or the origin's own IP), a caller there
+skips your edge rule and writes any header that rule would have set.
+`trustHeader` is only sound when the origin is reachable only through the
+proxy (firewalled to the proxy's addresses, or with Cloudflare's
+authenticated origin pulls), or when the header is one a caller can't
+forge. Otherwise leave `clientIp` out.
+
 An agent holds at most three live pair codes and three live watch codes:
 making a fourth spends the oldest.
 

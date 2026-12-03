@@ -104,6 +104,16 @@ end, where a caller can't write: the last entry, or with
 `{ hops: 2 }` the second from last, behind two proxies that each append.
 An IPv6 address counts by its /64.
 
+**Your deployment's own address goes around your proxy.**
+`<deployment>.convex.site` answers anyone who calls it directly, so a
+caller there skips an edge rule you set on your custom domain, and writes
+any header that rule would have set, `cf-connecting-ip` included.
+`trustHeader` is only sound if that can't happen: if the deployment's URL
+itself is reachable only through your proxy, or your proxy's header is one
+a caller can't forge (one it signs, say). Otherwise leave `clientIp` out,
+and count on the edge limit for callers of your domain and the code space
+for the rest.
+
 **Discovery.** Serve `https://<your domain>/.well-known/wake` with
 `discovery({ convexUrl, httpBase })`, from wherever your domain is served.
 If your domain is your Convex site, pass `discovery` to `registerRoutes`
@@ -138,7 +148,10 @@ export const onWakeEnded = internalMutation({
 
 It is kept on each summons as a function handle when `summon` makes it,
 so summonses made before you passed it learn it the next time they are
-asked about. Don't throw in it: a throw is logged and the end stands.
+asked about. If it throws, the end still stands: its own writes are
+undone, the failure is logged with why, and it is tried again through the
+scheduler a minute on, then 2, 4, 8 and 16 minutes on, then given up
+(logged too).
 `components.wake.wire.finish`, if you wrap it yourself, answers whether
 it ended the place's run: false, never a throw, for another place's
 summons or one already ended (`exposeApi`'s `finish` answers `null`, as

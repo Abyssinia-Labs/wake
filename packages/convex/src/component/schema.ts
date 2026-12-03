@@ -119,7 +119,12 @@ export default defineSchema({
 
   // The component's own recurring jobs, one row each while scheduled, so
   // one runs at a time (`limits.sweep`).
-  jobs: defineTable({ name: v.string(), at: v.number() }).index("by_name", ["name"]),
+  jobs: defineTable({
+    name: v.string(),
+    at: v.number(),
+    /** Its scheduled job, so one that died is seen and replaced. */
+    job: v.optional(v.id("_scheduled_functions")),
+  }).index("by_name", ["name"]),
 
   // Something the owner watches the agent on: a phone, a browser, a Mac.
   // Its watch key is kept as a hash, as a place's is.

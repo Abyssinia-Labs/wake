@@ -159,7 +159,12 @@ is counted.
 Both packages hold at most three live codes of each kind per agent. Where
 the host names a header its proxy writes, they also allow 10 tries a
 minute from one address, and 30 wrong codes an hour from one address lock
-that address out until the hour is out (forget: 30 and 60).
+that address out until the hour is out (forget: 30 and 60). Such a header
+is only as good as the path to the app: an origin that answers around the
+proxy (a Convex deployment's own `.convex.site` address, a platform's
+default URL) lets a caller skip the edge limit and forge the header, so an
+app SHOULD read an address only where every path to it passes the proxy,
+or the header can't be forged.
 
 `429` is new in `wake/v1`, as additive as a new field: a Wake that doesn't
 know it reports it as an error with its status and code (`Pairing answered

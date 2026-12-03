@@ -57,6 +57,8 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
 
 ### Fixed
 
+- **A run longer than a day keeps its claim.** Wake tells the app again every four hours that a
+  run is still going, so an app that fails a claim it hears nothing of for a day doesn't end it.
 - **A summons on a Bun repository no longer fails when `bun` isn't installed.** The single
   binary carries its own Bun; Wake now skips the install and says so.
 

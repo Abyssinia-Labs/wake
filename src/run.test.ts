@@ -128,6 +128,36 @@ describe("runSummons", () => {
     expect(seen[0]?.name).toBe(`Launch plan · ${named}`);
   });
 
+  // The server's review: an app fails a claim it hears nothing of for a day,
+  // so a run that goes on says so again while it does.
+  test("a long run tells the app again that it is still going", async () => {
+    const reports: unknown[] = [];
+    const slow: RunDeps = {
+      ...deps([]),
+      claude: async () => {
+        await Bun.sleep(60);
+        return { ok: true };
+      },
+    };
+    await runSummons(page, { prompt: "x" }, app, {
+      config: defaults(),
+      paths: p,
+      deps: slow,
+      onStart: () => {},
+      heartbeatMs: 10,
+      report: async (run) => {
+        reports.push(run);
+        return true;
+      },
+    });
+    const count = reports.length;
+    expect(count).toBeGreaterThanOrEqual(3);
+    expect(new Set(reports.map((one) => JSON.stringify(one))).size).toBe(1);
+    await Bun.sleep(40);
+    // Not after the run ended.
+    expect(reports.length).toBe(count);
+  });
+
   test("an app without wake:started leaves the agent to say it is on it", async () => {
     const seen: ClaudeRun[] = [];
     await runSummons(page, { prompt: "x" }, app, {

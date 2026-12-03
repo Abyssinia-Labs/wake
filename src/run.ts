@@ -103,6 +103,9 @@ export function composePrompt(
   );
 }
 
+/** Well inside the day an app waits before it fails a claim it hears nothing of. */
+export const HEARTBEAT_MS = 4 * 60 * 60_000;
+
 // One run per branch at a time: two would share a worktree, and each would
 // commit over the other's work. A second waits for the first.
 const branches = new Map<string, Promise<unknown>>();
@@ -157,8 +160,10 @@ async function runOne(
     paths: Paths;
     deps: RunDeps;
     onStart: (s: Started) => void;
-    /** Tells the app the run started (`wake:started`); false when it can't hear it. */
+    /** Tells the app the run started (`wake:started`), and again while it goes; false when it can't hear it. */
     report?: (run: RunReport) => Promise<boolean>;
+    /** How often a run going on says so again; every four hours when absent. */
+    heartbeatMs?: number;
     /** Each step of the run, for the listener's log. */
     onEvent?: (line: string) => void;
     /** Aborted when its owner stops the run (`wakectl stop`). */
@@ -258,43 +263,55 @@ async function runOne(
     o.onEvent?.("herdr is not running, so this run is headless");
   }
   o.onStart({ sessionId: ours ? sessionId : "", cwd, tool, name, herdr });
-  const acknowledged =
-    (await o.report?.({ name, tool, ...(ours ? { session: sessionId } : {}) })) ?? false;
+  let said: RunReport = { name, tool, ...(ours ? { session: sessionId } : {}) };
+  const acknowledged = (await o.report?.(said)) ?? false;
+  // The app fails a claim it hears nothing of for a day (wake/v1, "A summons's
+  // life"), so a long run says it is still going every few hours.
+  const beat = o.report
+    ? setInterval(() => void o.report?.(said).catch(() => false), o.heartbeatMs ?? HEARTBEAT_MS)
+    : undefined;
+  beat?.unref?.();
   const model = o.config.models[tool];
   // Codex doesn't say which model it began on, so the log says what was asked for.
   if (model) o.onEvent?.(`model: ${describeModel(tool, model)}`);
-  const result = await o.deps.claude(
-    {
-      cwd,
-      sessionId,
-      ...(earlier ? { resume: true } : {}),
-      tool,
-      acknowledged,
-      onSession: (id) => {
-        o.onStart({ sessionId: id, cwd, tool, name, herdr });
-        void o.report?.({ name, tool, session: id });
+  let result: ClaudeResult;
+  try {
+    result = await o.deps.claude(
+      {
+        cwd,
+        sessionId,
+        ...(earlier ? { resume: true } : {}),
+        tool,
+        acknowledged,
+        onSession: (id) => {
+          o.onStart({ sessionId: id, cwd, tool, name, herdr });
+          said = { name, tool, session: id };
+          void o.report?.(said);
+        },
+        prompt: composePrompt(run, summons, ours ? sessionId : null, earlier ? name : undefined),
+        mcpServer: app.mcpServer ?? app.app,
+        ...(guarded.mcpRefused ? { mcpRefused: true } : {}),
+        ...(guarded.readDenials.length > 0 ? { readDenials: guarded.readDenials } : {}),
+        ...(guarded.writeDenials.length > 0 ? { writeDenials: guarded.writeDenials } : {}),
+        ...(guarded.signIn ? { signIn: guarded.signIn } : {}),
+        defaultBranch,
+        ...(summons.branch ? { branch: summons.branch } : {}),
+        extraAllowedTools: o.config.extraAllowedTools,
+        timeoutMs: o.config.runTimeoutMinutes * 60_000,
+        name: runTitle(summons.target.ref, name),
+        runName: name,
+        permissionMode: o.config.permissionMode,
+        ...(model ? { model } : {}),
+        trustFolder: o.config.trustCodexWorktrees,
+        ...(o.onEvent ? { onEvent: o.onEvent } : {}),
+        ...(o.signal ? { signal: o.signal } : {}),
+        ...(o.onWaiting ? { onWaiting: o.onWaiting } : {}),
       },
-      prompt: composePrompt(run, summons, ours ? sessionId : null, earlier ? name : undefined),
-      mcpServer: app.mcpServer ?? app.app,
-      ...(guarded.mcpRefused ? { mcpRefused: true } : {}),
-      ...(guarded.readDenials.length > 0 ? { readDenials: guarded.readDenials } : {}),
-      ...(guarded.writeDenials.length > 0 ? { writeDenials: guarded.writeDenials } : {}),
-      ...(guarded.signIn ? { signIn: guarded.signIn } : {}),
-      defaultBranch,
-      ...(summons.branch ? { branch: summons.branch } : {}),
-      extraAllowedTools: o.config.extraAllowedTools,
-      timeoutMs: o.config.runTimeoutMinutes * 60_000,
-      name: runTitle(summons.target.ref, name),
-      runName: name,
-      permissionMode: o.config.permissionMode,
-      ...(model ? { model } : {}),
-      trustFolder: o.config.trustCodexWorktrees,
-      ...(o.onEvent ? { onEvent: o.onEvent } : {}),
-      ...(o.signal ? { signal: o.signal } : {}),
-      ...(o.onWaiting ? { onWaiting: o.onWaiting } : {}),
-    },
-    { mode: herdr ? "herdr" : "headless", ref: summons.target.ref, tool },
-  );
+      { mode: herdr ? "herdr" : "headless", ref: summons.target.ref, tool },
+    );
+  } finally {
+    clearInterval(beat);
+  }
   // Codex has no network in its sandbox, so Wake pushes what it committed (runners/codex.ts).
   if (tool === "codex" && defaultBranch && !o.signal?.aborted) {
     const pushed = await o.deps.pushAfter?.(cwd);

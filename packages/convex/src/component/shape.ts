@@ -155,14 +155,29 @@ export function isPushToken(text: string): boolean {
   return PUSH_TOKEN.test(text);
 }
 
-// The host's server posts to it, so https only, with no exception for this
-// machine as a summons's URL has.
+/**
+ * The browsers' push services, and their subdomains: the host's server
+ * posts to the endpoint, so a device must not be able to name any other
+ * address (one inside the host's network, say).
+ */
+export const WEB_PUSH_HOSTS = [
+  "fcm.googleapis.com",
+  "push.services.mozilla.com",
+  "push.apple.com",
+  "notify.windows.com",
+] as const;
+
+function isPushHost(host: string): boolean {
+  return WEB_PUSH_HOSTS.some((one) => host === one || host.endsWith(`.${one}`));
+}
+
+// https only, with no exception for this machine as a summons's URL has.
 function isWebPush(w: NonNullable<PushShape["webPush"]>): boolean {
   if (!BASE64URL.test(w.keys.p256dh) || !BASE64URL.test(w.keys.auth)) return false;
   if (w.endpoint.length > 2048) return false;
   try {
     const url = new URL(w.endpoint);
-    return url.protocol === "https:" && !url.username && !url.password;
+    return url.protocol === "https:" && !url.username && !url.password && isPushHost(url.hostname);
   } catch {
     return false;
   }

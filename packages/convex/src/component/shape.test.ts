@@ -37,6 +37,22 @@ describe("wake:push", () => {
     const keys = { ...webPush.keys, auth: "short" };
     expect(isPush({ kinds: ["ask"], webPush: { ...webPush, keys } }, "web")).toBe(false);
   });
+  test("a Web Push endpoint is a browser's push service, never anywhere else", () => {
+    for (const endpoint of [
+      "https://web.push.apple.com/QGuQyavXutnMH",
+      "https://updates.push.services.mozilla.com/wpush/v2/gAAAA",
+      "https://wns2-par02p.notify.windows.com/w/?token=BQYAAA",
+    ]) {
+      expect(isPush({ kinds: ["ask"], webPush: { ...webPush, endpoint } }, "web")).toBe(true);
+    }
+    for (const endpoint of [
+      "https://internal.example/admin",
+      "https://fcm.googleapis.com.evil.example/x",
+      "https://evilpush.apple.com/x",
+    ]) {
+      expect(isPush({ kinds: ["ask"], webPush: { ...webPush, endpoint } }, "web")).toBe(false);
+    }
+  });
   test("only the way its platform has, and only kinds the spec names, once each", () => {
     expect(isPush({ kinds: ["ask"], apns }, "web")).toBe(false);
     expect(isPush({ kinds: ["ask"], webPush }, "ios")).toBe(false);

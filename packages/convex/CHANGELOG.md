@@ -41,6 +41,9 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
   deleted once claimed or ended. Summonses made before this release keep theirs on the row, and
   `claim` still reads it there: no migration is needed (`migrate` moves them, below).
 - **`wake:finish`'s reason loses control and format characters.** Your app shows it to people.
+- **`wake:push` takes a Web Push endpoint only on a browser's push service.** Google's, Mozilla's,
+  Apple's or Microsoft's (`WEB_PUSH_HOSTS`): your server posts to it, so a device can't point it
+  at an address inside your network.
 
 - **Nothing waits for ever.** A claimed run with no word from its machine (claim, `wake:started`,
   `wake:waiting`) in 24 hours fails, "No word from the machine in 24 hours." (seven days while it

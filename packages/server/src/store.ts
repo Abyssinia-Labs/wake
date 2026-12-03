@@ -184,8 +184,8 @@ export interface WakeStore {
   ): Promise<SummonsRow[]>;
   /** An agent's summonses in every state, newest first: what its owner's devices list. */
   latestOf(agent: string, limit: number): Promise<SummonsRow[]>;
-  /** An owner's, newest change first. */
-  summonsesOwnedBy(owner: string, limit: number): Promise<SummonsRow[]>;
+  /** An owner's, newest change first, without the dropped, in one scope when given. */
+  summonsesOwnedBy(owner: string, limit: number, scope?: string): Promise<SummonsRow[]>;
   /** A scope's (a tenant's), newest change first, for its audit. */
   summonsesInScope(scope: string, limit: number): Promise<SummonsRow[]>;
   /**

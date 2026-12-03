@@ -96,8 +96,18 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
   after a step died resumes it at that step. Until it runs, old claims stay claimed
   until their subject is asked about again, and old prompts stay on their rows.
 
+### Removed
+
+- **`registerRoutes` takes no `pathPrefix`.** Wake and `wakectl check` look for the routes under
+  `/wake/v1` on your `httpBase`, so any other prefix left Wake unable to pair. The routes are
+  always there now; an old `pathPrefix` is ignored.
+
 ### Fixed
 
+- **`forOwner` reads by state, so dropped summonses never hide what ran.** It read the owner's 500
+  newest and filtered in code, so 500 newer dropped ones, or another scope's, left a person's
+  runs list empty. It now reads at most `limit` rows a state through an index by owner, scope and
+  state.
 - **`@abyssinia-labs/wake-convex/test` registers only the component's functions.** In a source
   checkout it took the component's own tests too.
 - **A subject's live summons is never lost behind ended ones.** `summon`, `settle` and

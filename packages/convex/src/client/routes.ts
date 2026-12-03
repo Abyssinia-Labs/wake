@@ -158,14 +158,14 @@ export function registerRoutes(
   http: HttpRouter,
   component: ComponentApi,
   o: RouteOptions & {
-    pathPrefix?: string;
     /** False for an app that makes no watch codes: `watch` isn't mounted, so it is 404. */
     devices?: boolean;
     discovery?: { convexUrl: string; httpBase: string };
   },
 ): void {
   if (!APP.test(o.app)) throw new Error(`wake/v1 app names are ${APP}; "${o.app}" is not one.`);
-  const prefix = (o.pathPrefix ?? "/wake/v1").replace(/\/+$/, "");
+  // Where Wake and `wakectl check` look, under `httpBase`: not configurable.
+  const prefix = "/wake/v1";
   http.route({
     path: `${prefix}/pair`,
     method: "POST",

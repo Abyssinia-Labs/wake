@@ -136,6 +136,18 @@ describe("registerRoutes", () => {
     }
   });
 
+  test("the routes are always under /wake/v1, where Wake looks; a pathPrefix is ignored", () => {
+    const http = httpRouter();
+    // A host still passing 0.4's option, untyped: Wake would never find /api/pair.
+    const old: Parameters<typeof registerRoutes>[2] & { pathPrefix?: string } = {
+      app: "example",
+      pathPrefix: "/api",
+    };
+    registerRoutes(http, component, old);
+    expect(http.lookup("/wake/v1/pair", "POST")).not.toBeNull();
+    expect(http.lookup("/api/pair", "POST")).toBeNull();
+  });
+
   test("the handlers are exported for a host that mounts its own routes", async () => {
     const index = await import("./index.js");
     expect(typeof index.handlePair).toBe("function");

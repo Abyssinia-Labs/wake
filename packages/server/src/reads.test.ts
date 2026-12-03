@@ -64,5 +64,19 @@ for (const kind of STORES) {
       await wake.waiting(key, id, false);
       expect(await seen()).toBe((first ?? 0) + 6 * 60_000);
     });
+
+    test("what ran shows past 600 newer dropped ones and another scope's", async () => {
+      const { wake, advance } = await testWake(kind);
+      await wake.summon(ask({ subject: "ran", scope: "w1" }));
+      await wake.settle({ subject: "ran", state: "done", reason: "Done." });
+      for (let i = 0; i < 300; i++) {
+        advance(1);
+        await wake.summon(ask({ subject: `d-${i}` }));
+        await wake.settle({ subject: `d-${i}`, state: "dropped", reason: "No." });
+        await wake.summon(ask({ subject: `o-${i}`, scope: "w2" }));
+      }
+      const mine = await wake.forOwner({ owner: "ada", scope: "w1" });
+      expect(mine.map((one) => [one.subject, one.state])).toEqual([["ran", "done"]]);
+    });
   });
 }

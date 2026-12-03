@@ -44,10 +44,7 @@ export async function forOwner(
   now: number,
 ): Promise<SummonsView[]> {
   const limit = Math.max(1, Math.min(o.limit ?? 20, 50));
-  return (await store.summonsesOwnedBy(o.owner, 500))
-    .filter((row) => row.state !== "dropped" && (o.scope === undefined || row.scope === o.scope))
-    .slice(0, limit)
-    .map((row) => viewOf(row, now));
+  return (await store.summonsesOwnedBy(o.owner, limit, o.scope)).map((row) => viewOf(row, now));
 }
 
 /** A tenant's summonses in every state, newest first, at most `limit` (50; 200 at most). */

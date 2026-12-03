@@ -193,6 +193,8 @@ export default defineSchema({
     .index("by_agent_state", ["agent", "state", "at"])
     .index("by_agent_at", ["agent", "at"])
     .index("by_owner_state", ["owner", "state", "at"])
+    .index("by_owner_state_updated", ["owner", "state", "updatedAt"])
+    .index("by_owner_scope_state_updated", ["owner", "scope", "state", "updatedAt"])
     .index("by_owner_updated", ["owner", "updatedAt"])
     .index("by_place_state", ["place", "state"])
     .index("by_scope", ["scope"]),

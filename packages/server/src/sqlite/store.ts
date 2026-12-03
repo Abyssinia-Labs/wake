@@ -14,6 +14,7 @@ import {
   inArray,
   isNull,
   lt,
+  ne,
   type SQL,
 } from "drizzle-orm";
 import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core";
@@ -157,9 +158,17 @@ export function sqliteStore<R, S extends Record<string, unknown>>(
         .limit(limit);
       return rows.map(summons);
     },
-    async summonsesOwnedBy(owner, limit) {
+    async summonsesOwnedBy(owner, limit, scope) {
+      // Dropped ones and other scopes are left out here, in the database,
+      // so no number of them crowds out what ran.
       const rows = await summonses()
-        .where(eq(wakeSummonses.owner, owner))
+        .where(
+          and(
+            eq(wakeSummonses.owner, owner),
+            ne(wakeSummonses.state, "dropped"),
+            scope === undefined ? undefined : eq(wakeSummonses.scope, scope),
+          ),
+        )
         .orderBy(desc(wakeSummonses.updatedAt))
         .limit(limit);
       return rows.map(summons);

@@ -76,6 +76,10 @@ that serves wake/v1 over HTTP. What changed in `wakectl` is in
 
 ### Fixed
 
+- **`forOwner` leaves out dropped summonses and other scopes in the database.** It read the
+  owner's 500 newest and filtered them, so 500 newer dropped ones, or another scope's, left a
+  person's runs list empty. A custom `WakeStore`'s `summonsesOwnedBy` takes `scope` and leaves
+  out the dropped.
 - **A claimed summons whose machine died no longer blocks its subject for good.** The next ask
   about it fails the quiet claim and makes a new summons; forgetting the place fails what it was
   running.

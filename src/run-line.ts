@@ -57,7 +57,7 @@ function words(line: string): Word[] | null {
 }
 
 export const RUN_LINE_RULE =
-  "Run Wake's run tools as a line of their own: no $, backquotes, redirections, pipes, ; or &&, and no VAR=value in front. A body goes in with --body-file <a file in the worktree>, or --body-file - and a quoted here-document (<<'EOF').";
+  "Run Wake's run tools as a line of their own: no $, backquotes, redirections, pipes, ; or &&, and no VAR=value in front. A body goes in with --body-file <a file in the worktree's top folder>, or --body-file - and a quoted here-document (<<'EOF').";
 
 /** Why the line may not run, or null when it starts no run tool or is one done right. */
 export function refuseRunLine(command: string): string | null {
@@ -75,7 +75,7 @@ export function refuseRunLine(command: string): string | null {
   const delimiter = parsed.at(-1)?.heredoc;
   if (delimiter === undefined) return rest.join("").trim() === "" ? null : RUN_LINE_RULE;
   // The body as written, then the delimiter alone, then nothing.
-  const end = rest.findIndex((line) => line === delimiter);
+  const end = rest.indexOf(delimiter);
   if (
     end === -1 ||
     rest

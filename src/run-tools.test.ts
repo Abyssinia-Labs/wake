@@ -161,17 +161,24 @@ describe("wakectl gh", () => {
   test("takes a body only from a file in the worktree, never a link out of it", async () => {
     const r = await fenceHere(fences, cwd);
     await Bun.write(join(cwd, "reply.md"), "Done.\n");
-    expect(await bodyFromFile(r, join(cwd, "reply.md"))).toBe("Done.\n");
+    expect(await bodyFromFile(r, "reply.md")).toBe("Done.\n");
+    expect(await bodyFromFile(r, "./reply.md")).toBe("Done.\n");
     await Bun.write(join(dir, "secret"), "token\n");
-    await expect(bodyFromFile(r, join(dir, "secret"))).rejects.toThrow("in the run's worktree");
+    await expect(bodyFromFile(r, join(dir, "secret"))).rejects.toThrow("top folder");
     await symlink(join(dir, "secret"), join(cwd, "link.md"));
-    await expect(bodyFromFile(r, join(cwd, "link.md"))).rejects.toThrow("in the run's worktree");
+    await expect(bodyFromFile(r, "link.md")).rejects.toThrow("or it is a link");
+  });
+
+  // The PR 68 review (item 4): a folder in the path could be swapped for a
+  // link between the check and the open, so no folder may be in the path.
+  test("takes no path through a folder, which a run could swap for a link", async () => {
+    const r = await fenceHere(fences, cwd);
+    await Bun.write(join(cwd, "notes", "reply.md"), "Done.\n");
+    await expect(bodyFromFile(r, "notes/reply.md")).rejects.toThrow("top folder");
+    await expect(bodyFromFile(r, "../secret")).rejects.toThrow("top folder");
   });
 });
 
-// The PR 68 review (item 2): a run's shell never writes the clone's config,
-// hooks or default branch, and Wake's own git refuses a clone that gained a
-// setting that runs a command.
 describe("the clone's git folder", () => {
   test("is not the run's to write", async () => {
     const guarded = await realGuard(

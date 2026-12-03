@@ -11,7 +11,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, realpath } from "node:fs/promises";
 import { userInfo } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { dirname, join } from "node:path";
 import { writeJson } from "./config";
 import { isBranch, isRepo } from "./contract";
 
@@ -113,10 +113,4 @@ export async function findFence(dir: string, from: string): Promise<FenceRecord 
     if (up === at) return null;
     at = up;
   }
-}
-
-/** Whether `path` is the folder `root` or inside it. */
-export function inside(root: string, path: string): boolean {
-  const rel = relative(root, path);
-  return rel === "" || (!rel.startsWith("..") && !rel.startsWith("/"));
 }

@@ -3,9 +3,10 @@
 // repository and branch (run-tools.ts). They work only inside a worktree
 // Wake fenced, and refuse when the run changed the git settings a push obeys.
 import { constants, fstatSync } from "node:fs";
-import { open, realpath } from "node:fs/promises";
+import { open } from "node:fs/promises";
 import { userInfo } from "node:os";
-import { configHash, type FenceRecord, fenceDir, findFence, inside } from "../run-fence";
+import { join } from "node:path";
+import { configHash, type FenceRecord, fenceDir, findFence } from "../run-fence";
 import { fetchArgs, ghCall, pushArgs, Refused } from "../run-tools";
 
 const MAX_BODY = 64 * 1024;
@@ -68,17 +69,26 @@ async function readCapped(handle: {
   return new TextDecoder().decode(buffer.subarray(0, length));
 }
 
-/** The body from a file in the worktree, never a link out of it. */
+/**
+ * The body from a file in the worktree's top folder, named plainly. Checking
+ * a path and then opening it races a run that swaps a folder in it for a
+ * link to ~/.ssh (the PR 68 review, item 4). The worktree's own folder is
+ * fixed (the run can't rename it), so a bare name opened there with
+ * O_NOFOLLOW is that file, or nothing.
+ */
 export async function bodyFromFile(r: FenceRecord, path: string): Promise<string> {
-  let real: string;
-  try {
-    real = await realpath(path);
-  } catch {
-    throw new Refused(`There is no file ${path}.`);
+  const name = path.startsWith("./") ? path.slice(2) : path;
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) {
+    throw new Refused("--body-file names a file in the worktree's top folder, as reply.md.");
   }
-  if (!inside(r.cwd, real)) throw new Refused("--body-file must be a file in the run's worktree.");
-  const handle = await open(real, constants.O_RDONLY | constants.O_NOFOLLOW);
+  let handle: Awaited<ReturnType<typeof open>>;
   try {
+    handle = await open(join(r.cwd, name), constants.O_RDONLY | constants.O_NOFOLLOW);
+  } catch {
+    throw new Refused(`There is no file ${name} in the run's worktree, or it is a link.`);
+  }
+  try {
+    if (!(await handle.stat()).isFile()) throw new Refused(`${name} isn't a file.`);
     return await readCapped(handle);
   } finally {
     await handle.close();

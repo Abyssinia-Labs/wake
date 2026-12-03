@@ -3,6 +3,7 @@
 import { mkdir } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { type ClaudeResult, type ClaudeRun, runClaude } from "./claude";
+import { codexSettingsIn } from "./codex-trust";
 import { approveLine } from "./commands/repos";
 import {
   type Config,
@@ -199,6 +200,14 @@ async function runOne(
     await mkdir(cwd, { recursive: true });
   }
 
+  if (tool === "codex" && defaultBranch && (await codexSettingsIn(cwd))) {
+    return {
+      id: summons.id,
+      outcome: "failed",
+      reason:
+        "The branch has its own .codex settings, which Codex would load, so Wake won't run Codex on it.",
+    };
+  }
   const guarded: Guarded = (await o.deps.guard?.({
     tool,
     app,
@@ -258,6 +267,7 @@ async function runOne(
       ...(guarded.mcpRefused ? { mcpRefused: true } : {}),
       ...(guarded.readDenials.length > 0 ? { readDenials: guarded.readDenials } : {}),
       ...(guarded.writable.length > 0 ? { writable: guarded.writable } : {}),
+      ...(guarded.signIn ? { signIn: guarded.signIn } : {}),
       defaultBranch,
       ...(summons.branch ? { branch: summons.branch } : {}),
       extraAllowedTools: o.config.extraAllowedTools,

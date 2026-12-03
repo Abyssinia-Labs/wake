@@ -5,6 +5,7 @@
 import { readdir, realpath } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { dirname, join } from "node:path";
+import { readSignIn } from "./claude-user";
 import type { PairedApp } from "./config";
 import type { AgentTool } from "./contract";
 import { type Exec, git } from "./exec";
@@ -20,6 +21,8 @@ export type Guarded = {
   mcpRefused: boolean;
   /** Where the refused server points, for the log. */
   elsewhere?: string;
+  /** How the person's Claude Code signs in (claude-user.ts). */
+  signIn?: Record<string, unknown>;
 };
 
 export type GuardInput = {
@@ -90,6 +93,7 @@ export function realGuard(run: Exec, fences: string, home: string = userInfo().h
     return {
       readDenials: await readDenials({ home: await real(home), keep }),
       writable,
+      ...(o.tool === "claude" ? { signIn: await readSignIn(home) } : {}),
       mcpRefused: !owner.ok,
       ...(owner.ok ? {} : { elsewhere: owner.elsewhere }),
     };

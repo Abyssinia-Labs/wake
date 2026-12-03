@@ -17,8 +17,13 @@ test("a run is stopped after whole minutes, up to a day", () => {
   expect(() => nextLimits(defaults(), "timeout", "5")).toThrow("usage");
 });
 
-test("with nothing to change, it says both", () => {
-  expect(limitsLines({ maxRuns: 2, runTimeoutMinutes: 120 })[0]).toBe(
-    "At most 2 runs at once; a run is stopped after 120 min",
-  );
+test("with nothing to change, it says each", () => {
+  const lines = limitsLines({ maxRuns: 2, runTimeoutMinutes: 120, runsPerAppPerDay: 30 });
+  expect(lines[0]).toBe("At most 2 runs at once; a run is stopped after 120 min");
+  expect(lines[1]).toBe("Each app starts at most 30 runs a day");
+});
+
+test("runs an app may start in a day: 1 to 500", () => {
+  expect(nextLimits(defaults(), "per-app", "50").runsPerAppPerDay).toBe(50);
+  expect(() => nextLimits(defaults(), "per-app", "0")).toThrow("from 1 to 500");
 });

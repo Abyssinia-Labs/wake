@@ -6,7 +6,7 @@
 // override cannot do it: it splits a key at every dot, quoted or not, and a
 // worktree path has one. Each entry is three lines Wake marks as its own, and
 // nothing else in the file is touched.
-import { readFile, realpath, rename, writeFile } from "node:fs/promises";
+import { lstat, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -75,4 +75,19 @@ export function untrustCodexFolder(folder: string, file = codexConfigPath()): Pr
     await replace(file, text.replace(block, ""));
     return true;
   });
+}
+
+/**
+ * Whether the branch ships its own Codex settings. A trusted folder's
+ * .codex/config.toml is loaded and can set the sandbox and approvals, and
+ * the person asked to trust one would not see what it sets, so Wake runs no
+ * Codex on such a branch (the 2026-12-03 review, C7).
+ */
+export async function codexSettingsIn(folder: string): Promise<boolean> {
+  try {
+    await lstat(join(folder, ".codex"));
+    return true;
+  } catch {
+    return false;
+  }
 }

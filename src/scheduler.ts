@@ -29,7 +29,14 @@ export type SchedulerOptions = {
   retryMs?: number;
   /** Waits between tries to report an outcome. */
   finishBackoffMs?: number[];
+  /** Runs one app may start in a day; unlimited when absent. */
+  perAppPerDay?: () => number;
 };
+
+const DAY_MS = 24 * 60 * 60_000;
+
+/** The app a place is for: its domain, whichever of its agents. */
+const appOf = (domain: string): string => domain.split("/")[0] ?? domain;
 
 const keyOf = (domain: string, id: string): string => `${domain}\u0000${id}`;
 
@@ -40,6 +47,9 @@ export class Scheduler {
   private readonly passed = new Set<string>();
   private readonly retryAt = new Map<string, number>();
   private running = 0;
+  /** When each app's runs of the last day were claimed (the 2026-12-03 review, C8). */
+  private readonly started = new Map<string, number[]>();
+  private readonly capped = new Set<string>();
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly o: SchedulerOptions) {}
@@ -82,18 +92,29 @@ export class Scheduler {
       const key = keyOf(place.domain, summons.id);
       if (this.busy.has(key) || this.passed.has(key)) continue;
       if ((this.retryAt.get(key) ?? 0) > now) continue;
+      if (this.atDailyCap(place.domain, now)) continue;
       this.busy.add(key);
       this.running += 1;
-      void this.take(place, summons, key);
+      // Counted as it is tried, so a burst can't slip past; given back if the claim isn't won.
+      const day = this.started.get(appOf(place.domain)) ?? [];
+      day.push(now);
+      this.started.set(appOf(place.domain), day);
+      void this.take(place, summons, key, now);
     }
   }
 
-  private async take(place: Place, summons: Summons, key: string): Promise<void> {
+  private async take(place: Place, summons: Summons, key: string, at: number): Promise<void> {
+    const giveBack = (): void => {
+      const day = this.started.get(appOf(place.domain)) ?? [];
+      const i = day.indexOf(at);
+      if (i !== -1) day.splice(i, 1);
+    };
     try {
       let claim: Claim;
       try {
         claim = await place.claim(summons.id);
       } catch (error) {
+        giveBack();
         this.later(key);
         this.o.note(
           `Could not claim ${summons.target.ref} on ${place.domain}: ${messageOf(error)}`,
@@ -101,6 +122,7 @@ export class Scheduler {
         return;
       }
       if (!claim.claimed) {
+        giveBack();
         this.passed.add(key);
         return;
       }
@@ -118,6 +140,28 @@ export class Scheduler {
       this.busy.delete(key);
       this.pump();
     }
+  }
+
+  /**
+   * Whether the app has started as many runs as a day allows: an app the
+   * person paired can't spend all of their agent's quota, nor fill the disk
+   * with worktrees.
+   */
+  private atDailyCap(domain: string, now: number): boolean {
+    const most = this.o.perAppPerDay?.();
+    if (most === undefined) return false;
+    const app = appOf(domain);
+    const recent = (this.started.get(app) ?? []).filter((at) => at > now - DAY_MS);
+    this.started.set(app, recent);
+    if (recent.length < most) {
+      this.capped.delete(app);
+      return false;
+    }
+    if (!this.capped.has(app)) {
+      this.capped.add(app);
+      this.o.note(`${app} has started ${most} runs in a day, its most; it waits (wakectl limits).`);
+    }
+    return true;
   }
 
   private later(key: string): void {

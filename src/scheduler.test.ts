@@ -148,3 +148,24 @@ describe("Scheduler", () => {
     expect(place.finished).toEqual([{ id: "x", outcome: "done" }]);
   });
 });
+
+// The 2026-12-03 review (C8): one app could spend the person's agent quota.
+test("an app past its runs for the day waits, and the others don't", async () => {
+  let now = 0;
+  const sch = scheduler({
+    now: () => now,
+    perAppPerDay: () => 2,
+    work: async (_p, summons) => ({ id: summons.id, outcome: "done" }),
+  });
+  const busy = fakePlace("busy.example/claude-1", () => won);
+  const other = fakePlace("other.example/claude-1", () => won);
+  sch.offer(busy, [s("b1", 1), s("b2", 2), s("b3", 3)]);
+  sch.offer(other, [s("o1", 4)]);
+  await settle();
+  expect(busy.claims).toEqual(["b1", "b2"]);
+  expect(other.claims).toEqual(["o1"]);
+  now = 24 * 60 * 60_000 + 1;
+  sch.poke();
+  await settle();
+  expect(busy.claims).toEqual(["b1", "b2", "b3"]);
+});

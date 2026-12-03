@@ -118,6 +118,8 @@ export function claudeDenied(
 /** The whole of a run's settings: permissions and the sandbox. */
 export function claudeSettings(o: ClaudeRun): Record<string, unknown> {
   return {
+    // How the person signs in, and nothing else of theirs (claude-user.ts).
+    ...(o.signIn ?? {}),
     permissions: {
       defaultMode: o.permissionMode ?? "acceptEdits",
       allow: claudeAllowed(o),

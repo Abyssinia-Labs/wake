@@ -30,6 +30,8 @@ export type Config = {
   roots: string[];
   maxRuns: number;
   runTimeoutMinutes: number;
+  /** Runs one app may start in a day (the 2026-12-03 review, C8). */
+  runsPerAppPerDay: number;
   /** Tools a run may use beyond Wake's list, in Claude Code's syntax. */
   extraAllowedTools: string[];
   /** Headless `claude -p`, or a tab in herdr to watch (falls back to headless). */
@@ -126,6 +128,7 @@ export function defaults(): Config {
     roots: [join(homedir(), "Projects")],
     maxRuns: 2,
     runTimeoutMinutes: 120,
+    runsPerAppPerDay: 30,
     extraAllowedTools: [],
     run: "headless",
     permissionMode: "acceptEdits",
@@ -182,6 +185,7 @@ export async function loadConfig(): Promise<Config> {
     roots: strings(v.roots) ?? base.roots,
     maxRuns: positive(v.maxRuns) ?? base.maxRuns,
     runTimeoutMinutes: positive(v.runTimeoutMinutes) ?? base.runTimeoutMinutes,
+    runsPerAppPerDay: positive(v.runsPerAppPerDay) ?? base.runsPerAppPerDay,
     extraAllowedTools: strings(v.extraAllowedTools) ?? base.extraAllowedTools,
     run: RUN_MODES.find((mode) => mode === v.run) ?? base.run,
     trustCodexWorktrees: v.trustCodexWorktrees === true,

@@ -22,6 +22,8 @@ export type ClaudeRun = {
   readDenials?: string[];
   /** Folders outside the worktree the run's shell writes: its clone's git folder, for commits. */
   writable?: string[];
+  /** How the person's Claude Code signs in, from their own settings (claude-user.ts). */
+  signIn?: Record<string, unknown>;
   /** The default branch when the run has a repository; absent for a room. */
   defaultBranch?: string;
   /** The run's own branch, the one it may push (fence.ts). */
@@ -91,7 +93,7 @@ export function rules(
   ];
   if (o.defaultBranch && knowsId) {
     lines.push(
-      // --setting-sources user leaves the project's memory out with its settings.
+      // No project setting source leaves the project's memory out with its settings.
       "Wake doesn't load this repository's CLAUDE.md or .claude/rules for you: read them first, if it has them, and work by them.",
       // The first GitHub run (2026-10-11) chained `gh issue view 1; ls`, which ran sandboxed and couldn't read gh's sign-in.
       "Shell commands run in a sandbox: they write only in this worktree, read nothing else in your person's home but the toolchains, and reach only GitHub and npm.",
@@ -141,9 +143,10 @@ export function claudeArgs(o: ClaudeRun): string[] {
     "--append-system-prompt",
     rules(o),
     // Wake's permissions and sandbox, and none of the branch's settings or
-    // hooks: the branch is the app's to name (fence.ts).
+    // hooks (the branch is the app's to name), nor the person's own, which
+    // would widen them (fence.ts, claude-user.ts).
     "--setting-sources",
-    "user",
+    "",
     "--settings",
     JSON.stringify(claudeSettings(o)),
   ];

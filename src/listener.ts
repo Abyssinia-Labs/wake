@@ -97,6 +97,7 @@ export async function listen(): Promise<void> {
   const scheduler = new Scheduler({
     // The config is read again every half minute (reconcile).
     maxRuns: () => config.maxRuns,
+    perAppPerDay: () => config.runsPerAppPerDay,
     isPaused: () => existsSync(p.paused),
     note,
     work: async (place, summons, run) => {

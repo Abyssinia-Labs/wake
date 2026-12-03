@@ -215,6 +215,16 @@ export function asSummonses(v: unknown): { summonses: Summons[]; rejected: numbe
   return { summonses, rejected: v.length - summonses.length };
 }
 
+/**
+ * The prompt with no control or format characters but newlines and tabs.
+ * It is pasted into a terminal in herdr, where an escape or the end of a
+ * bracketed paste would become keys typed (the 2026-12-03 review, C6), and
+ * a right-to-left override would show the person text other than it is.
+ */
+export function plainText(text: string): string {
+  return text.replace(/[\p{Cc}\p{Cf}]/gu, (c) => (c === "\n" || c === "\t" ? c : ""));
+}
+
 export function asClaim(v: unknown): Claim {
   if (isRecord(v) && v.claimed === false) return { claimed: false };
   if (
@@ -224,7 +234,7 @@ export function asClaim(v: unknown): Claim {
     isText(v.run.prompt) &&
     v.run.prompt.length <= MAX_PROMPT
   ) {
-    return { claimed: true, run: { prompt: v.run.prompt } };
+    return { claimed: true, run: { prompt: plainText(v.run.prompt) } };
   }
   throw new ContractError("wake:claim");
 }

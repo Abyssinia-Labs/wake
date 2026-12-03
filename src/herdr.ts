@@ -8,11 +8,11 @@
 // settings file path); everything with words in it, Wake's rules and the
 // app's prompt, is submitted with `herdr agent prompt`, which pastes into
 // Claude Code's input, not into a shell.
-import { chmod, lstat, mkdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { type ClaudeResult, type ClaudeRun, rules } from "./claude";
-import { trustCodexFolder } from "./codex-trust";
+import { trustCodexFolder, untrustCodexFolder } from "./codex-trust";
 import type { Exec } from "./exec";
 import { claudeSettings } from "./fence";
 import { promptUntilTurnEnds } from "./herdr-prompt";
@@ -94,7 +94,7 @@ function toolArgs(o: ClaudeRun, settings: string, approveMcps: boolean): string[
       const args = [
         ...(o.resume ? ["--resume", o.sessionId] : ["--session-id", o.sessionId]),
         "--setting-sources",
-        "user",
+        "",
         "--settings",
         settings,
       ];
@@ -180,15 +180,6 @@ export function startBlocked(error: unknown): boolean {
   );
 }
 
-async function exists(path: string): Promise<boolean> {
-  try {
-    await lstat(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /** A ref as a tab's label: never starting with a dash, never empty. */
 export function tabLabel(ref: string): string {
   return ref.replace(/^-+/, "").trim() || "Wake run";
@@ -196,7 +187,26 @@ export function tabLabel(ref: string): string {
 
 export type HerdrRun = ClaudeRun & { ref: string };
 
+/**
+ * A run in a herdr tab. A worktree Wake trusted in Codex's config for it is
+ * untrusted when the turn ends (the 2026-12-03 review, C7): left trusted, a
+ * .codex/config.toml the run wrote there would load on the next start.
+ */
 export async function runInHerdr(o: HerdrRun, run: Exec): Promise<ClaudeResult> {
+  let trusted = false;
+  // A branch that ships its own .codex settings never gets this far (run.ts).
+  if ((o.tool ?? "claude") === "codex" && o.trustFolder && (await trustCodexFolder(o.cwd))) {
+    trusted = true;
+    o.onEvent?.("trusted the worktree in Codex's config for this run (wakectl trust codex)");
+  }
+  try {
+    return await runInTab(o, run);
+  } finally {
+    if (trusted) await untrustCodexFolder(o.cwd);
+  }
+}
+
+async function runInTab(o: HerdrRun, run: Exec): Promise<ClaudeResult> {
   await mkdir(RUNS_DIR, { recursive: true, mode: 0o700 });
   await chmod(RUNS_DIR, 0o700);
   const settings = join(RUNS_DIR, `${o.sessionId}.settings.json`);
@@ -244,17 +254,6 @@ export async function runInHerdr(o: HerdrRun, run: Exec): Promise<ClaudeResult> 
     // Before a tab opens: a signed-out run would only sit there, unable to read the ask.
     await requireCursorSignIn(run, o);
     approveMcps = !(await branchListsMcps(o.cwd));
-  }
-  if (tool === "codex" && o.trustFolder) {
-    // A trusted folder's own .codex/config.toml is loaded, and it can set
-    // the sandbox and approvals: a branch that ships one is asked about.
-    if (await exists(join(o.cwd, ".codex"))) {
-      o.onEvent?.(
-        "the branch has its own .codex settings, so Codex asks you to trust it in the tab",
-      );
-    } else if (await trustCodexFolder(o.cwd)) {
-      o.onEvent?.("trusted the worktree in Codex's config (wakectl trust codex)");
-    }
   }
   // A question before startup that was answered: the prompt waits a moment.
   let answered = false;

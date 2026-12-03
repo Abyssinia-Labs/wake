@@ -56,8 +56,8 @@ const GROUPS: readonly { title: string; entries: readonly Entry[] }[] = [
       },
       { use: "allow [rule] [--remove]", what: "Tools a run may use beyond Wake's own" },
       {
-        use: "limits [runs 1|2] [stop-after <min>]",
-        what: "Runs at once, and how long one may take",
+        use: "limits [runs 1|2] [stop-after <min>] [per-app <n>]",
+        what: "Runs at once, how long one may take, and runs per app a day",
       },
       { use: "trust codex [on|off]", what: "Let Codex runs in herdr skip 'trust this folder?'" },
     ],

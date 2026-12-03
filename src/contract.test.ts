@@ -156,3 +156,14 @@ describe("isBranch (the 2026-12-03 review, C5)", () => {
     for (const good of ["gat-12-fix", "feature/a.b", "v1.2"]) expect(isBranch(good)).toBe(true);
   });
 });
+
+describe("asClaim (the 2026-12-03 review, C6)", () => {
+  test("a prompt reaches the terminal with no control or format characters but newlines and tabs", () => {
+    const prompt = "Fix it.\u001b[201~\u0003rm -rf ~\r\n\tthen stop.\u202eevil\u0007";
+    const claim = asClaim({ claimed: true, run: { prompt } });
+    expect(claim).toEqual({
+      claimed: true,
+      run: { prompt: "Fix it.[201~rm -rf ~\n\tthen stop.evil" },
+    });
+  });
+});

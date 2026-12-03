@@ -65,7 +65,8 @@ describe("claudeArgs", () => {
 
   test("the branch's settings are left out; Wake's own come as one --settings", () => {
     const args = claudeArgs({ ...base, branch: "gat-70-x" });
-    expect(args[args.indexOf("--setting-sources") + 1]).toBe("user");
+    // The 2026-12-03 review (C9): not the person's own settings either, which widened every run.
+    expect(args[args.indexOf("--setting-sources") + 1]).toBe("");
     const settings: unknown = JSON.parse(args[args.indexOf("--settings") + 1] ?? "{}");
     expect(settings).toMatchObject({ sandbox: { enabled: true, failIfUnavailable: true } });
     expect(args).not.toContain("--allowedTools");

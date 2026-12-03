@@ -75,7 +75,8 @@ export const FOLLOW_UP_DAYS = 14;
  * session known, and recent enough that the tool still keeps the session.
  * Of the same domain, too: an app's name is its own to declare, so another
  * domain could take it and resume a session that isn't its own. A record
- * kept before records had a domain matches by the app's name, as it did.
+ * kept before records had a domain continues nothing: after the update the
+ * next follow-up starts a new session once (the PR 68 review).
  */
 export function lastRunOn(
   all: readonly RunRecord[],
@@ -87,7 +88,7 @@ export function lastRunOn(
     .find(
       (one) =>
         one.app === o.app &&
-        (one.domain === undefined || one.domain === o.domain) &&
+        one.domain === o.domain &&
         one.ref === o.ref &&
         one.tool === o.tool &&
         one.cwd === o.cwd &&

@@ -5,6 +5,7 @@
 // hook the branch wrote, and `gh pr comment -R other/repo --body-file
 // ~/.aws/credentials`. Here the arguments are Wake's: an agent picks only a
 // number, a few known flags, and a body from its own worktree or stdin.
+import { isBranch } from "./contract";
 import type { FenceRecord } from "./run-fence";
 
 export class Refused extends Error {
@@ -46,7 +47,7 @@ type Verb = {
   /** How many positionals: a number, or the run's branch where `branch` says so. */
   positional: "none" | "number" | "number-or-branch" | "optional-number";
   /** Flags that take a value, with the values each may have. */
-  values: Record<string, RegExp>;
+  values: Record<string, { test: (value: string) => boolean }>;
   /** Flags that take none. */
   switches: string[];
   /** A body comes with it, from stdin or a file in the worktree. */
@@ -59,6 +60,10 @@ const COUNT = /^\d{1,4}$/;
 const ID = /^\d{1,20}$/;
 const TITLE = /^[^\n\0]{1,256}$/;
 const READ = { "--json": FIELDS, "--jq": JQ, "-q": JQ };
+const LABELS = /^[^\n\0,]{1,50}(,[^\n\0,]{1,50}){0,9}$/;
+const PEOPLE = /^@?[A-Za-z0-9][A-Za-z0-9/_-]{0,79}(,@?[A-Za-z0-9][A-Za-z0-9/_-]{0,79}){0,9}$/;
+/** A branch of the run's repository, as the summons's branch is checked (contract.ts). */
+const BASE = { test: (v: string): boolean => isBranch(v) };
 
 const VERBS: Record<string, Verb> = {
   "pr view": { positional: "number-or-branch", values: READ, switches: ["--comments"] },
@@ -78,12 +83,28 @@ const VERBS: Record<string, Verb> = {
   "run list": { positional: "none", values: { ...READ, "--limit": COUNT }, switches: [] },
   "pr create": {
     positional: "none",
-    values: { "--title": TITLE },
+    values: {
+      "--title": TITLE,
+      "--base": BASE,
+      "--label": LABELS,
+      "--reviewer": PEOPLE,
+      "--assignee": PEOPLE,
+    },
     switches: ["--draft"],
     body: "required",
   },
   "pr comment": { positional: "number", values: {}, switches: [], body: "required" },
-  "pr edit": { positional: "number", values: { "--title": TITLE }, switches: [], body: "optional" },
+  "pr edit": {
+    positional: "number",
+    values: {
+      "--title": TITLE,
+      "--add-label": LABELS,
+      "--remove-label": LABELS,
+      "--add-reviewer": PEOPLE,
+    },
+    switches: [],
+    body: "optional",
+  },
   "issue comment": { positional: "number", values: {}, switches: [], body: "required" },
 };
 
@@ -92,7 +113,7 @@ export const GH_VERBS = Object.keys(VERBS);
 export type GhCall = {
   args: string[];
   /** Where the body comes from: stdin, a file in the worktree, or none. */
-  body: { from: "stdin" } | { from: "file"; path: string } | null;
+  body: { from: "stdin" } | { from: "file"; path: string } | { from: "text"; text: string } | null;
 };
 
 /** `wakectl gh <verb> …` as the gh command it runs, or Refused. */
@@ -109,8 +130,16 @@ export function ghCall(r: FenceRecord, argv: readonly string[]): GhCall {
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i] ?? "";
     const [flag, inline] = arg.startsWith("--") && arg.includes("=") ? arg.split(/=(.*)/s) : [arg];
-    if (flag === "--body-file" && verb.body) {
+    if ((flag === "--body-file" || flag === "--body") && verb.body) {
       const value = inline ?? rest[++i];
+      if (body) throw new Refused("Give one body: --body or --body-file.");
+      if (flag === "--body") {
+        if (value === undefined || value.length > 64 * 1024 || value.includes("\0")) {
+          throw new Refused("--body takes the text, at most 64 KB.");
+        }
+        body = { from: "text", text: value };
+        continue;
+      }
       if (!value) throw new Refused("--body-file takes a file in the worktree, or - for stdin.");
       body = value === "-" ? { from: "stdin" } : { from: "file", path: value };
       continue;
@@ -128,16 +157,25 @@ export function ghCall(r: FenceRecord, argv: readonly string[]): GhCall {
       continue;
     }
     if (arg.startsWith("-")) {
-      // -R/--repo, --body, --base, --head, --web and the rest are Wake's to set, or nobody's.
+      // -R/--repo, --head, --web and the rest are Wake's to set, or nobody's.
       throw new Refused(`${flag} isn't one wakectl gh ${name} passes on.`);
     }
     positionals.push(arg);
   }
   checkPositionals(r, verb, positionals);
   if (verb.body === "required" && !body) {
-    throw new Refused("The body comes with --body-file: a file in the worktree, or - for stdin.");
+    throw new Refused(
+      "The body comes with --body <text>, or --body-file: a file in the worktree, or - for stdin.",
+    );
   }
-  const own = name === "pr create" ? ["--head", r.branch, "--base", r.defaultBranch] : [];
+  if (name === "pr create" && !flags.includes("--title")) {
+    throw new Refused("wakectl gh pr create needs --title <title>.");
+  }
+  // The head is always the run's branch; the base the default one, unless named.
+  const own =
+    name === "pr create"
+      ? ["--head", r.branch, ...(flags.includes("--base") ? [] : ["--base", r.defaultBranch])]
+      : [];
   return {
     args: [
       r.gh,

@@ -225,7 +225,7 @@ it, admins included.
 **What a run can reach.** Claude Code runs with Wake's settings only
 (`--setting-sources ""`): neither the branch's `.claude` settings and hooks
 nor your own `~/.claude/settings.json` are loaded, except how Claude Code
-signs in (`apiKeyHelper` and the provider's environment), and the agent is
+signs in (`apiKeyHelper`), your environment and your plugins, and the agent is
 told to read the repository's CLAUDE.md itself. Its shell runs in Claude
 Code's sandbox: it writes only in the worktree, connects only to GitHub and
 npm, and reads nothing in your home but the worktree, its clone's git
@@ -233,9 +233,16 @@ folder and your toolchains (`~/.bun`, `~/.cargo`, `~/.gitconfig` and the
 like). Nothing but Wake's own run tools runs outside the sandbox:
 `wakectl push` pushes the run's branch, `wakectl fetch` fetches origin, and
 `wakectl gh` runs a short list of gh's pull request, issue and run commands
-for the run's repository alone, with a body from the worktree or stdin.
-They work only inside a run's worktree, turn the clone's git hooks off, and
-refuse when the run changed the git settings a push obeys. Cursor runs with
+for the run's repository alone, with a body as text, from a file in the
+worktree's top folder, or from a quoted here-document. They work only
+inside a run's worktree, load nothing the branch ships, turn the clone's
+git hooks off, and refuse when the run changed the git settings a push
+obeys. A Claude Code run's every shell line passes Wake's check first
+(`wakectl hook bash`): one that starts a run tool may carry no `$(…)`,
+redirection, pipe or `VAR=value`. A run's shell can't write the clone's git
+settings, hooks or default branch, and Wake runs no git of its own in a
+clone whose settings that can run a command changed since it first saw it
+(`wakectl repos trust-clone <folder>` accepts them). Cursor runs with
 `--sandbox enabled`: a command runs sandboxed with no network, except
 Wake's run tools. Cursor's sandbox does not hide your credentials from a
 shell command, so for a repository where that matters, pair Claude Code or
@@ -247,7 +254,8 @@ Cursor run's MCP servers only when the branch lists none of its own.
 
 **What an app can claim.** An app names itself when it pairs, and a run
 may use the MCP server of that name. So Wake pairs one domain per name,
-denies a run an MCP server of its name that points at another site, and
+denies a run an MCP server of its name that points at another host or is a
+program on this machine, and
 keeps rooms and follow-ups per domain. Each app starts at most 30 runs a
 day (`wakectl limits per-app`).
 

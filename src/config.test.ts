@@ -65,3 +65,12 @@ test("approved repositories load in lower case, and nothing malformed survives",
     else process.env.WAKE_HOME = saved;
   }
 });
+
+// The PR 68 review: under $WAKE_HOME the run tools found no record, because
+// the listener wrote them in $WAKE_HOME and the tools read the fixed folder.
+test("the run tools' records stay where the run tools read them, $WAKE_HOME or not", async () => {
+  const { paths } = await import("./config");
+  const { fenceDir } = await import("./run-fence");
+  expect(paths({ WAKE_HOME: "/tmp/w" }, "darwin").fences).toBe(fenceDir("darwin"));
+  expect(paths({}, "linux").fences).toBe(fenceDir("linux"));
+});

@@ -147,15 +147,44 @@ describe("wakectl gh", () => {
     for (const bad of [
       ["pr", "comment", "-R", "attacker/repo", "1", "--body-file", "-"],
       ["pr", "comment", "1", "--repo=attacker/repo", "--body-file", "-"],
-      ["pr", "comment", "1", "--body", "text"],
       ["pr", "view", "https://github.com/person/private/pull/1"],
       ["pr", "view", "someone-elses-branch"],
       ["pr", "merge", "1"],
       ["api", "repos/x/y"],
-      ["pr", "create", "--title", "x", "--base", "main", "--body-file", "-"],
+      ["pr", "create", "--title", "x", "--base", "refs/heads/main", "--body-file", "-"],
+      ["pr", "create", "--title", "x", "--head", "other", "--body-file", "-"],
+      ["pr", "create", "--body", "no title"],
+      ["pr", "comment", "1", "--body", "a", "--body-file", "-"],
     ]) {
       expect(() => ghCall(r, bad)).toThrow(Refused);
     }
+  });
+
+  // The PR 68 review: gh's usual pull-request flags work, for this repository.
+  test("pr create takes a body, a base, labels and reviewers", async () => {
+    const r = { ...(await fenceHere(fences, cwd)), gh: "/bin/gh" };
+    const call = ghCall(r, [
+      "pr",
+      "create",
+      "--title",
+      "Fix",
+      "--body",
+      "Done.",
+      "--base",
+      "release-2",
+      "--label",
+      "bug,wake",
+      "--reviewer",
+      "ada",
+      "--assignee",
+      "@me",
+    ]);
+    expect(call.body).toEqual({ from: "text", text: "Done." });
+    expect(call.args).toEqual(
+      expect.arrayContaining(["--base", "release-2", "--label", "bug,wake", "--head", "gat-9-x"]),
+    );
+    expect(call.args.filter((one) => one === "--base")).toHaveLength(1);
+    expect(() => ghCall(r, ["pr", "create", "--body", "x"])).toThrow("needs --title");
   });
 
   test("takes a body only from a file in the worktree, never a link out of it", async () => {

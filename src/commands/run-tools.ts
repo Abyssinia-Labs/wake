@@ -154,7 +154,9 @@ export async function gh(argv: readonly string[]): Promise<void> {
       ? await bodyFromStdin()
       : call.body?.from === "file"
         ? await bodyFromFile(r, call.body.path)
-        : undefined;
+        : call.body?.from === "text"
+          ? call.body.text
+          : undefined;
   // Away from the worktree: gh needn't read the branch's git settings at all.
   await run(call.args, r, { cwd: fenceDir(), ...(body === undefined ? {} : { stdin: body }) });
 }

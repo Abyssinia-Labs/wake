@@ -62,9 +62,9 @@ describe("the run a follow-up continues", () => {
     expect(lastRunOn([{ ...earlier, app: "antescript" }], wanted)).toBeUndefined();
     // The 2026-12-03 review (C1): another domain that calls itself gatherd resumes nothing of Gatherd's.
     expect(lastRunOn([earlier], { ...wanted, domain: "evil.example" })).toBeUndefined();
-    // A record from before records had a domain still matches by the app's name.
+    // The PR 68 review: one from before records had a domain continues nothing.
     const { domain: _d, ...older } = earlier;
-    expect(lastRunOn([older], wanted)?.name).toBe("amber-heron");
+    expect(lastRunOn([older], wanted)).toBeUndefined();
     const { finishedAt: _, ...going } = earlier;
     expect(lastRunOn([going], wanted)).toBeUndefined();
     expect(lastRunOn([{ ...earlier, sessionId: "" }], wanted)).toBeUndefined();

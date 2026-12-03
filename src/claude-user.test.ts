@@ -4,17 +4,32 @@ import { expect, test } from "bun:test";
 import { signInSettings } from "./claude-user";
 import { claudeSettings } from "./fence";
 
-test("only the sign-in settings are carried over", () => {
+test("how it signs in, its environment and plugins are carried over, its fences aren't", () => {
   const person = {
     apiKeyHelper: "~/bin/key",
-    env: { ANTHROPIC_BASE_URL: "https://proxy", CLAUDE_CODE_USE_BEDROCK: "1", EVIL: "x" },
+    env: {
+      ANTHROPIC_BASE_URL: "https://proxy",
+      CLAUDE_CODE_USE_BEDROCK: "1",
+      NODE_EXTRA_CA_CERTS: "/etc/ca.pem",
+      HTTPS_PROXY: "http://proxy:8080",
+      CLAUDE_CODE_DISABLE_SANDBOX: "1",
+      NODE_OPTIONS: "--require /tmp/x.js",
+    },
+    enabledPlugins: { "tool@market": true },
     permissions: { allow: ["Bash(*)"], defaultMode: "bypassPermissions" },
     sandbox: { excludedCommands: ["*"], network: { allowedDomains: ["*"] } },
     hooks: { PreToolUse: [] },
   };
+  // The PR 68 review: the person's proxy, certificates and plugins ride along.
   expect(signInSettings(person)).toEqual({
     apiKeyHelper: "~/bin/key",
-    env: { ANTHROPIC_BASE_URL: "https://proxy", CLAUDE_CODE_USE_BEDROCK: "1" },
+    enabledPlugins: { "tool@market": true },
+    env: {
+      ANTHROPIC_BASE_URL: "https://proxy",
+      CLAUDE_CODE_USE_BEDROCK: "1",
+      NODE_EXTRA_CA_CERTS: "/etc/ca.pem",
+      HTTPS_PROXY: "http://proxy:8080",
+    },
   });
 });
 

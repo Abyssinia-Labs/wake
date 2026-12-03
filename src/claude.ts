@@ -113,7 +113,7 @@ export function rules(
   if (o.defaultBranch && (o.tool ?? "claude") !== "codex") {
     lines.push(
       // The 2026-12-03 review (C3): raw git and gh outside the sandbox reached past the run's repository.
-      `Plain git push, git fetch and gh don't work here. Use Wake's run tools, each as a command of its own, never chained with others: \`wakectl push\` pushes your branch, \`wakectl fetch\` fetches origin, and \`wakectl gh <pr view|pr list|pr checks|pr diff|issue view|run view|run list|pr create|pr comment|pr edit|issue comment> …\` runs gh for this repository only, taking a number, never -R or a URL. A body goes in with --body-file: a file you wrote in the worktree's top folder, named plainly (reply.md), or - with a here-document whose delimiter is quoted (<<'EOF'). Nothing else may share the line: no $(…), backquotes, pipes or redirections. \`wakectl read <comment url>\` reads one comment.`,
+      `Plain git push, git fetch and gh don't work here. Use Wake's run tools, each as a command of its own, never chained with others: \`wakectl push\` pushes your branch, \`wakectl fetch\` fetches origin, and \`wakectl gh <pr view|pr list|pr checks|pr diff|issue view|run view|run list|pr create|pr comment|pr edit|issue comment> …\` runs gh for this repository only, taking a number, never -R or a URL. A body goes in with --body <text>, with --body-file and a file you wrote in the worktree's top folder, named plainly (reply.md), or with --body-file - and a here-document whose delimiter is quoted (<<'EOF'). Nothing else may share the line: no $(…), backquotes, pipes, redirections or VAR=value; Wake refuses such a line. \`wakectl read <comment url>\` reads one comment.`,
     );
   }
   if (o.defaultBranch) {

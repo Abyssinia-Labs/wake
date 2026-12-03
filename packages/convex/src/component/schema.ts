@@ -109,10 +109,13 @@ export default defineSchema({
 
   // Tries at pair, watch and forget in one fixed window (limits.ts): a
   // bucket names the route, and the caller's hashed address or "all".
-  limits: defineTable({ bucket: v.string(), windowStart: v.number(), count: v.number() }).index(
-    "by_bucket",
-    ["bucket", "windowStart"],
-  ),
+  limits: defineTable({ bucket: v.string(), windowStart: v.number(), count: v.number() })
+    .index("by_bucket", ["bucket", "windowStart"])
+    .index("by_window", ["windowStart"]),
+
+  // The component's own recurring jobs, one row each while scheduled, so
+  // one runs at a time (`limits.sweep`).
+  jobs: defineTable({ name: v.string(), at: v.number() }).index("by_name", ["name"]),
 
   // Something the owner watches the agent on: a phone, a browser, a Mac.
   // Its watch key is kept as a hash, as a place's is.

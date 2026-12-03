@@ -66,14 +66,23 @@ export async function bodyOf(req: Request): Promise<Record<string, unknown>> {
 }
 
 /**
- * The caller's address read from a header your proxy writes: its last
- * comma-separated entry, the one the nearest proxy added. Only for a
- * header that proxy overwrites or appends to on every request.
+ * The caller's address read from a header your own proxies write, counted
+ * from the end: a caller can put anything at the start of a header, but
+ * not after what your proxies add. Use it only for a header your nearest
+ * proxy sets on every request, overwriting any the caller sent (the
+ * safest: one entry), or appends to. Behind `hops` proxies that each
+ * append, the caller's address is the `hops`-th entry from the end; the
+ * default, 1, is the last. Too few entries is null: counted with nobody.
  */
-export function trustHeader(name: string): (req: Request) => string | null {
+export function trustHeader(
+  name: string,
+  o: { hops?: number } = {},
+): (req: Request) => string | null {
+  const hops = Math.max(1, Math.floor(o.hops ?? 1));
   return (req) => {
-    const last = req.headers.get(name)?.split(",").pop()?.trim();
-    return last && last.length <= 64 ? last : null;
+    const entries = req.headers.get(name)?.split(",") ?? [];
+    const entry = entries[entries.length - hops]?.trim();
+    return entry && entry.length <= 64 ? entry : null;
   };
 }
 

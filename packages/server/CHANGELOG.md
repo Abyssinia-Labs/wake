@@ -8,16 +8,15 @@ that serves wake/v1 over HTTP. What changed in `wakectl` is in
 
 ### Security
 
-- **Pair, watch and forget are rate-limited.** Each route takes 600 tries a minute in all (forget:
-  1,000), a backstop on your bill that one attacker can't use to shut pairing for everyone. Each
-  count is taken before it is judged, in one statement, so tries in parallel can't slip past.
-  Past a limit the route answers `429 rate_limited` with `Retry-After`. Set your own numbers with
-  `limits`, or turn them off with `limits: false`.
-- **Per-address limits, if you say which header to trust.** With
-  `clientIp: trustHeader("cf-connecting-ip")` (or the header your proxy writes), one address (an
-  IPv6 one by its /64) gets 10 tries a minute (forget: 30), and 30 wrong codes in an hour lock it
-  out until the hour is out (forget: 60). Off by default, so a header a caller can forge is never
-  read. A revoked agent's code was real, so its `403` is not a wrong try.
+- **Pair, watch and forget are rate-limited per address, if you say which header to trust.**
+  With `clientIp: trustHeader("cf-connecting-ip")` (or the header your proxy writes; `hops` for
+  several proxies that append), one address (an IPv6 one by its /64) gets 10 tries a minute
+  (forget: 30), and 30 wrong codes in an hour lock it out until the hour is out (forget: 60).
+  Each count is taken before it is judged, in one statement, so tries in parallel can't slip
+  past; a refused try is still counted, so it isn't free, but it spends no code. Off by default,
+  so a header a caller can forge is never read. Nothing counts every caller together, so no
+  attacker can shut pairing for everyone: put an edge rate limit in front of `/wake/v1/*` to
+  bound your bill. A revoked agent's code was real, so its `403` is not a wrong try.
 - **An agent holds at most three live codes of each kind.** Making a fourth pair or watch code
   spends the oldest, so fewer codes are there to guess.
 - **A revoked agent stays revoked.** A code made for it later answers `403 agent_unavailable`, as

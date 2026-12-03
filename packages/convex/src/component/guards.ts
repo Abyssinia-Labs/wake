@@ -7,30 +7,22 @@ export const MINUTE = 60_000;
 export const HOUR = 60 * MINUTE;
 
 /**
- * Tries a minute per address and in all; wrong tries an hour per address.
- * No lockout for everyone: one attacker could hold it shut for every real
- * pairing.
+ * Tries a minute from one address, and wrong tries an hour from one
+ * address. Nothing counts every caller together: a limit for everyone is
+ * one an attacker fills to shut pairing for all, so the backstop on cost
+ * belongs at the edge (a rate limit in front of `/wake/v1/*`).
  */
-export const limit = v.object({
-  perIp: v.number(),
-  global: v.number(),
-  failuresPerIp: v.number(),
-});
+export const limit = v.object({ perIp: v.number(), failuresPerIp: v.number() });
 export type Limit = Infer<typeof limit>;
 export type LimitRoute = "pair" | "watch" | "forget";
 
 /** What a route passes with each try: its numbers, and the caller's address hashed, if known. */
 export const limitArgs = { limit: v.optional(limit), ipHash: v.optional(v.string()) };
 
-/**
- * The global window is the cost backstop: 600 tries a minute at most. With
- * eight letters of thirty and codes that live ten minutes, that also keeps
- * guessing hopeless.
- */
 export const DEFAULT_LIMITS: Record<LimitRoute, Limit> = {
-  pair: { perIp: 10, global: 600, failuresPerIp: 30 },
-  watch: { perIp: 10, global: 600, failuresPerIp: 30 },
-  forget: { perIp: 30, global: 1000, failuresPerIp: 60 },
+  pair: { perIp: 10, failuresPerIp: 30 },
+  watch: { perIp: 10, failuresPerIp: 30 },
+  forget: { perIp: 30, failuresPerIp: 60 },
 };
 
 /** A try refused before it touched anything: when to try again, and whether wrong tries locked it. */

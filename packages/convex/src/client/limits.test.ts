@@ -78,15 +78,50 @@ describe("pair", () => {
     expect((await handlePair(ctx, guess("2.2.2.2", "AAAA-BBBB"), component, o)).status).toBe(200);
   });
 
-  test("every address together is limited too", async () => {
+  test("a flood from everywhere never shuts pairing for a real code", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(Date.UTC(2026, 11, 3, 12, 0, 0));
-    const { ctx } = harness();
-    const few = { ...o, limits: { pair: { global: 5 } } };
-    for (let i = 0; i < 5; i++) {
-      expect((await handlePair(ctx, guess(`10.0.0.${i}`), component, few)).status).toBe(400);
+    const { t, ctx } = harness();
+    for (let i = 0; i < 650; i++) {
+      const ip = `10.${Math.floor(i / 250)}.${i % 250}.1`;
+      expect((await handlePair(ctx, guess(ip), component, o)).status).toBe(400);
     }
-    expect((await handlePair(ctx, guess("10.0.1.1"), component, few)).status).toBe(429);
+    await t.mutation(api.places.storeCode, {
+      agent: "a",
+      agentName: "Claude",
+      owner: "o",
+      codeHash: await hashSecret("AAAA-BBBB"),
+      expiresAt: Date.now() + 600_000,
+    });
+    expect((await handlePair(ctx, guess("192.0.2.9", "AAAA-BBBB"), component, o)).status).toBe(200);
+  });
+
+  test("tries from many addresses leave one cleanup job, not one each", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.UTC(2026, 11, 3, 12, 0, 0));
+    const { t, ctx } = harness();
+    for (let i = 0; i < 30; i++) {
+      expect((await handlePair(ctx, guess(`10.0.0.${i}`), component, o)).status).toBe(400);
+    }
+    const jobs = await t.run(async (ctx) =>
+      (await ctx.db.system.query("_scheduled_functions").collect()).filter(
+        (job) => job.name.includes("limits") && job.state.kind === "pending",
+      ),
+    );
+    expect(jobs).toHaveLength(1);
+    // Two hours on, the windows are gone, and so is the job.
+    vi.advanceTimersByTime(2 * 3_600_000);
+    await t.finishInProgressScheduledFunctions();
+    expect(await t.run(async (ctx) => await ctx.db.query("limits").take(5))).toEqual([]);
+  });
+
+  test("trustHeader reads the entry its proxies' count names, from the end", () => {
+    const req = new Request("https://h/", {
+      headers: { "x-forwarded-for": "6.6.6.6, 1.2.3.4, 10.0.0.1" },
+    });
+    expect(trustHeader("x-forwarded-for")(req)).toBe("10.0.0.1");
+    expect(trustHeader("x-forwarded-for", { hops: 2 })(req)).toBe("1.2.3.4");
+    expect(trustHeader("x-forwarded-for", { hops: 4 })(req)).toBeNull();
   });
 
   test("one attacker can't shut pairing for everyone: no lockout for all", async () => {
@@ -109,7 +144,7 @@ describe("pair", () => {
     );
   });
 
-  test("without a trusted header every caller counts together; a forged one changes nothing", async () => {
+  test("without a trusted header nothing is counted, so a forged one changes nothing", async () => {
     const { ctx } = harness();
     const untrusted = { app: "example", limits: { pair: { perIp: 1, failuresPerIp: 1 } } };
     for (let i = 0; i < 5; i++) {

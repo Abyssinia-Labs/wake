@@ -48,18 +48,26 @@ export function text(value: unknown, max: number): string | null {
 }
 
 /**
- * The caller's address read from a header your own proxy sets, for the
- * per-address limits: its last comma-separated entry, the one the nearest
- * proxy wrote. Only for a header that proxy overwrites or appends to on
- * every request (`cf-connecting-ip` on Cloudflare, `x-forwarded-for` behind
- * a load balancer that appends): otherwise a caller writes it, and can
- * dodge its own limits or spend someone else's.
+ * The caller's address read from a header your own proxies write, counted
+ * from the end: a caller can put anything at the start of a header, but
+ * not after what your proxies add. Use it only for a header your nearest
+ * proxy sets on every request, overwriting any the caller sent (the
+ * safest: one entry, as `cf-connecting-ip` on Cloudflare), or appends to.
+ * Behind `hops` proxies that each append (a CDN, then a load balancer),
+ * the caller's address is the `hops`-th entry from the end; the default,
+ * 1, is the last. Too few entries is null: counted with nobody.
  *
  *   wakeHandler(wake, { clientIp: trustHeader("cf-connecting-ip") })
+ *   wakeHandler(wake, { clientIp: trustHeader("x-forwarded-for", { hops: 2 }) })
  */
-export function trustHeader(name: string): (req: Request) => string | null {
+export function trustHeader(
+  name: string,
+  o: { hops?: number } = {},
+): (req: Request) => string | null {
+  const hops = Math.max(1, Math.floor(o.hops ?? 1));
   return (req) => {
-    const ip = req.headers.get(name)?.split(",").pop()?.trim();
+    const entries = req.headers.get(name)?.split(",") ?? [];
+    const ip = entries[entries.length - hops]?.trim();
     return ip ? ip.slice(0, 64) : null;
   };
 }

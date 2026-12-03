@@ -88,34 +88,45 @@ closes place keys.
 
 ## Rate limits
 
-Pair, watch and forget are open to anyone, so each try is counted in
-fixed windows, each count taken before it is judged so tries in parallel
-can't slip past. Past a limit the route answers `429 rate_limited` with
-`Retry-After`. The defaults:
+**Put an edge rate limit in front of `/wake/v1/*`.** Nothing here counts
+every caller together, since that is a limit one attacker fills to shut
+pairing for everyone; so what bounds your bill and an attacker's guessing
+rate is a rate limit where requests reach you: a Cloudflare rate-limiting
+rule on `/wake/v1/*`, or your platform's. Something like 60 requests a
+minute per address is far more than Wake needs. Guessing stays hopeless
+behind it: even at 100 tries a second without pause, against an agent
+that always holds three live ten-minute codes, one guess in about 70 years
+hits, and that pace would show on your bill long before.
 
-| Route | A minute, everyone | A minute, per address | Wrong an hour, per address |
-| --- | --- | --- | --- |
-| pair, watch | 600 | 10 | 30 |
-| forget | 1000 | 30 | 60 |
+**Per-address limits, once you say which header to trust.** Pair, watch
+and forget then count tries from one address in fixed windows, each count
+taken before it is judged, so tries in parallel can't slip past:
 
-Nothing shuts a route for everyone, so one attacker can't keep your users
-from pairing. The limit for everyone is a backstop on your bill, and it
-keeps guessing hopeless: at 600 tries a minute and three live ten-minute
-codes an agent, a guess hits one agent's code about once in 700 years of
-nonstop trying. Change them with `new Wake({ limits: { pair: { global: 300 } } })`,
+| Route | A minute, per address | Wrong an hour, per address |
+| --- | --- | --- |
+| pair, watch | 10 | 30 |
+| forget | 30 | 60 |
+
+Past one, the route answers `429 rate_limited` with `Retry-After`. A
+refused try is still counted (one upsert, or two), so it isn't free; it
+spends no code. Change them with `new Wake({ limits: { pair: { perIp: 20 } } })`,
 or `limits: false` for none. A body of the wrong shape is refused before
 anything is counted. A wrong try is a code that is wrong, used or expired,
 or a key that opens nothing; a revoked agent's code was real, so its `403`
 is not one.
 
-**The per-address limits are off until you say which header to trust**,
-since a header the caller writes would let it dodge its own limit or spend
-someone else's. Name the one your proxy writes on every request; its last
-entry is used, an IPv6 address by its /64:
+They are off until you say which header to trust, since a header the
+caller writes would let it dodge its own limit or spend someone else's.
+Name one your proxy writes on every request, overwriting what the caller
+sent (the safest), or appending. `trustHeader` reads from the end, where a
+caller can't write: the last entry, or with `{ hops: 2 }` the second from
+last, behind two proxies that each append. An IPv6 address counts by its
+/64:
 
 ```ts
 wakeHandler(wake, { clientIp: trustHeader("cf-connecting-ip") }); // Cloudflare
 wakeHandler(wake, { clientIp: trustHeader("fly-client-ip") }); // Fly
+wakeHandler(wake, { clientIp: trustHeader("x-forwarded-for", { hops: 2 }) }); // CDN, then a load balancer
 ```
 
 An agent holds at most three live pair codes and three live watch codes:

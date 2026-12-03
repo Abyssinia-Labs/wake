@@ -1,27 +1,26 @@
 // Rate limits on the routes anyone on the internet can reach: pair, watch
-// and forget. Each try costs the host a request and a few writes, so tries
-// are counted in fixed windows, in all and, where the host says which
-// address to trust (`clientIp`), per address; wrong tries from one address
-// lock it out for the hour. There is no lockout for everyone: one attacker
-// could hold it shut for every real pairing. The global window is the cost
-// backstop, and with eight letters of thirty and ten-minute codes it also
-// keeps guessing hopeless. Addresses are kept only as SHA-256 hashes, an
-// IPv6 address by its /64, which one subscriber holds whole.
+// and forget, counted per caller's address where the host says which to
+// trust (`clientIp`): tries each minute, and wrong tries each hour, after
+// which that address is locked out until the hour is out. Nothing counts
+// every caller together: a limit for all is one an attacker fills to shut
+// pairing for everyone, so the backstop on cost is the host's edge rate
+// limit in front of `/wake/v1/*`. Addresses are kept only as SHA-256
+// hashes, an IPv6 address by its /64, which one subscriber holds whole.
 import { WakeError } from "./errors";
 import { hashSecret } from "./keys";
 import type { WakeStore } from "./store";
 
 export type LimitRoute = "pair" | "watch" | "forget";
-/** Tries a minute per address and in all; wrong tries an hour per address. */
-export type Limit = { perIp: number; global: number; failuresPerIp: number };
+/** Tries a minute from one address; wrong tries an hour from one address. */
+export type Limit = { perIp: number; failuresPerIp: number };
 export type Limits = Record<LimitRoute, Limit>;
 /** A host's own numbers, route by route, or `false` for none (tests, a private network). */
 export type LimitsOption = false | Partial<Record<LimitRoute, Partial<Limit>>>;
 
 export const DEFAULT_LIMITS: Limits = {
-  pair: { perIp: 10, global: 600, failuresPerIp: 30 },
-  watch: { perIp: 10, global: 600, failuresPerIp: 30 },
-  forget: { perIp: 30, global: 1000, failuresPerIp: 60 },
+  pair: { perIp: 10, failuresPerIp: 30 },
+  watch: { perIp: 10, failuresPerIp: 30 },
+  forget: { perIp: 30, failuresPerIp: 60 },
 };
 
 const MINUTE = 60_000;
@@ -85,17 +84,12 @@ export async function limited<T>(
   attempt: () => Promise<T>,
   wrong: (result: T) => boolean = () => false,
 ): Promise<T> {
-  if (!c.limits) return await attempt();
+  if (!c.limits || !ip) return await attempt();
   const limit = c.limits[route];
   const now = c.now();
   const minute = Math.floor(now / MINUTE) * MINUTE;
   const hour = Math.floor(now / HOUR) * HOUR;
   const { store } = c;
-  // Everyone's first, so a flood of forged addresses makes no row per address.
-  if ((await store.limitHit(`${route}:all:m`, minute)) > limit.global) {
-    refused(minute, MINUTE, now, TOO_MANY);
-  }
-  if (!ip) return await attempt();
   const who = await hashSecret(addressKey(ip));
   if ((await store.limitHit(`${route}:ip:${who}:m`, minute)) > limit.perIp) {
     refused(minute, MINUTE, now, TOO_MANY);

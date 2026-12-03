@@ -66,29 +66,43 @@ An app that makes no watch codes passes `devices: false`, and
 `POST /wake/v1/watch` isn't mounted. To mount the routes yourself, the
 handlers are exported: `handlePair`, `handleWatch` and `handleForget`.
 
-**Rate limits.** Anyone on the internet can reach these routes, so each
-route counts tries in the same mutation that tries the code:
+**Put an edge rate limit in front of `/wake/v1/*`.** Nothing here counts
+every caller together, since that is a limit one attacker fills to shut
+pairing for everyone; so what bounds your bill and an attacker's guessing
+rate is a rate limit where requests reach you: a Cloudflare rate-limiting
+rule on `/wake/v1/*`, or your platform's. Something like 60 requests a
+minute per address is far more than Wake needs. Guessing stays hopeless
+behind it: even at 100 tries a second without pause, against an agent
+that always holds three live ten-minute codes, one guess in about 70 years
+hits, and that pace would show on your bill long before.
 
-| Route | Tries a minute, all callers | Tries a minute, one address | Wrong tries an hour, one address |
-| --- | --- | --- | --- |
-| pair, watch | 600 | 10 | 30 |
-| forget | 1,000 | 30 | 60 |
+**Per-address limits, once you say which header to trust.** An agent holds
+at most three live codes of each kind (a fourth spends the oldest) whatever
+you choose. With `clientIp`, each route also counts tries from one address
+in the same mutation that tries the code:
 
-Past one, the route answers `429 rate_limited` with `Retry-After`; past an
-address's wrong tries it stays shut to that address until the hour is out.
-Nothing shuts a route for everyone, so one attacker can't keep your users
-from pairing; the limit for all callers is a backstop on your bill, and
-with eight letters of thirty and ten-minute codes it keeps guessing
-hopeless too. An agent holds at most three live codes of each kind: a
-fourth spends the oldest. Pass `limits: { pair: { global: 300 } }` for your
-own numbers, or `limits: false` for none.
+| Route | Tries a minute, one address | Wrong tries an hour, one address |
+| --- | --- | --- |
+| pair, watch | 10 | 30 |
+| forget | 30 | 60 |
 
-**The per-address limits are off until you say which header to trust.** A
-header the caller writes would let it dodge its own limit, or spend someone
-else's wrong tries, and we can't vouch for what reaches a Convex HTTP
-action. Where you know your deployment's proxy writes `X-Forwarded-For` on
-every request, pass `clientIp: trustHeader("x-forwarded-for")` (its last
-entry is used, an IPv6 address by its /64).
+Past one, the route answers `429 rate_limited` with `Retry-After`, and
+costs one mutation that writes nothing; past an address's wrong tries it
+stays shut to that address until the hour is out. Pass
+`limits: { pair: { perIp: 20 } }` for your own numbers, or `limits: false`
+for none. Closed windows are deleted by one job, a batch at a time.
+
+They are off by default because a header the caller writes would let it
+dodge its own limit or spend someone else's wrong tries, and Convex
+documents no client address for an HTTP action: its HTTP actions page
+describes only the standard `Request`, with no word on `X-Forwarded-For`
+or who sets it. If your domain sits behind a proxy of your own that
+overwrites a header with the caller's address on every request (a
+Cloudflare proxy's `cf-connecting-ip`), pass
+`clientIp: trustHeader("cf-connecting-ip")`. `trustHeader` reads from the
+end, where a caller can't write: the last entry, or with
+`{ hops: 2 }` the second from last, behind two proxies that each append.
+An IPv6 address counts by its /64.
 
 **Discovery.** Serve `https://<your domain>/.well-known/wake` with
 `discovery({ convexUrl, httpBase })`, from wherever your domain is served.

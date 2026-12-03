@@ -1,14 +1,16 @@
 // Rate limits on the routes anyone on the internet can reach: pair, watch
-// and forget. Each guess at a code costs the host an HTTP action and a
-// mutation, so tries are counted in fixed windows: in all each minute, the
-// cost backstop, and, where the host trusts an address (`clientIp`), per
-// address each minute, with wrong tries from one address locking it out
-// for the hour. Nothing locks the route for everyone: one attacker could
-// hold that shut. Addresses arrive hashed (the route hashes them).
+// and forget, counted per caller's address where the host trusts one
+// (`clientIp`): tries each minute, and wrong tries each hour, after which
+// that address is locked out until the hour is out. Nothing counts every
+// caller together: a limit for all is one an attacker fills to shut pairing
+// for everyone, so the backstop on cost is the host's edge rate limit.
+// Addresses arrive hashed (the route hashes them).
 //
 // A small table here rather than `@convex-dev/rate-limiter`: a nested
 // component is one every host would have to install and configure, and
-// three counters a route need no more than this.
+// two counters an address need no more than this. Closed windows are
+// deleted by one job, `sweep`, a batch at a time by window start: never a
+// job per row.
 import { v } from "convex/values";
 import { internal } from "./_generated/api.js";
 import type { MutationCtx } from "./_generated/server.js";
@@ -17,10 +19,12 @@ import { HOUR, type Limit, type LimitRoute, MINUTE, type RateLimited } from "./g
 
 export { limitArgs, rateLimited } from "./guards.js";
 
-function bucketsOf(route: LimitRoute, ipHash: string | undefined) {
-  const all = `${route}:all:m`;
-  if (ipHash === undefined) return { all };
-  return { all, one: { tries: `${route}:ip:${ipHash}:m`, wrong: `${route}:fail:ip:${ipHash}:h` } };
+/** Windows one sweep deletes at most. */
+const SWEEP_BATCH = 200;
+const SWEEPER = "limits";
+
+function bucketsOf(route: LimitRoute, ipHash: string) {
+  return { tries: `${route}:ip:${ipHash}:m`, wrong: `${route}:fail:ip:${ipHash}:h` };
 }
 
 async function countOf(ctx: MutationCtx, bucket: string, windowStart: number) {
@@ -30,15 +34,26 @@ async function countOf(ctx: MutationCtx, bucket: string, windowStart: number) {
     .unique();
 }
 
-async function hit(ctx: MutationCtx, bucket: string, windowStart: number, windowMs: number) {
+/** The one sweep, scheduled for `at` unless one already waits. */
+async function sweepBy(ctx: MutationCtx, at: number): Promise<void> {
+  const job = await ctx.db
+    .query("jobs")
+    .withIndex("by_name", (q) => q.eq("name", SWEEPER))
+    .unique();
+  if (job) return;
+  await ctx.db.insert("jobs", { name: SWEEPER, at });
+  await ctx.scheduler.runAt(at, internal.limits.sweep, {});
+}
+
+async function hit(ctx: MutationCtx, bucket: string, windowStart: number) {
   const row = await countOf(ctx, bucket, windowStart);
   if (row) {
     await ctx.db.patch(row._id, { count: row.count + 1 });
     return;
   }
-  const id = await ctx.db.insert("limits", { bucket, windowStart, count: 1 });
-  // Gone when its window is: one deletion a window a bucket, nothing scanned.
-  await ctx.scheduler.runAt(windowStart + windowMs, internal.limits.drop, { id });
+  await ctx.db.insert("limits", { bucket, windowStart, count: 1 });
+  // An hour window is the longest, so every window has closed by then.
+  await sweepBy(ctx, windowStart + HOUR);
 }
 
 const startOf = (now: number, windowMs: number) => Math.floor(now / windowMs) * windowMs;
@@ -49,10 +64,9 @@ function refusal(windowStart: number, windowMs: number, now: number, locked: boo
 }
 
 /**
- * Counts one try at `route`, or refuses it without writing anything. The
- * global window is checked first, so a flood from forged addresses is
- * stopped before it makes a row per address. A mutation is serializable,
- * so reading the count and then writing it lets no parallel try past.
+ * Counts one try at `route` from a trusted address, or refuses it without
+ * writing anything. A mutation is serializable, so reading the count and
+ * then writing it lets no parallel try past.
  */
 export async function admit(
   ctx: MutationCtx,
@@ -60,22 +74,17 @@ export async function admit(
   o: { limit?: Limit; ipHash?: string },
   now: number,
 ): Promise<RateLimited | null> {
-  const limit = o.limit;
-  if (!limit) return null;
+  if (!o.limit || o.ipHash === undefined) return null;
   const minute = startOf(now, MINUTE);
   const hour = startOf(now, HOUR);
-  const { all, one } = bucketsOf(route, o.ipHash);
-  if (((await countOf(ctx, all, minute))?.count ?? 0) >= limit.global) {
-    return refusal(minute, MINUTE, now, false);
-  }
-  if (one && ((await countOf(ctx, one.wrong, hour))?.count ?? 0) >= limit.failuresPerIp) {
+  const one = bucketsOf(route, o.ipHash);
+  if (((await countOf(ctx, one.wrong, hour))?.count ?? 0) >= o.limit.failuresPerIp) {
     return refusal(hour, HOUR, now, true);
   }
-  if (one && ((await countOf(ctx, one.tries, minute))?.count ?? 0) >= limit.perIp) {
+  if (((await countOf(ctx, one.tries, minute))?.count ?? 0) >= o.limit.perIp) {
     return refusal(minute, MINUTE, now, false);
   }
-  await hit(ctx, all, minute, MINUTE);
-  if (one) await hit(ctx, one.tries, minute, MINUTE);
+  await hit(ctx, one.tries, minute);
   return null;
 }
 
@@ -90,16 +99,41 @@ export async function wrongTry(
   o: { limit?: Limit; ipHash?: string },
   now: number,
 ): Promise<void> {
-  const { one } = bucketsOf(route, o.ipHash);
-  if (!o.limit || !one) return;
-  await hit(ctx, one.wrong, startOf(now, HOUR), HOUR);
+  if (!o.limit || o.ipHash === undefined) return;
+  await hit(ctx, bucketsOf(route, o.ipHash).wrong, startOf(now, HOUR));
 }
 
-export const drop = internalMutation({
-  args: { id: v.id("limits") },
+/**
+ * Deletes windows closed an hour or more, oldest first, a batch at a time;
+ * runs again at once while there are more, then when the oldest left
+ * closes, and stops when none are left (the next new window starts it).
+ */
+export const sweep = internalMutation({
+  args: {},
   returns: v.null(),
-  handler: async (ctx, args) => {
-    if (await ctx.db.get(args.id)) await ctx.db.delete(args.id);
+  handler: async (ctx) => {
+    const job = await ctx.db
+      .query("jobs")
+      .withIndex("by_name", (q) => q.eq("name", SWEEPER))
+      .unique();
+    const now = Date.now();
+    const closed = await ctx.db
+      .query("limits")
+      .withIndex("by_window", (q) => q.lte("windowStart", now - HOUR))
+      .take(SWEEP_BATCH);
+    for (const row of closed) await ctx.db.delete(row._id);
+    const oldest =
+      closed.length === SWEEP_BATCH
+        ? null
+        : await ctx.db.query("limits").withIndex("by_window").first();
+    const next = closed.length === SWEEP_BATCH ? now : oldest ? oldest.windowStart + HOUR : null;
+    if (next === null) {
+      if (job) await ctx.db.delete(job._id);
+      return null;
+    }
+    if (job) await ctx.db.patch(job._id, { at: next });
+    else await ctx.db.insert("jobs", { name: SWEEPER, at: next });
+    await ctx.scheduler.runAt(next, internal.limits.sweep, {});
     return null;
   },
 });

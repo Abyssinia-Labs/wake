@@ -8,17 +8,15 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
 
 ### Security
 
-- **Pair, watch and forget are rate-limited.** Each route takes 600 tries a minute in all (forget:
-  1,000), a backstop on your bill that one attacker can't use to shut pairing for everyone. A
-  refused try answers `429 rate_limited` with `Retry-After`, and costs one mutation that writes
-  nothing. Set your own numbers with `limits` on `registerRoutes`, or turn them off with
-  `limits: false`.
-- **Per-address limits, if you say which header to trust.** With
-  `clientIp: trustHeader("x-forwarded-for")`, one address (an IPv6 one by its /64) gets 10 tries
-  a minute (forget: 30), and 30 wrong codes in an hour lock it out until the hour is out (forget:
-  60). Off by default: a header a caller can write would let it dodge its own limit or spend
-  someone else's, and we can't promise what reaches a Convex HTTP action. A revoked agent's code
-  was real, so its `403` is not a wrong try.
+- **Pair, watch and forget are rate-limited per address, if you say which header to trust.**
+  With `clientIp: trustHeader("cf-connecting-ip")` (a header your own proxy overwrites), one
+  address (an IPv6 one by its /64) gets 10 tries a minute (forget: 30), and 30 wrong codes in an
+  hour lock it out until the hour is out (forget: 60). A refused try answers
+  `429 rate_limited` with `Retry-After`, and costs one mutation that writes nothing. Off by
+  default: Convex documents no client address for an HTTP action, and a header a caller can
+  write would let it dodge its own limit or spend someone else's. Nothing counts every caller
+  together, so no attacker can shut pairing for everyone: put an edge rate limit in front of
+  `/wake/v1/*` to bound your bill. Set your own numbers with `limits`, or `limits: false`.
 - **An agent holds at most three live pair codes, and three live watch codes.** Making a fourth
   spends the oldest, so a guess has few codes to hit.
 - **A revoked agent stays revoked.** `revokeAgent` keeps a row for it, so every place and watch key

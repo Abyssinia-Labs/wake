@@ -145,21 +145,20 @@ will finish it. A device forgets its watch key the same way
 
 Anyone on the internet can reach pair, watch and forget, and every live
 code is a chance for a guess to hit, so an app SHOULD limit tries at them:
-across all callers, a backstop on cost that also keeps guessing hopeless,
-and per caller's address where it knows one the caller can't forge. It MAY
-stop one address for a while after many wrong codes or keys, but MUST NOT
-stop a route for every caller because of wrong tries: one attacker could
-keep it shut. It SHOULD count an IPv6 address by its /64, and SHOULD hold
-few live codes per agent. A code for a revoked agent was real, so its
+per caller's address where it knows one the caller can't forge, and at its
+edge (a rate limit in front of `/wake/v1/*`), which bounds cost and the
+pace of guessing. It MAY stop one address for a while after many wrong
+codes or keys, but MUST NOT refuse tries for every caller together: one
+attacker could fill that and keep the route shut. It SHOULD count an IPv6
+address by its /64, and SHOULD hold few live codes per agent. A code for a revoked agent was real, so its
 `403` is not a wrong try. A try refused for this answers `429` with
 `error: "rate_limited"` and a `Retry-After` header in seconds, before it
 spends or looks up anything. A body of the wrong shape is refused before it
 is counted.
 
-Both packages do it by default, in fixed windows per route: 600 tries a
-minute in all (forget: 1,000), and an agent holds at most three live codes
-of each kind. Where the host names a header its proxy writes, also 10 tries
-a minute from one address, and 30 wrong codes an hour from one address lock
+Both packages hold at most three live codes of each kind per agent. Where
+the host names a header its proxy writes, they also allow 10 tries a
+minute from one address, and 30 wrong codes an hour from one address lock
 that address out until the hour is out (forget: 30 and 60).
 
 `429` is new in `wake/v1`, as additive as a new field: a Wake that doesn't

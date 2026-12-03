@@ -96,7 +96,6 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           ipHash?: string;
           limit?: {
             failuresPerIp: number;
-            global: number;
             perIp: number;
           };
           keyHash: string;
@@ -131,7 +130,6 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           ipHash?: string;
           limit?: {
             failuresPerIp: number;
-            global: number;
             perIp: number;
           };
           keyHash: string;
@@ -162,7 +160,6 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           ipHash?: string;
           limit?: {
             failuresPerIp: number;
-            global: number;
             perIp: number;
           };
           keyHash: string;

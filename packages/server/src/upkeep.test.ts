@@ -84,12 +84,12 @@ for (const kind of STORES) {
       const id = await wake.summon(ask());
       await wake.settle({ subject: "ticket-1", state: "dropped", reason: "Closed." });
       const window = Math.floor(1_800_000_000_000 / 60_000) * 60_000;
-      // The pairing and the wrong guess.
-      expect(await db.store.limitCount("pair:all:m", window)).toBe(2);
+      // An address's window, as a try from a trusted address leaves.
+      await db.store.limitHit("pair:ip:an-address:m", window);
       advance(91 * DAY);
       let done = false;
       while (!done) ({ done } = await wake.sweep());
-      expect(await db.store.limitCount("pair:all:m", window)).toBe(0);
+      expect(await db.store.limitCount("pair:ip:an-address:m", window)).toBe(0);
       expect(await db.store.summonsById(id)).toBeNull();
       expect(await db.store.placesByIds([place?.id ?? ""])).toEqual([]);
       expect(await wake.forSubject("ticket-1")).toEqual([]);

@@ -60,18 +60,30 @@ for (const kind of STORES) {
       expect(Number(locked.headers.get("retry-after"))).toBeGreaterThan(60);
     });
 
-    test("every address together is limited too, and a refusal writes nothing", async () => {
-      const { wake, guess } = await setup(kind, { pair: { global: 3 } });
-      for (const ip of ["192.0.2.1", "192.0.2.2", "192.0.2.3"]) {
-        expect((await guess(ip)).status).toBe(400);
+    test("a flood from everywhere never shuts pairing for a real code", async () => {
+      const { wake, guess } = await setup(kind);
+      for (let i = 0; i < 650; i++) {
+        expect((await guess(`10.${Math.floor(i / 250)}.${i % 250}.1`)).status).toBe(400);
       }
-      expect((await guess("192.0.2.4")).status).toBe(429);
-      // A right code waits for the window too: nothing is spent while it is refused.
       const { code } = await wake.issueCode(owner);
-      expect((await guess("192.0.2.5", code)).status).toBe(429);
-      await expect(wake.pair({ code, machine: { name: "m", platform: "darwin" } })).rejects.toThrow(
-        "RATE_LIMITED",
-      );
+      expect((await guess("192.0.2.9", code)).status).toBe(200);
+    });
+
+    test("a refused address spends no code", async () => {
+      const { wake, guess } = await setup(kind, { pair: { perIp: 1 } });
+      expect((await guess("192.0.2.1")).status).toBe(400);
+      const { code } = await wake.issueCode(owner);
+      expect((await guess("192.0.2.1", code)).status).toBe(429);
+      expect((await guess("192.0.2.2", code)).status).toBe(200);
+    });
+
+    test("trustHeader reads the entry its proxies' count names, from the end", () => {
+      const req = new Request(BASE, {
+        headers: { "x-forwarded-for": "6.6.6.6, 1.2.3.4, 10.0.0.1" },
+      });
+      expect(trustHeader("x-forwarded-for")(req)).toBe("10.0.0.1");
+      expect(trustHeader("x-forwarded-for", { hops: 2 })(req)).toBe("1.2.3.4");
+      expect(trustHeader("x-forwarded-for", { hops: 4 })(req)).toBeNull();
     });
 
     test("a body of the wrong shape is refused before anything is counted", async () => {
@@ -106,7 +118,7 @@ for (const kind of STORES) {
       expect((await guess("10.0.0.2, 203.0.113.20")).status).toBe(429);
     });
 
-    test("one attacker can't shut pairing for everyone: no lockout for all, and 600 a minute", async () => {
+    test("one attacker can't shut pairing for everyone: no lockout for all", async () => {
       const { wake, guess } = await setup(kind);
       for (let i = 0; i < 100; i++) {
         expect((await guess(`198.18.${Math.floor(i / 3)}.${i % 3}`)).status).toBe(400);
@@ -115,16 +127,9 @@ for (const kind of STORES) {
       expect((await guess("192.0.2.200", code)).status).toBe(200);
     });
 
-    test("without a trusted header every caller counts together, and a forged one changes nothing", async () => {
-      const { guess } = await setup(
-        kind,
-        { pair: { perIp: 1, failuresPerIp: 1, global: 3 } },
-        false,
-      );
-      for (const ip of ["192.0.2.1", "192.0.2.1", "192.0.2.1"]) {
-        expect((await guess(ip)).status).toBe(400);
-      }
-      expect((await guess("192.0.2.9")).status).toBe(429);
+    test("without a trusted header nothing is counted, so a forged one changes nothing", async () => {
+      const { guess } = await setup(kind, { pair: { perIp: 1, failuresPerIp: 1 } }, false);
+      for (let i = 0; i < 5; i++) expect((await guess("192.0.2.1")).status).toBe(400);
     });
 
     test("an IPv6 address counts by its /64", async () => {

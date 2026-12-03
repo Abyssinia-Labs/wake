@@ -156,7 +156,8 @@ describe("what is kept", () => {
       keyHash: "k",
       machine: "m",
       platform: "darwin",
-      limit: { perIp: 10, global: 600, failuresPerIp: 30 },
+      limit: { perIp: 10, failuresPerIp: 30 },
+      ipHash: "an-address",
     });
     await t.mutation(api.summonses.summon, { ...ask, subject: "ticket-2" });
     await t.mutation(api.summonses.settle, { subject: "ticket-2", state: "done", reason: "x" });
@@ -164,7 +165,7 @@ describe("what is kept", () => {
     const count = (table: "codes" | "limits" | "places" | "summonses") =>
       t.run(async (ctx) => (await ctx.db.query(table).take(10)).length);
     expect(await count("codes")).toBe(1);
-    expect(await count("limits")).toBe(1);
+    expect(await count("limits")).toBe(2);
     await wait(t, 2 * HOUR);
     expect(await count("codes")).toBe(0);
     expect(await count("limits")).toBe(0);

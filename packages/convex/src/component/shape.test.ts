@@ -1,6 +1,6 @@
 // The watch calls' rules (the spec's "Devices that watch"): what a device may send.
 import { describe, expect, test } from "vitest";
-import { isDevice, isPush, isPushToken, NOT_IN_PLAN } from "./shape.js";
+import { isBranch, isDevice, isPush, isPushToken, NOT_IN_PLAN } from "./shape.js";
 
 const hex = "8d3f".repeat(16);
 const apns = { token: hex, environment: "production" };
@@ -54,4 +54,25 @@ describe("wake:push", () => {
 
 test("the plan's word is the spec's", () => {
   expect(NOT_IN_PLAN).toBe("not-in-plan");
+});
+
+describe("a summons's branch", () => {
+  test("is one Wake would claim: no refs/, no HEAD, no part that is hidden or a lock", () => {
+    for (const ok of ["acme-1-fix", "feature/x.y", "release/2026.12", "heads-up"]) {
+      expect(isBranch(ok)).toBe(true);
+    }
+    for (const bad of [
+      "refs/heads/main",
+      "REFS/heads/x",
+      "HEAD",
+      "head",
+      "feature/.hidden",
+      "feature/x.lock/y",
+      "x.lock",
+      "../main",
+      "a//b",
+    ]) {
+      expect(isBranch(bad)).toBe(false);
+    }
+  });
 });

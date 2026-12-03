@@ -29,7 +29,10 @@ export function isBranch(text: string): boolean {
     !text.includes("..") &&
     !text.includes("//") &&
     !text.endsWith("/") &&
-    !text.endsWith(".lock")
+    // Wake drops these: a ref path, HEAD, or a part git hides or locks.
+    !/^refs\//i.test(text) &&
+    text.toUpperCase() !== "HEAD" &&
+    text.split("/").every((part) => !part.startsWith(".") && !part.endsWith(".lock"))
   );
 }
 

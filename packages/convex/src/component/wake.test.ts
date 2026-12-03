@@ -63,14 +63,14 @@ describe("pairing", () => {
     const t = convexTest(schema, modules);
     const { code, answer } = await paired(t);
     expect(answer).toEqual({ agent: "agent-1", agentName: "Claude", tool: "claude" });
-    await expect(
-      t.mutation(api.places.pair, {
+    expect(
+      await t.mutation(api.places.pair, {
         codeHash: await hashSecret(code),
         keyHash: "x",
         machine: "m",
         platform: "darwin",
       }),
-    ).rejects.toThrow("CODE_INVALID");
+    ).toEqual({ refused: "code_invalid" });
     expect(await t.query(api.places.list, { agent: "agent-1" })).toHaveLength(1);
   });
 
@@ -83,14 +83,14 @@ describe("pairing", () => {
       codeHash: await hashSecret("AAAA-BBBB"),
       expiresAt: Date.now() - 1,
     });
-    await expect(
-      t.mutation(api.places.pair, {
+    expect(
+      await t.mutation(api.places.pair, {
         codeHash: await hashSecret("AAAA-BBBB"),
         keyHash: "k",
         machine: "m",
         platform: "darwin",
       }),
-    ).rejects.toThrow("CODE_INVALID");
+    ).toEqual({ refused: "code_invalid" });
   });
 });
 
@@ -157,7 +157,7 @@ describe("a summons's life", () => {
     const t = convexTest(schema, modules);
     await t.mutation(api.summonses.summon, ask());
     vi.advanceTimersByTime(31 * 60_000);
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    await t.finishInProgressScheduledFunctions();
     const [row] = await t.query(api.summonses.forSubject, { subject: "ticket-1" });
     expect(row).toMatchObject({ state: "open", unclaimed: true });
   });
@@ -219,7 +219,7 @@ describe("deleting a scope", () => {
       expiresAt: Date.now() + 1000,
     });
     expect(await t.mutation(api.scopes.deleteScope, { scope: "ws-1" })).toEqual({
-      deleted: 4,
+      deleted: 7, // three summonses, their prompts, one code
       done: true,
     });
     expect(await t.query(api.summonses.forSubject, { subject: "t-0" })).toEqual([]);

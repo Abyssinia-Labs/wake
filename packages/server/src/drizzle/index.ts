@@ -5,7 +5,9 @@ export {
   WAKE_TABLES_SQL,
   wakeCodes,
   wakeDevices,
+  wakeLimits,
   wakePlaces,
+  wakeRevoked,
   wakeSummonses,
   wakeWatchCodes,
 } from "./schema";

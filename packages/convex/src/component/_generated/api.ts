@@ -8,13 +8,22 @@
  * @module
  */
 
+import type * as codes from "../codes.js";
+import type * as deadlines from "../deadlines.js";
 import type * as devices from "../devices.js";
+import type * as ends from "../ends.js";
+import type * as guards from "../guards.js";
 import type * as keys from "../keys.js";
+import type * as limits from "../limits.js";
+import type * as migrate from "../migrate.js";
 import type * as places from "../places.js";
+import type * as revoke from "../revoke.js";
 import type * as runs from "../runs.js";
 import type * as scopes from "../scopes.js";
 import type * as shape from "../shape.js";
 import type * as summonses from "../summonses.js";
+import type * as tell from "../tell.js";
+import type * as upkeep from "../upkeep.js";
 import type * as views from "../views.js";
 import type * as watch from "../watch.js";
 import type * as watched from "../watched.js";
@@ -28,13 +37,22 @@ import type {
 import { anyApi, componentsGeneric } from "convex/server";
 
 const fullApi: ApiFromModules<{
+  codes: typeof codes;
+  deadlines: typeof deadlines;
   devices: typeof devices;
+  ends: typeof ends;
+  guards: typeof guards;
   keys: typeof keys;
+  limits: typeof limits;
+  migrate: typeof migrate;
   places: typeof places;
+  revoke: typeof revoke;
   runs: typeof runs;
   scopes: typeof scopes;
   shape: typeof shape;
   summonses: typeof summonses;
+  tell: typeof tell;
+  upkeep: typeof upkeep;
   views: typeof views;
   watch: typeof watch;
   watched: typeof watched;

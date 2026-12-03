@@ -2,7 +2,16 @@
 // your schema (`export * from "@abyssinia-labs/wake-server/drizzle"`'s
 // tables) and let drizzle-kit migrate them, or run `WAKE_TABLES_SQL`.
 // Times are milliseconds, as in the spec.
-import { bigint, boolean, index, jsonb, pgTable, text } from "drizzle-orm/pg-core";
+import {
+  bigint,
+  boolean,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+} from "drizzle-orm/pg-core";
 import type {
   ActivityToken,
   Platform,
@@ -31,7 +40,12 @@ export const wakePlaces = pgTable(
     lastClaimAt: ms("last_claim_at"),
     forgottenAt: ms("forgotten_at"),
   },
-  (t) => [index("wake_places_agent_idx").on(t.agent), index("wake_places_scope_idx").on(t.scope)],
+  (t) => [
+    index("wake_places_agent_idx").on(t.agent),
+    index("wake_places_scope_idx").on(t.scope),
+    index("wake_places_agent_live_idx").on(t.agent, t.forgottenAt, t.pairedAt),
+    index("wake_places_forgotten_idx").on(t.forgottenAt),
+  ],
 );
 
 const code = {
@@ -49,12 +63,14 @@ const code = {
 export const wakeCodes = pgTable("wake_codes", code, (t) => [
   index("wake_codes_agent_idx").on(t.agent),
   index("wake_codes_scope_idx").on(t.scope),
+  index("wake_codes_expires_idx").on(t.expiresAt),
 ]);
 
 /** Watch codes, apart from pair codes so neither opens the other's door. */
 export const wakeWatchCodes = pgTable("wake_watch_codes", code, (t) => [
   index("wake_watch_codes_agent_idx").on(t.agent),
   index("wake_watch_codes_scope_idx").on(t.scope),
+  index("wake_watch_codes_expires_idx").on(t.expiresAt),
 ]);
 
 export const wakeDevices = pgTable(
@@ -78,6 +94,8 @@ export const wakeDevices = pgTable(
   (t) => [
     index("wake_devices_agent_idx").on(t.agent, t.madeAt),
     index("wake_devices_scope_idx").on(t.scope),
+    index("wake_devices_agent_live_idx").on(t.agent, t.forgottenAt, t.madeAt),
+    index("wake_devices_forgotten_idx").on(t.forgottenAt),
   ],
 );
 
@@ -113,8 +131,32 @@ export const wakeSummonses = pgTable(
     index("wake_summonses_agent_at_idx").on(t.agent, t.at),
     index("wake_summonses_owner_idx").on(t.owner, t.updatedAt),
     index("wake_summonses_scope_idx").on(t.scope),
+    index("wake_summonses_subject_state_idx").on(t.subject, t.state),
+    index("wake_summonses_state_updated_idx").on(t.state, t.updatedAt),
+    index("wake_summonses_state_waiting_idx").on(t.state, t.waiting, t.updatedAt),
+    index("wake_summonses_place_state_idx").on(t.place, t.state),
   ],
 );
+
+/** A rate limit's fixed window: how many tries a bucket (a route, an address) had in it. */
+export const wakeLimits = pgTable(
+  "wake_limits",
+  {
+    bucket: text("bucket").notNull(),
+    windowStart: ms("window_start").notNull(),
+    count: integer("count").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.bucket, t.windowStart] }),
+    index("wake_limits_window_idx").on(t.windowStart),
+  ],
+);
+
+/** Agents the host revoked: none of their codes pairs again, and none of their keys opens. */
+export const wakeRevoked = pgTable("wake_revoked", {
+  agent: text("agent").primaryKey(),
+  at: ms("at").notNull(),
+});
 
 /**
  * The same tables as SQL, for an app that doesn't migrate with drizzle-kit.
@@ -164,4 +206,20 @@ CREATE TABLE IF NOT EXISTS wake_devices (
 );
 CREATE INDEX IF NOT EXISTS wake_devices_agent_idx ON wake_devices (agent, made_at);
 CREATE INDEX IF NOT EXISTS wake_devices_scope_idx ON wake_devices (scope);
+CREATE INDEX IF NOT EXISTS wake_places_agent_live_idx ON wake_places (agent, forgotten_at, paired_at);
+CREATE INDEX IF NOT EXISTS wake_places_forgotten_idx ON wake_places (forgotten_at);
+CREATE INDEX IF NOT EXISTS wake_codes_expires_idx ON wake_codes (expires_at);
+CREATE INDEX IF NOT EXISTS wake_watch_codes_expires_idx ON wake_watch_codes (expires_at);
+CREATE INDEX IF NOT EXISTS wake_devices_agent_live_idx ON wake_devices (agent, forgotten_at, made_at);
+CREATE INDEX IF NOT EXISTS wake_devices_forgotten_idx ON wake_devices (forgotten_at);
+CREATE INDEX IF NOT EXISTS wake_summonses_subject_state_idx ON wake_summonses (subject, state);
+CREATE INDEX IF NOT EXISTS wake_summonses_state_updated_idx ON wake_summonses (state, updated_at);
+CREATE INDEX IF NOT EXISTS wake_summonses_state_waiting_idx ON wake_summonses (state, waiting, updated_at);
+CREATE INDEX IF NOT EXISTS wake_summonses_place_state_idx ON wake_summonses (place, state);
+CREATE TABLE IF NOT EXISTS wake_limits (
+  bucket text NOT NULL, window_start bigint NOT NULL, count integer NOT NULL,
+  PRIMARY KEY (bucket, window_start)
+);
+CREATE INDEX IF NOT EXISTS wake_limits_window_idx ON wake_limits (window_start);
+CREATE TABLE IF NOT EXISTS wake_revoked (agent text PRIMARY KEY, at bigint NOT NULL);
 `;

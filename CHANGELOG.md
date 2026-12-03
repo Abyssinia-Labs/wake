@@ -8,6 +8,14 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
 
 ## Unreleased
 
+### Changed
+
+- **wake/v1 adds rate limits and a lease on claims.** An app may answer pairing with 429 when it
+  is tried too often, and may fail a claim it hears nothing of for a day; Wake (from this release)
+  tells it every four hours that a run is still going.
+- **Wake for GitHub: a run nobody hears from for a day, or an ask nobody takes in a week, ends.**
+  The bridge sweeps every 15 minutes, as wake-server 0.6 asks, and says why on the issue.
+
 ## 0.6.0 — 2026-10-25
 
 ### Added

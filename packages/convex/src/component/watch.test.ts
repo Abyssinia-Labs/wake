@@ -82,17 +82,17 @@ describe("keys", () => {
       expiresAt: Date.now() + 600_000,
     });
     const pairing = { codeHash: await hashSecret(code), keyHash: "k", platform: "darwin" };
-    await expect(t.mutation(api.places.pair, { ...pairing, machine: "m" })).rejects.toThrow(
-      "CODE_INVALID",
-    );
+    expect(await t.mutation(api.places.pair, { ...pairing, machine: "m" })).toEqual({
+      refused: "code_invalid",
+    });
     const watching = { codeHash: await hashSecret(code), keyHash: "k", name: "Phone" };
     expect(await t.mutation(api.devices.watch, { ...watching, platform: "ios" })).toEqual({
       agent: "agent-1",
       agentName: "Claude",
     });
-    await expect(t.mutation(api.devices.watch, { ...watching, platform: "ios" })).rejects.toThrow(
-      "CODE_INVALID",
-    );
+    expect(await t.mutation(api.devices.watch, { ...watching, platform: "ios" })).toEqual({
+      refused: "code_invalid",
+    });
     const place = newPairCode();
     await t.mutation(api.places.storeCode, {
       agent: "agent-1",
@@ -101,13 +101,13 @@ describe("keys", () => {
       codeHash: await hashSecret(place),
       expiresAt: Date.now() + 600_000,
     });
-    await expect(
-      t.mutation(api.devices.watch, {
+    expect(
+      await t.mutation(api.devices.watch, {
         ...watching,
         codeHash: await hashSecret(place),
         platform: "web",
       }),
-    ).rejects.toThrow("CODE_INVALID");
+    ).toEqual({ refused: "code_invalid" });
   });
 
   test("a place key opens no watch call, and a watch key no place call", async () => {

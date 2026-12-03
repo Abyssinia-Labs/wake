@@ -5,6 +5,9 @@
 // pair, watch and forget routes. docs/spec/wake-v1.md is the protocol these
 // serve.
 import {
+  createFunctionHandle,
+  type FunctionReference,
+  type FunctionVisibility,
   type GenericActionCtx,
   type GenericDataModel,
   type GenericMutationCtx,
@@ -16,8 +19,20 @@ import { v } from "convex/values";
 import type { ComponentApi } from "../component/_generated/component.js";
 import { CODE_TTL_MS, hashSecret, newPairCode, normalizeCode } from "../component/keys.js";
 import { type ALERT_KINDS, APP } from "../component/shape.js";
+import type { EndedSummons } from "../component/views.js";
 
-export { registerRoutes } from "./routes.js";
+export { DEFAULT_LIMITS, type Limit, type LimitRoute } from "../component/guards.js";
+export { WEB_PUSH_HOSTS } from "../component/shape.js";
+export { type EndedSummons, endedArgs } from "../component/views.js";
+export {
+  type GuardOptions,
+  handleForget,
+  handlePair,
+  handleWatch,
+  type LimitsOption,
+  registerRoutes,
+  trustHeader,
+} from "./routes.js";
 export { exposeWatchApi, type Plan, type PlanOf, type WatchedAgent } from "./watch.js";
 export type { ComponentApi };
 
@@ -32,6 +47,14 @@ export type Target = { kind: string; ref: string; url: string };
 export type WakeOptions = {
   /** The app's name in wake/v1: lower case, digits and dashes (`gatherd`). */
   app: string;
+  /**
+   * Your mutation told of every summons that ends, whatever ends it (a
+   * run's finish, `settle`, the owner's no, a deadline, a forgotten place, a
+   * revoked agent), in the same transaction, with `endedArgs`. Keep your
+   * own record of the summons in step with it here. It shouldn't throw: a
+   * throw is logged and the end stands.
+   */
+  onEnded?: FunctionReference<"mutation", FunctionVisibility, EndedSummons>;
 };
 
 function checkApp(app: string): string {
@@ -60,11 +83,13 @@ export function watchLink(domain: string, code: string): string {
 
 export class Wake {
   readonly app: string;
+  private readonly onEnded: WakeOptions["onEnded"];
   constructor(
     readonly component: ComponentApi,
     options: WakeOptions,
   ) {
     this.app = checkApp(options.app);
+    this.onEnded = options.onEnded;
   }
 
   /**
@@ -124,7 +149,12 @@ export class Wake {
       prompt: string;
     },
   ): Promise<string> {
-    return await ctx.runMutation(this.component.summonses.summon, o);
+    // Kept on the summons, so the component can tell you when it ends on its own.
+    const onEnded = this.onEnded ? await createFunctionHandle(this.onEnded) : undefined;
+    return await ctx.runMutation(this.component.summonses.summon, {
+      ...o,
+      ...(onEnded === undefined ? {} : { onEnded }),
+    });
   }
 
   /** The owner's yes or no to a summons someone else made. Check it is the owner first. */
@@ -200,6 +230,19 @@ export class Wake {
   async revokeAgent(ctx: RunMutation, agent: string): Promise<void> {
     await ctx.runMutation(this.component.places.revokeAgent, { agent });
   }
+
+  /**
+   * After upgrading from a release before 0.5.0, once: moves prompts off
+   * old summonses and gives old rows their deadlines and deletions. It
+   * finishes on its own through the scheduler, a page at a time, and
+   * deletes at once what is past keeping (summonses ended over 90 days
+   * ago, places and devices forgotten over 30). It runs once: true when it
+   * started, or resumed one whose step died; false while it runs and once
+   * it is done.
+   */
+  async migrate(ctx: RunMutation): Promise<boolean> {
+    return await ctx.runMutation(this.component.migrate.run, {});
+  }
 }
 
 /**
@@ -243,7 +286,11 @@ export function exposeApi(component: ComponentApi, options: WakeOptions) {
         outcome: v.union(v.literal("done"), v.literal("failed")),
         reason: v.optional(v.string()),
       },
-      handler: async (ctx, args) => await ctx.runMutation(component.wire.finish, args),
+      // The spec's answer is null; the component's says whether it ended one.
+      handler: async (ctx, args) => {
+        await ctx.runMutation(component.wire.finish, args);
+        return null;
+      },
     }),
     waiting: mutationGeneric({
       args: { key: v.string(), id: v.string(), waiting: v.boolean() },

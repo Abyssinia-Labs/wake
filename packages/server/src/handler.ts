@@ -5,7 +5,7 @@
 // null for a path that isn't one of its own, so it sits in front of your
 // other routes.
 import { WakeError } from "./errors";
-import { WATCH_ROUTES, watchRoute } from "./handler-watch";
+import { type Route, WATCH_ROUTES, watchRoute } from "./handler-watch";
 import {
   answerFor,
   bearer,
@@ -17,11 +17,27 @@ import {
   text,
   unpaired,
 } from "./http";
+import { MACHINE_PLATFORM } from "./shape";
 import type { Tool } from "./store";
 import { pendingStream, type StreamOptions } from "./stream";
 import type { Wake } from "./wake";
 
-export type HandlerOptions = StreamOptions;
+export type HandlerOptions = StreamOptions & {
+  /**
+   * The caller's address, for the per-address rate limits on pair, watch
+   * and forget: your choice, since only you know which header your proxy
+   * writes (`trustHeader("cf-connecting-ip")` on Cloudflare). Without it,
+   * every caller is counted together, and no header a caller can forge is
+   * read.
+   */
+  clientIp?: (req: Request) => string | null;
+  /**
+   * `false` for an app that makes no watch codes: none of the watch routes
+   * is served (each answers null, so your 404), as the spec has it.
+   * Forget still closes place keys. Served by default.
+   */
+  devices?: boolean;
+};
 
 const TOOLS: readonly string[] = ["claude", "codex", "cursor"];
 
@@ -50,17 +66,21 @@ export function discovery(o: { httpBase: string }): {
   transport: "http";
   httpBase: string;
 } {
-  return { version: "wake/v1", transport: "http", httpBase: o.httpBase };
+  // `${httpBase}/wake/v1/pair` with a trailing slash would be `//wake/v1/pair`.
+  return { version: "wake/v1", transport: "http", httpBase: o.httpBase.replace(/\/+$/, "") };
 }
 
 export function wakeHandler(
   wake: Wake,
   o: HandlerOptions = {},
 ): (req: Request) => Promise<Response | null> {
+  const clientIp = o.clientIp ?? (() => null);
   return async (req) => {
     const route = new URL(req.url).pathname.match(/\/wake\/v1\/([a-z]+)\/?$/)?.[1];
     if (!route) return null;
     const watching = WATCH_ROUTES.has(route);
+    // An app without devices serves none of their routes (the spec's "Devices that watch").
+    if (watching && o.devices === false) return null;
     // Forget closes a watch key too, so a browser may call it as it calls the watch routes.
     const cors = watching || route === "forget";
     if (cors && req.method === "OPTIONS") {
@@ -68,7 +88,8 @@ export function wakeHandler(
     }
     let res: Response | null;
     try {
-      res = await (watching ? watchRoute : placeRoute)(wake, req, route, o);
+      const at: Route = { route, ip: clientIp(req), o };
+      res = watching ? await watchRoute(wake, req, at) : await placeRoute(wake, req, at);
     } catch (error) {
       res = answerFor(error);
     }
@@ -81,13 +102,13 @@ export function wakeHandler(
 async function placeRoute(
   wake: Wake,
   req: Request,
-  route: string,
-  o: HandlerOptions,
+  { route, ip, o }: Route,
 ): Promise<Response | null> {
-  if (req.method === "POST" && route === "pair") return await pair(wake, req);
+  if (req.method === "POST" && route === "pair") return await pair(wake, req, ip);
   const key = bearer(req);
   if (req.method === "POST" && route === "forget") {
-    return key && (await wake.forget(key)) ? noContent() : unpaired();
+    // No key costs nothing to refuse; a key is tried inside forget's limits.
+    return key && (await wake.forget(key, { ip })) ? noContent() : unpaired();
   }
   if (!key) return unpaired();
   if (req.method === "GET" && route === "pending") {
@@ -132,7 +153,7 @@ async function placeRoute(
 }
 
 /** `POST /wake/v1/pair`: `{ code, machine: { name, platform } }` → the place key, once. */
-async function pair(wake: Wake, req: Request): Promise<Response> {
+async function pair(wake: Wake, req: Request, ip: string | null): Promise<Response> {
   const body = await bodyOf(req);
   const machine =
     typeof body.machine === "object" && body.machine !== null
@@ -141,9 +162,11 @@ async function pair(wake: Wake, req: Request): Promise<Response> {
   const code = text(body.code, 20);
   const name = text(machine.name, 100);
   const platform = text(machine.platform, 40);
-  if (!code || !name || !platform) return invalidBody("{ code, machine: { name, platform } }");
+  if (!code || !name || !platform || !MACHINE_PLATFORM.test(platform)) {
+    return invalidBody("{ code, machine: { name, platform } }");
+  }
   try {
-    return json(200, await wake.pair({ code, machine: { name, platform } }));
+    return json(200, await wake.pair({ code, machine: { name, platform }, ip }));
   } catch (error) {
     if (error instanceof WakeError && error.code === "CODE_INVALID") {
       return refuse(

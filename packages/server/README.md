@@ -27,13 +27,24 @@ Add the tables to your Drizzle schema and migrate as usual:
 export {
   wakeCodes,
   wakeDevices,
+  wakeLimits,
   wakePlaces,
+  wakeRevoked,
   wakeSummonses,
   wakeWatchCodes,
 } from "@abyssinia-labs/wake-server/drizzle";
 ```
 
 (or run `WAKE_TABLES_SQL`, which is safe to run again).
+
+**Upgrading from 0.5?** This release adds two tables (`wake_limits` for
+rate limits, `wake_revoked` for revoked agents) and indexes, and no
+columns. Migrate them before you deploy it: drizzle-kit finds them,
+`WAKE_TABLES_SQL` run again adds them, and on SQLite
+`WAKE_SQLITE_0_6_UPGRADE` does (only `CREATE … IF NOT EXISTS`, so safe to
+run twice). Rows you already have need nothing: the sweep (below) ends a
+claim, an ask or an open summons made before the upgrade by its
+`updated_at`. Then add the sweep to a timer.
 
 **Upgrading from 0.4?** Devices that watch add two tables and three
 columns (`wake_places.last_claim_at`, `wake_summonses.asker_name` and
@@ -70,6 +81,93 @@ And discovery, at `https://<your domain>/.well-known/wake`:
 Response.json(discovery({ httpBase: "https://acme.dev/api" }));
 ```
 
+An app that makes no watch codes serves none of the watch routes:
+`wakeHandler(wake, { devices: false })` answers `null` for them (your
+404), and `wakectl check` sees that devices aren't served. Forget still
+closes place keys.
+
+## Rate limits
+
+**Put an edge rate limit in front of `/wake/v1/*`.** Nothing here counts
+every caller together, since that is a limit one attacker fills to shut
+pairing for everyone; so what bounds your bill and an attacker's guessing
+rate is a rate limit where requests reach you: a Cloudflare rate-limiting
+rule on `/wake/v1/*`, or your platform's. Something like 60 requests a
+minute per address is far more than Wake needs. Guessing stays hopeless
+behind it: even at 100 tries a second without pause, against an agent
+that always holds three live ten-minute codes, one guess in about 70 years
+hits, and that pace would show on your bill long before.
+
+**Per-address limits, once you say which header to trust.** Pair, watch
+and forget then count tries from one address in fixed windows, each count
+taken before it is judged, so tries in parallel can't slip past:
+
+| Route | A minute, per address | Wrong an hour, per address |
+| --- | --- | --- |
+| pair, watch | 10 | 30 |
+| forget | 30 | 60 |
+
+Past one, the route answers `429 rate_limited` with `Retry-After`. A
+refused try is still counted (one upsert, or two), so it isn't free; it
+spends no code. Change them with `new Wake({ limits: { pair: { perIp: 20 } } })`,
+or `limits: false` for none. A body of the wrong shape is refused before
+anything is counted. A wrong try is a code that is wrong, used or expired,
+or a key that opens nothing; a revoked agent's code was real, so its `403`
+is not one.
+
+They are off until you say which header to trust, since a header the
+caller writes would let it dodge its own limit or spend someone else's.
+Name one your proxy writes on every request, overwriting what the caller
+sent (the safest), or appending. `trustHeader` reads from the end, where a
+caller can't write: the last entry, or with `{ hops: 2 }` the second from
+last, behind two proxies that each append. An IPv6 address counts by its
+/64:
+
+```ts
+wakeHandler(wake, { clientIp: trustHeader("cf-connecting-ip") }); // Cloudflare
+wakeHandler(wake, { clientIp: trustHeader("fly-client-ip") }); // Fly
+wakeHandler(wake, { clientIp: trustHeader("x-forwarded-for", { hops: 2 }) }); // CDN, then a load balancer
+```
+
+**An origin reachable around the proxy goes around it.** If your server
+also answers on an address that skips your proxy (a platform URL like
+`*.fly.dev` or `*.vercel.app`, or the origin's own IP), a caller there
+skips your edge rule and writes any header that rule would have set.
+`trustHeader` is only sound when the origin is reachable only through the
+proxy (firewalled to the proxy's addresses, or with Cloudflare's
+authenticated origin pulls), or when the header is one a caller can't
+forge. Otherwise leave `clientIp` out.
+
+An agent holds at most three live pair codes and three live watch codes:
+making a fourth spends the oldest.
+
+## Upkeep: the sweep
+
+Nothing waits for ever. Call `wake.sweep()` from a timer every 5 to 15
+minutes, again while it answers `done: false`:
+
+```ts
+// a cron route, a Worker's scheduled(), setInterval in a long-lived server
+let done = false;
+while (!done) ({ done } = await wake.sweep());
+```
+
+Each call reads at most 100 rows of each kind, by index, and only rows
+that are due, so a sweep with nothing to do reads nothing. It:
+
+- fails a claimed run whose machine said nothing (claim, `started`,
+  `waiting`) for 24 hours, or 7 days while it waits on its owner, with a
+  reason people read, and tells your `finished` hook;
+- drops an ask nobody answered in 7 days, and an open summons no machine
+  took in 7 days;
+- deletes pair and watch codes an hour after they expire, rate-limit
+  windows once they end, places and devices 30 days after they are
+  forgotten, and summonses 90 days after they end.
+
+Without the sweep a quiet claim still ends: the next `summon` about the
+same subject finds it past its lease, fails it, and makes a new one.
+Forgetting a place (its key, or `forgetPlace`) fails what it was running.
+
 ## Call it from your app
 
 The same calls as the Convex component:
@@ -86,12 +184,36 @@ The same calls as the Convex component:
 | `wake.issueWatchCode({ agent, agentName, owner, scope?, tool? })` | The owner, signed in to your app, adds a device. Show it with `watchLink(domain, code)`. |
 | `wake.devices(agent)`, `wake.forgetDevice({ agent, device })` | The devices watching an agent, for its owner to see and remove. |
 | `wake.alertTargets({ agent, kind, summons? })` | Which devices want an alert of `kind`, and how to reach each. |
-| `wake.revokeAgent(agent)` | When you revoke an agent. |
+| `wake.revokeAgent(agent)` | When you revoke an agent: for good. Its keys open nothing, its codes answer `403 agent_unavailable`, what waits is dropped and what runs fails. |
+| `wake.sweep()` | From a timer: see [Upkeep](#upkeep-the-sweep). |
 | `wake.deleteScope(scope)` | A workspace is deleted; call until `done`. |
 
 It has no notion of who is signed in: check who may do what first. A
 summons Wake would refuse is refused at `summon` with
-`WakeError("INVALID_SUMMONS")`.
+`WakeError("INVALID_SUMMONS")`, a summons of a revoked agent with
+`WakeError("AGENT_UNAVAILABLE")`, and a code Wake couldn't pair with (an
+agent id or name the spec refuses) at `issueCode` with
+`WakeError("INVALID_BODY")`.
+
+**Keep your own record in step: `hooks.ended`.** A summons ends in many
+ways, some of them on its own: a run's finish, your `settle`, the owner's
+no, a deadline or a lease in the sweep, a forgotten place, a revoke. If
+you keep your own row for it (a task with a "live" flag), clear it here,
+or it stays live for good:
+
+```ts
+new Wake({ app: "acme", store, hooks: { ended: (summons) => markTaskEnded(summons.subject, summons.state) } });
+```
+
+It is called after the change is kept, and awaited; a hook that throws is
+ignored. `hooks.finished` hears only claimed runs. `wake.finish(...)`
+answers whether it ended the place's run: false, never a throw, for
+another place's summons or one already ended.
+
+The prompt is read only by the claim that wins it: every list leaves the
+column out, so a list of fifty costs fifty small rows however long the
+prompts. On SQL that is enough (Postgres keeps long text apart from the
+row), so the prompt stays a column and needs no migration.
 
 ## Devices that watch
 
@@ -171,10 +293,12 @@ const wake = new Wake({ app: "acme", store: sqliteStore(drizzle(env.DB)), keyPre
 ```
 
 Create them with drizzle-kit from `wakePlaces`, `wakeCodes`,
-`wakeSummonses`, `wakeWatchCodes` and `wakeDevices`, or run the statements
-in `WAKE_SQLITE_TABLES` (one per entry, as D1 takes them). Tables made by
-0.4 or earlier take `WAKE_SQLITE_DEVICES_UPGRADE`, once, before the new
-release runs on them. The store takes an async driver (D1, libSQL); a
+`wakeSummonses`, `wakeWatchCodes`, `wakeDevices`, `wakeLimits` and
+`wakeRevoked`, or run the statements in `WAKE_SQLITE_TABLES` (one per
+entry, as D1 takes them). Tables made by 0.5 take
+`WAKE_SQLITE_0_6_UPGRADE` (safe to run again); tables made by 0.4 or
+earlier take `WAKE_SQLITE_DEVICES_UPGRADE`, once, which includes it. Run
+them before the new release runs on the tables. The store takes an async driver (D1, libSQL); a
 sync one such as bun:sqlite goes through `drizzle-orm/sqlite-proxy`.
 
 On Workers with D1 the pending stream's re-reads cost rows read, not time
@@ -188,5 +312,11 @@ reconnects.
 
 Storage is the `WakeStore` interface. Prisma is planned. A store of your
 own also keeps watch codes and devices (`insertWatchCode`, `useWatchCode`,
-`insertDevice`, `deviceByKeyHash`, `devicesOf`, `patchDevice`) and lists an
-agent's latest summonses (`latestOf`).
+`insertDevice`, `deviceByKeyHash`, `deviceById`, `devicesOf`,
+`patchDevice`), lists an agent's latest summonses (`latestOf`), and since
+0.6 keeps rate-limit windows (`limitCount`, `limitHit`), revoked agents
+(`revoke`, `isRevoked`), the cap on live codes (`spendOldCodes`), the
+indexed reads (`liveAbout`, `claimedBy`, `staleSummonses`, `placesByIds`,
+`promptOf`) and the sweep's deletes (`sweepDelete`). Its summons reads
+leave the prompt out; `promptOf` alone reads it. The Drizzle stores are
+the reference.

@@ -6,13 +6,14 @@ import { v } from "convex/values";
 import { mutation } from "./_generated/server.js";
 
 const BATCH = 200;
+const TABLES = ["prompts", "summonses", "codes", "places", "watchCodes", "devices"] as const;
 
 export const deleteScope = mutation({
   args: { scope: v.string() },
   returns: v.object({ deleted: v.number(), done: v.boolean() }),
   handler: async (ctx, args) => {
     let deleted = 0;
-    for (const table of ["summonses", "codes", "places", "watchCodes", "devices"] as const) {
+    for (const table of TABLES) {
       const rows = await ctx.db
         .query(table)
         .withIndex("by_scope", (q) => q.eq("scope", args.scope))

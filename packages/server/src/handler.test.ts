@@ -22,12 +22,68 @@ for (const kind of STORES) {
       return { wake, handle, call, post };
     }
 
-    test("discovery names the HTTP transport", () => {
+    test("discovery names the HTTP transport, its base without a trailing slash", () => {
       expect(discovery({ httpBase: BASE })).toEqual({
         version: "wake/v1",
         transport: "http",
         httpBase: BASE,
       });
+      expect(discovery({ httpBase: `${BASE}//` }).httpBase).toBe(BASE);
+    });
+
+    test("an app without devices serves no watch route, and forget still closes place keys", async () => {
+      const { wake } = await testWake(kind);
+      const handle = wakeHandler(wake, { devices: false });
+      const watch = new Request(`${BASE}/wake/v1/watch`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ code: "ZZZZ-ZZZZ", device: { name: "d", platform: "web" } }),
+      });
+      expect(await handle(watch)).toBeNull();
+      expect(await handle(new Request(`${BASE}/wake/v1/watch`, { method: "OPTIONS" }))).toBeNull();
+      expect(await handle(new Request(`${BASE}/wake/v1/runs`))).toBeNull();
+      const { code } = await wake.issueCode({
+        agent: "agent-1",
+        agentName: "Claude",
+        owner: "ada",
+      });
+      const { placeKey } = await wake.pair({ code, machine: { name: "m", platform: "darwin" } });
+      const forget = await handle(
+        new Request(`${BASE}/wake/v1/forget`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${placeKey}` },
+        }),
+      );
+      expect(forget?.status).toBe(204);
+      expect(forget?.headers.get("access-control-allow-origin")).toBe("*");
+    });
+
+    test("pair refuses a platform Wake wouldn't send; a finish's reason loses control characters", async () => {
+      const { wake, post } = await setup();
+      const { code } = await wake.issueCode({
+        agent: "agent-1",
+        agentName: "Claude",
+        owner: "ada",
+      });
+      const odd = await post("/wake/v1/pair", {
+        code,
+        machine: { name: "m", platform: "Mac OS!" },
+      });
+      expect(odd.status).toBe(400);
+      const paired = await post("/wake/v1/pair", {
+        code,
+        machine: { name: "m", platform: "darwin" },
+      });
+      const { placeKey: key } = (await paired.json()) as { placeKey: string };
+      const id = await wake.summon(ask());
+      await post("/wake/v1/claim", { id }, key);
+      const reason = "Done.\u001b[2J‮Opened\na pull request.\u0007";
+      expect((await post("/wake/v1/finish", { id, outcome: "done", reason }, key)).status).toBe(
+        204,
+      );
+      expect((await wake.forSubject("ticket-1"))[0]?.reason).toBe(
+        "Done. [2JOpened\na pull request.",
+      );
     });
 
     test("pair, list, claim, start and finish over HTTP, as Wake does", async () => {

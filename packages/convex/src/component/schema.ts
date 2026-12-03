@@ -76,12 +76,30 @@ export default defineSchema({
   })
     .index("by_key_hash", ["keyHash"])
     .index("by_agent", ["agent"])
+    .index("by_agent_forgotten", ["agent", "forgottenAt", "pairedAt"])
     .index("by_scope", ["scope"]),
+
+  // An agent the host revoked, for good: no key of its opens anything, and
+  // no code of its pairs (`403 agent_unavailable`).
+  revoked: defineTable({ agent: v.string(), at: v.number() }).index("by_agent", ["agent"]),
+
+  // A one-time `migrate` (migrate.ts): run once, and only rows made before
+  // `cutoff` are its to touch.
+  migrations: defineTable({
+    name: v.string(),
+    cutoff: v.number(),
+    /** Where the next step starts, and its job: what `run` resumes from if the step died. */
+    table: v.optional(v.number()),
+    cursor: v.optional(v.union(v.string(), v.null())),
+    job: v.optional(v.id("_scheduled_functions")),
+    doneAt: v.optional(v.number()),
+  }).index("by_name", ["name"]),
 
   // A pair code: one use, ten minutes, kept as a hash.
   codes: defineTable(code)
     .index("by_code_hash", ["codeHash"])
     .index("by_agent", ["agent"])
+    .index("by_agent_live", ["agent", "usedAt", "expiresAt"])
     .index("by_scope", ["scope"]),
 
   // A watch code, made only in the host's own interface for the agent's
@@ -90,7 +108,23 @@ export default defineSchema({
   watchCodes: defineTable(code)
     .index("by_code_hash", ["codeHash"])
     .index("by_agent", ["agent"])
+    .index("by_agent_live", ["agent", "usedAt", "expiresAt"])
     .index("by_scope", ["scope"]),
+
+  // Tries at pair, watch and forget in one fixed window (limits.ts): a
+  // bucket names the route, and the caller's hashed address or "all".
+  limits: defineTable({ bucket: v.string(), windowStart: v.number(), count: v.number() })
+    .index("by_bucket", ["bucket", "windowStart"])
+    .index("by_window", ["windowStart"]),
+
+  // The component's own recurring jobs, one row each while scheduled, so
+  // one runs at a time (`limits.sweep`).
+  jobs: defineTable({
+    name: v.string(),
+    at: v.number(),
+    /** Its scheduled job, so one that died is seen and replaced. */
+    job: v.optional(v.id("_scheduled_functions")),
+  }).index("by_name", ["name"]),
 
   // Something the owner watches the agent on: a phone, a browser, a Mac.
   // Its watch key is kept as a hash, as a place's is.
@@ -114,6 +148,7 @@ export default defineSchema({
   })
     .index("by_key_hash", ["keyHash"])
     .index("by_agent", ["agent"])
+    .index("by_agent_forgotten", ["agent", "forgottenAt", "madeAt"])
     .index("by_scope", ["scope"]),
 
   // One ask of one agent about one subject (the host's ticket or page).
@@ -130,8 +165,11 @@ export default defineSchema({
     target,
     repo: v.optional(v.string()),
     branch: v.optional(v.string()),
-    /** What a winning claim hands the agent: tools to call, never the text that asked. */
-    prompt: v.string(),
+    /**
+     * Only on summonses made before 0.5.0: the prompt is in `prompts` now,
+     * off this row that every list reads. `claim` still reads it here.
+     */
+    prompt: v.optional(v.string()),
     state,
     at: v.number(),
     updatedAt: v.number(),
@@ -145,11 +183,35 @@ export default defineSchema({
     /** True while its claimed run waits on its owner (`wake:waiting`). */
     waiting: v.optional(v.boolean()),
     finishedAt: v.optional(v.number()),
+    /**
+     * When its one scheduled job next runs (upkeep.ts): the end of its wait
+     * while live, its deletion once ended. A job for any other time is
+     * stale and stops, so a summons has one chain however often it changes.
+     */
+    dueAt: v.optional(v.number()),
+    /** The host's `onEnded` mutation, a function handle, told when this summons ends. */
+    onEnded: v.optional(v.string()),
   })
     .index("by_subject_agent", ["subject", "agent", "state"])
+    .index("by_subject_state", ["subject", "state", "agent"])
+    .index("by_subject_updated", ["subject", "updatedAt"])
     .index("by_agent_state", ["agent", "state", "at"])
     .index("by_agent_at", ["agent", "at"])
     .index("by_owner_state", ["owner", "state", "at"])
+    .index("by_owner_state_updated", ["owner", "state", "updatedAt"])
+    .index("by_owner_scope_state_updated", ["owner", "scope", "state", "updatedAt"])
     .index("by_owner_updated", ["owner", "updatedAt"])
+    .index("by_place_state", ["place", "state"])
+    .index("by_scope", ["scope"]),
+
+  // What a winning claim hands the agent (tools to call, never the text that
+  // asked), up to 64 KiB: apart from its summons, so the lists that read
+  // summonses reactively never read it. Deleted when the summons ends.
+  prompts: defineTable({
+    summons: v.id("summonses"),
+    text: v.string(),
+    scope: v.optional(v.string()),
+  })
+    .index("by_summons", ["summons"])
     .index("by_scope", ["scope"]),
 });

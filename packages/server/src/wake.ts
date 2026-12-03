@@ -5,10 +5,22 @@
 // device that watches makes (`watchCalls`). It has no notion of who is
 // signed in: the host checks who may, first.
 import { type Changes, localChanges } from "./changes";
-import { type CodeFor, forget, issueCode, type Paired, pair, type Watched, watch } from "./pairing";
+import { type LimitsOption, limitsOf } from "./limits";
+import {
+  type Caller,
+  type CodeFor,
+  forget,
+  issueCode,
+  type Paired,
+  pair,
+  type Watched,
+  watch,
+} from "./pairing";
 import { forOwner, forScope, forSubject } from "./reads";
-import { APP, checkSummons } from "./shape";
-import type { AlertKind, PlaceRow, Platform, State, Target, WakeStore } from "./store";
+import { APP, isWebPush } from "./shape";
+import type { AlertKind, PlaceRow, Platform, WakeStore } from "./store";
+import { type SettleArgs, type SummonArgs, settle, summon } from "./summonses";
+import { releasePlace, revokeAgent, sweep } from "./upkeep";
 import { type PendingSummons, type PlaceView, placeViewOf, type SummonsView } from "./views";
 import { answerAsk, WatchCalls } from "./watch";
 import { type AlertTarget, alertTargetOf, type DeviceView, deviceViewOf } from "./watched";
@@ -38,10 +50,10 @@ export type WakeOptions = {
   hooks?: WakeHooks;
   /** What an agent's plan includes, asked at each watch call; without it, everything is. */
   plan?: PlanHook;
+  /** Rate limits on pair, watch and forget, route by route; `false` for none. */
+  limits?: LimitsOption;
 };
 
-const LIVE: readonly State[] = ["asking", "open", "claimed"];
-const WAITING: readonly State[] = ["asking", "open"];
 const SCOPE_BATCH = 200;
 
 export class Wake {
@@ -66,6 +78,7 @@ export class Wake {
       store: this.store,
       changes: this.changes,
       now: this.now,
+      limits: limitsOf(o.limits),
       ...(o.hooks ? { hooks: o.hooks } : {}),
       ...(o.plan ? { plan: o.plan } : {}),
     };
@@ -89,19 +102,24 @@ export class Wake {
     return issueCode(this.context, o, "device");
   }
 
-  /** `POST /wake/v1/pair`: one use of a live code makes the place, and its key, once. */
-  pair(o: { code: string; machine: { name: string; platform: string } }): Promise<Paired> {
+  /**
+   * `POST /wake/v1/pair`: one use of a live code makes the place, and its
+   * key, once. `ip`, when you know it, is counted against its own limit.
+   */
+  pair(o: { code: string; machine: { name: string; platform: string } } & Caller): Promise<Paired> {
     return pair(this.context, this.keyPrefix, o);
   }
 
   /** `POST /wake/v1/watch`: one use of a live watch code makes the device, and its key, once. */
-  watch(o: { code: string; device: { name: string; platform: Platform } }): Promise<Watched> {
+  watch(
+    o: { code: string; device: { name: string; platform: Platform } } & Caller,
+  ): Promise<Watched> {
     return watch(this.context, this.keyPrefix, o);
   }
 
   /** `POST /wake/v1/forget`: a place or watch key stops working. False when it already had. */
-  forget(key: string): Promise<boolean> {
-    return forget(this.context, key);
+  forget(key: string, o: Caller = {}): Promise<boolean> {
+    return forget(this.context, key, o);
   }
 
   // The summons's life (the spec's "A summons's life").
@@ -110,50 +128,12 @@ export class Wake {
    * A person asked `agent` about `subject`. The owner asking opens it;
    * anyone else's ask waits for the owner (`answer`), and `askerName` is
    * how the owner's devices say who asks. A live one for the same agent and
-   * subject is joined, not doubled. Only for a person's action: an agent's
-   * own write never summons.
+   * subject is joined, not doubled, unless it is past its deadline: then it
+   * ends, and this one starts afresh. Only for a person's action: an
+   * agent's own write never summons.
    */
-  async summon(o: {
-    agent: string;
-    owner: string;
-    askedBy: string;
-    askerName?: string;
-    scope?: string;
-    subject: string;
-    kind: string;
-    target: Target;
-    repo?: string;
-    branch?: string;
-    prompt: string;
-  }): Promise<string> {
-    checkSummons(o);
-    const now = this.now();
-    const [live] = (await this.store.summonsesAbout(o.subject, o.agent)).filter((row) =>
-      LIVE.includes(row.state),
-    );
-    if (live) {
-      // The owner asking again is the yes a waiting one needed.
-      const opens = live.state === "asking" && o.askedBy === live.owner;
-      await this.store.moveSummons(live.id, [live.state], {
-        updatedAt: now,
-        ...(opens ? { state: "open", openedAt: now } : {}),
-      });
-      this.changes.publish(live.agent);
-      return live.id;
-    }
-    const id = crypto.randomUUID();
-    const opens = o.askedBy === o.owner;
-    await this.store.insertSummons({
-      id,
-      ...o,
-      state: opens ? "open" : "asking",
-      at: now,
-      updatedAt: now,
-      ...(opens ? { openedAt: now } : {}),
-    });
-    // An ask too: places don't see it, but the owner's devices do.
-    this.changes.publish(o.agent);
-    return id;
+  summon(o: SummonArgs): Promise<string> {
+    return summon(this.context, o);
   }
 
   /** The owner's answer to a summons someone else made. Check it is the owner first. */
@@ -166,28 +146,8 @@ export class Wake {
    * (and one kind or every kind): unassigned, closed, answered. A claimed
    * one is its run's to end. Answers how many it ended.
    */
-  async settle(o: {
-    subject: string;
-    agent?: string;
-    kind?: string;
-    state: "done" | "dropped";
-    reason: string;
-  }): Promise<number> {
-    const now = this.now();
-    let ended = 0;
-    for (const row of await this.store.summonsesAbout(o.subject, o.agent)) {
-      if (!WAITING.includes(row.state) || (o.kind !== undefined && row.kind !== o.kind)) continue;
-      const moved = await this.store.moveSummons(row.id, WAITING, {
-        state: o.state,
-        reason: o.reason.slice(0, 300),
-        updatedAt: now,
-      });
-      if (moved) {
-        ended += 1;
-        this.changes.publish(row.agent);
-      }
-    }
-    return ended;
+  settle(o: SettleArgs): Promise<number> {
+    return settle(this.context, o);
   }
 
   /** Each agent's latest summons about `subject`, to show where it was made. */
@@ -206,31 +166,30 @@ export class Wake {
   }
 
   // Places.
+
+  /** An agent's machines that aren't forgotten, most recently paired first. */
   async places(agent: string): Promise<PlaceView[]> {
-    return (await this.store.placesOf(agent))
-      .filter((place) => place.forgottenAt === undefined)
-      .map(placeViewOf);
+    return (await this.store.placesOf(agent)).map(placeViewOf);
   }
 
-  /** Forget one of an agent's machines. Check who may first. */
+  /** Forget one of an agent's machines; its runs fail with it. Check who may first. */
   async forgetPlace(o: { agent: string; place: string }): Promise<boolean> {
-    const place = (await this.store.placesOf(o.agent)).find((one) => one.id === o.place);
-    if (!place || place.forgottenAt !== undefined) return false;
+    const [place] = await this.store.placesByIds([o.place]);
+    if (!place || place.agent !== o.agent || place.forgottenAt !== undefined) return false;
     await this.store.patchPlace(place.id, { forgottenAt: this.now() });
+    await releasePlace(this.context, place.id);
     return true;
   }
 
   // Devices, for their owner in your app.
   async devices(agent: string): Promise<DeviceView[]> {
-    return (await this.store.devicesOf(agent))
-      .filter((device) => device.forgottenAt === undefined)
-      .map(deviceViewOf);
+    return (await this.store.devicesOf(agent)).map(deviceViewOf);
   }
 
   /** The owner removed a device: its watch key opens nothing after. Check who may first. */
   async forgetDevice(o: { agent: string; device: string }): Promise<boolean> {
-    const device = (await this.store.devicesOf(o.agent)).find((one) => one.id === o.device);
-    if (!device || device.forgottenAt !== undefined) return false;
+    const device = await this.store.deviceById(o.device);
+    if (!device || device.agent !== o.agent || device.forgottenAt !== undefined) return false;
     await this.store.patchDevice(device.id, { forgottenAt: this.now() });
     return true;
   }
@@ -241,25 +200,33 @@ export class Wake {
     kind: AlertKind;
     summons?: string;
   }): Promise<AlertTarget[]> {
-    return (await this.store.devicesOf(o.agent))
-      .filter((one) => one.forgottenAt === undefined && one.push?.kinds.includes(o.kind))
-      .map((one) => alertTargetOf(one, o.summons));
+    return (
+      (await this.store.devicesOf(o.agent))
+        .filter((one) => one.push?.kinds.includes(o.kind))
+        // Kept before the push-host rule: `wake:push` would refuse it now.
+        .filter((one) => !one.push?.webPush || isWebPush(one.push.webPush))
+        .map((one) => alertTargetOf(one, o.summons))
+    );
   }
 
-  /** The host revoked an agent: its keys, codes, devices and waiting summonses end with it. */
-  async revokeAgent(agent: string): Promise<void> {
-    const now = this.now();
-    await this.store.retireAgent(agent, now);
-    for (const state of WAITING) {
-      for (const row of await this.store.summonsesOf(agent, state, 500)) {
-        await this.store.moveSummons(row.id, WAITING, {
-          state: "dropped",
-          reason: "The agent was revoked.",
-          updatedAt: now,
-        });
-      }
-    }
-    this.changes.publish(agent);
+  /**
+   * The host revoked an agent, for good: its keys open nothing, its codes
+   * pair nothing (403 agent_unavailable), what waits is dropped and what
+   * runs fails.
+   */
+  revokeAgent(agent: string): Promise<void> {
+    return revokeAgent(this.context, agent);
+  }
+
+  /**
+   * Upkeep, from your own timer (every 5 to 15 minutes): claims whose
+   * machine went quiet fail, asks and open summonses past seven days are
+   * dropped, and old codes, rate-limit windows, forgotten places and
+   * devices, and summonses ended 90 days ago are deleted. Each call does a
+   * bounded batch; call again while `done` is false.
+   */
+  sweep(): Promise<{ changed: number; done: boolean }> {
+    return sweep(this.context);
   }
 
   /** The host deleted a tenant: one batch of what is kept for `scope`. Call until `done`. */
@@ -284,7 +251,11 @@ export class Wake {
   started(key: string, id: string, run: RunReport): Promise<void> {
     return started(this.context, key, id, run);
   }
-  finish(key: string, id: string, outcome: "done" | "failed", reason?: string): Promise<void> {
+  /**
+   * True when it ended this place's run; false, never a throw, for another
+   * place's summons, one already ended, or no such summons.
+   */
+  finish(key: string, id: string, outcome: "done" | "failed", reason?: string): Promise<boolean> {
     return finish(this.context, key, id, outcome, reason);
   }
   waiting(key: string, id: string, waits: boolean): Promise<void> {

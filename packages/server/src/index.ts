@@ -1,12 +1,24 @@
 // `@abyssinia-labs/wake-server`: the server half of wake/v1 over HTTP, for
 // any TypeScript app. Storage is yours to pick: `./drizzle` for Postgres.
 export { type Changes, localChanges } from "./changes";
+export {
+  ASK_MS,
+  CODE_KEEP_MS,
+  ENDED_KEEP_MS,
+  FORGOTTEN_KEEP_MS,
+  LEASE_MS,
+  OPEN_MS,
+  WAITING_LEASE_MS,
+} from "./deadlines";
 export { WakeError, type WakeErrorCode } from "./errors";
 export { discovery, type HandlerOptions, pairCommand, wakeHandler, watchLink } from "./handler";
-export type { CodeFor, Paired, Watched } from "./pairing";
+export { trustHeader } from "./http";
+export { DEFAULT_LIMITS, type Limit, type LimitRoute, type LimitsOption } from "./limits";
+export type { Caller, CodeFor, Paired, Watched } from "./pairing";
 export type {
   ActivityToken,
   AlertKind,
+  CodeKind,
   CodeRow,
   DeviceRow,
   PlaceRow,
@@ -15,6 +27,7 @@ export type {
   RunInfo,
   State,
   SummonsRow,
+  SweepTarget,
   Target,
   Tool,
   WakeStore,

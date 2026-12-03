@@ -1,6 +1,6 @@
 // The watch calls' rules (the spec's "Devices that watch"): what a device may send.
 import { describe, expect, test } from "bun:test";
-import { isDevice, isPush, isPushToken, NOT_IN_PLAN } from "./shape";
+import { isBranch, isDevice, isPush, isPushToken, NOT_IN_PLAN } from "./shape";
 
 const hex = "8d3f".repeat(16);
 const apns = { token: hex, environment: "production" };
@@ -37,6 +37,22 @@ describe("wake:push", () => {
     const keys = { ...webPush.keys, auth: "short" };
     expect(isPush({ kinds: ["ask"], webPush: { ...webPush, keys } }, "web")).toBe(false);
   });
+  test("a Web Push endpoint is a browser's push service, never anywhere else", () => {
+    for (const endpoint of [
+      "https://web.push.apple.com/QGuQyavXutnMH",
+      "https://updates.push.services.mozilla.com/wpush/v2/gAAAA",
+      "https://wns2-par02p.notify.windows.com/w/?token=BQYAAA",
+    ]) {
+      expect(isPush({ kinds: ["ask"], webPush: { ...webPush, endpoint } }, "web")).toBe(true);
+    }
+    for (const endpoint of [
+      "https://internal.example/admin",
+      "https://fcm.googleapis.com.evil.example/x",
+      "https://evilpush.apple.com/x",
+    ]) {
+      expect(isPush({ kinds: ["ask"], webPush: { ...webPush, endpoint } }, "web")).toBe(false);
+    }
+  });
   test("only the way its platform has, and only kinds the spec names, once each", () => {
     expect(isPush({ kinds: ["ask"], apns }, "web")).toBe(false);
     expect(isPush({ kinds: ["ask"], webPush }, "ios")).toBe(false);
@@ -54,4 +70,25 @@ describe("wake:push", () => {
 
 test("the plan's word is the spec's", () => {
   expect(NOT_IN_PLAN).toBe("not-in-plan");
+});
+
+describe("a summons's branch", () => {
+  test("is one Wake would claim: no refs/, no HEAD, no part that is hidden or a lock", () => {
+    for (const ok of ["acme-1-fix", "feature/x.y", "release/2026.12", "heads-up"]) {
+      expect(isBranch(ok)).toBe(true);
+    }
+    for (const bad of [
+      "refs/heads/main",
+      "REFS/heads/x",
+      "HEAD",
+      "head",
+      "feature/.hidden",
+      "feature/x.lock/y",
+      "x.lock",
+      "../main",
+      "a//b",
+    ]) {
+      expect(isBranch(bad)).toBe(false);
+    }
+  });
 });

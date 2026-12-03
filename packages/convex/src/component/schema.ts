@@ -82,6 +82,7 @@ export default defineSchema({
   codes: defineTable(code)
     .index("by_code_hash", ["codeHash"])
     .index("by_agent", ["agent"])
+    .index("by_agent_live", ["agent", "usedAt", "expiresAt"])
     .index("by_scope", ["scope"]),
 
   // A watch code, made only in the host's own interface for the agent's
@@ -90,7 +91,15 @@ export default defineSchema({
   watchCodes: defineTable(code)
     .index("by_code_hash", ["codeHash"])
     .index("by_agent", ["agent"])
+    .index("by_agent_live", ["agent", "usedAt", "expiresAt"])
     .index("by_scope", ["scope"]),
+
+  // Tries at pair, watch and forget in one fixed window (limits.ts): a
+  // bucket names the route, and the caller's hashed address or "all".
+  limits: defineTable({ bucket: v.string(), windowStart: v.number(), count: v.number() }).index(
+    "by_bucket",
+    ["bucket", "windowStart"],
+  ),
 
   // Something the owner watches the agent on: a phone, a browser, a Mac.
   // Its watch key is kept as a hash, as a place's is.

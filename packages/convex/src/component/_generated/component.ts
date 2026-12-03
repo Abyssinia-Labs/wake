@@ -93,15 +93,24 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         "internal",
         {
           codeHash: string;
+          ipHash?: string;
+          limit?: {
+            failures: number;
+            failuresPerIp: number;
+            global: number;
+            perIp: number;
+          };
           keyHash: string;
           name: string;
           platform: "ios" | "darwin" | "web";
         },
-        {
-          agent: string;
-          agentName: string;
-          tool?: "claude" | "codex" | "cursor";
-        },
+        | {
+            agent: string;
+            agentName: string;
+            tool?: "claude" | "codex" | "cursor";
+          }
+        | { refused: "code_invalid" | "agent_unavailable" }
+        | { locked: boolean; refused: "rate_limited"; retryAfter: number },
         Name
       >;
     };
@@ -111,6 +120,23 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         "internal",
         { keyHash: string },
         boolean,
+        Name
+      >;
+      forgetKey: FunctionReference<
+        "mutation",
+        "internal",
+        {
+          ipHash?: string;
+          limit?: {
+            failures: number;
+            failuresPerIp: number;
+            global: number;
+            perIp: number;
+          };
+          keyHash: string;
+        },
+        | { result: "forgotten" | "unpaired" }
+        | { locked: boolean; refused: "rate_limited"; retryAfter: number },
         Name
       >;
       list: FunctionReference<
@@ -132,15 +158,24 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         "internal",
         {
           codeHash: string;
+          ipHash?: string;
+          limit?: {
+            failures: number;
+            failuresPerIp: number;
+            global: number;
+            perIp: number;
+          };
           keyHash: string;
           machine: string;
           platform: string;
         },
-        {
-          agent: string;
-          agentName: string;
-          tool?: "claude" | "codex" | "cursor";
-        },
+        | {
+            agent: string;
+            agentName: string;
+            tool?: "claude" | "codex" | "cursor";
+          }
+        | { refused: "code_invalid" | "agent_unavailable" }
+        | { locked: boolean; refused: "rate_limited"; retryAfter: number },
         Name
       >;
       remove: FunctionReference<

@@ -6,6 +6,33 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
 
 ## Unreleased
 
+### Security
+
+- **Pair, watch and forget are rate-limited.** Each route takes 10 tries a minute from one address
+  and 60 in all (forget: 30 and 300), and 30 wrong codes an hour from one address or 600 in all
+  lock it until the hour is out (forget: 60 and 3,000). A refused try answers
+  `429 rate_limited` with `Retry-After`, and costs one mutation that writes nothing. Set your own
+  numbers with `limits` on `registerRoutes`, or turn them off with `limits: false`. The address
+  is the last `X-Forwarded-For` entry; pass `clientIp` to read it another way.
+- **An agent holds at most three live pair codes, and three live watch codes.** Making a fourth
+  spends the oldest, so a guess has few codes to hit.
+
+### Changed
+
+- **`places.pair` and `devices.watch` answer a refusal instead of throwing `CODE_INVALID`.** They
+  answer `{ refused: "code_invalid" }` (or `"agent_unavailable"`, `"rate_limited"`), so the try
+  stays counted. Only a host that called them directly, rather than through `registerRoutes`,
+  needs to change. Forget is one mutation, `places.forgetKey`.
+- **Pairing refuses a platform Wake wouldn't send.** `machine.platform` must match
+  `^[a-z][a-z0-9_-]{0,39}$`, as `wake:places` answers it, or pairing answers `400 invalid_body`.
+- **`issueCode` and `issueWatchCode` refuse an agent Wake can't pair with.** An agent id outside
+  `^[A-Za-z0-9_-]{1,128}$`, or a name over 64 characters or with control characters, throws
+  `INVALID_CODE` before a code is made, instead of a code that pairs a place Wake then refuses.
+
+### Fixed
+
+- **Discovery's `httpBase` loses a trailing slash.** Wake's routes were `//wake/v1/pair`.
+
 ### Added
 
 - **`registerRoutes` takes `devices: false`.** An app that makes no watch codes leaves

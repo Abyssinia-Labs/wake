@@ -1,42 +1,44 @@
 // Places and pairing (the spec's "Pairing"). The secrets are made and
 // hashed by the caller, in an action or HTTP action (keys.ts says why);
 // these store and compare hashes only.
-import { ConvexError, v } from "convex/values";
+import { v } from "convex/values";
 import { mutation, query } from "./_generated/server.js";
+import { answerOf, codeArgs, redeemed, spend, storeCodeIn } from "./codes.js";
+import { admit, limitArgs, rateLimited, wrongTry } from "./limits.js";
 import { tool } from "./schema.js";
 
 /** A host's pair code for its agent: the hash, kept ten minutes, one use. */
 export const storeCode = mutation({
-  args: {
-    agent: v.string(),
-    agentName: v.string(),
-    owner: v.string(),
-    scope: v.optional(v.string()),
-    tool: v.optional(tool),
-    codeHash: v.string(),
-    expiresAt: v.number(),
-  },
+  args: codeArgs,
   returns: v.null(),
   handler: async (ctx, args) => {
-    await ctx.db.insert("codes", args);
+    await storeCodeIn(ctx, "codes", args);
     return null;
   },
 });
 
-/** `POST /wake/v1/pair`: one use of a live code makes the place. */
+/**
+ * `POST /wake/v1/pair`: one use of a live code makes the place. A refusal
+ * is answered, not thrown, so the try stays counted (limits.ts).
+ */
 export const pair = mutation({
-  args: { codeHash: v.string(), keyHash: v.string(), machine: v.string(), platform: v.string() },
-  returns: v.object({ agent: v.string(), agentName: v.string(), tool: v.optional(tool) }),
+  args: {
+    codeHash: v.string(),
+    keyHash: v.string(),
+    machine: v.string(),
+    platform: v.string(),
+    ...limitArgs,
+  },
+  returns: redeemed,
   handler: async (ctx, args) => {
-    const code = await ctx.db
-      .query("codes")
-      .withIndex("by_code_hash", (q) => q.eq("codeHash", args.codeHash))
-      .unique();
     const now = Date.now();
-    if (!code || code.usedAt !== undefined || code.expiresAt < now) {
-      throw new ConvexError("CODE_INVALID");
+    const limited = await admit(ctx, "pair", args, now);
+    if (limited) return limited;
+    const code = await spend(ctx, "codes", args.codeHash, now);
+    if (!code) {
+      await wrongTry(ctx, "pair", args, now);
+      return { refused: "code_invalid" as const };
     }
-    await ctx.db.patch(code._id, { usedAt: now });
     await ctx.db.insert("places", {
       agent: code.agent,
       owner: code.owner,
@@ -47,15 +49,40 @@ export const pair = mutation({
       keyHash: args.keyHash,
       pairedAt: now,
     });
-    return {
-      agent: code.agent,
-      agentName: code.agentName,
-      ...(code.tool === undefined ? {} : { tool: code.tool }),
-    };
+    return answerOf(code);
   },
 });
 
-/** `POST /wake/v1/forget`: the key stops working. False when it already had. */
+/**
+ * `POST /wake/v1/forget` with a place key or a watch key, in one mutation
+ * and inside forget's limits: `unpaired` when the key opened nothing.
+ */
+export const forgetKey = mutation({
+  args: { keyHash: v.string(), ...limitArgs },
+  returns: v.union(
+    v.object({ result: v.union(v.literal("forgotten"), v.literal("unpaired")) }),
+    rateLimited,
+  ),
+  handler: async (ctx, args) => {
+    const now = Date.now();
+    const limited = await admit(ctx, "forget", args, now);
+    if (limited) return limited;
+    for (const table of ["places", "devices"] as const) {
+      const row = await ctx.db
+        .query(table)
+        .withIndex("by_key_hash", (q) => q.eq("keyHash", args.keyHash))
+        .unique();
+      if (row && row.forgottenAt === undefined) {
+        await ctx.db.patch(row._id, { forgottenAt: now });
+        return { result: "forgotten" as const };
+      }
+    }
+    await wrongTry(ctx, "forget", args, now);
+    return { result: "unpaired" as const };
+  },
+});
+
+/** The key stops working. False when it already had. `forgetKey` is the route's. */
 export const forget = mutation({
   args: { keyHash: v.string() },
   returns: v.boolean(),

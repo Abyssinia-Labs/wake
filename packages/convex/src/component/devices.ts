@@ -3,45 +3,38 @@
 // the host's own interface; the device one use of it makes; the owner's
 // list of them; and where alerts go. The secrets are made and hashed by
 // the caller, in an action or HTTP action, as for places (keys.ts says why).
-import { ConvexError, v } from "convex/values";
+import { v } from "convex/values";
 import { mutation, query } from "./_generated/server.js";
-import { alertKind, platform, pushRegistration, tool } from "./schema.js";
+import { answerOf, codeArgs, redeemed, spend, storeCodeIn } from "./codes.js";
+import { admit, limitArgs, wrongTry } from "./limits.js";
+import { alertKind, platform, pushRegistration } from "./schema.js";
 
 /**
  * A watch code for an agent's owner, signed in to the host: the hash, kept
  * ten minutes, one use. No call of wake/v1 reaches it (principle 5).
  */
 export const storeCode = mutation({
-  args: {
-    agent: v.string(),
-    agentName: v.string(),
-    owner: v.string(),
-    scope: v.optional(v.string()),
-    tool: v.optional(tool),
-    codeHash: v.string(),
-    expiresAt: v.number(),
-  },
+  args: codeArgs,
   returns: v.null(),
   handler: async (ctx, args) => {
-    await ctx.db.insert("watchCodes", args);
+    await storeCodeIn(ctx, "watchCodes", args);
     return null;
   },
 });
 
-/** `POST /wake/v1/watch`: one use of a live watch code makes the device. */
+/** `POST /wake/v1/watch`: one use of a live watch code makes the device. Refusals as `pair`'s. */
 export const watch = mutation({
-  args: { codeHash: v.string(), keyHash: v.string(), name: v.string(), platform },
-  returns: v.object({ agent: v.string(), agentName: v.string(), tool: v.optional(tool) }),
+  args: { codeHash: v.string(), keyHash: v.string(), name: v.string(), platform, ...limitArgs },
+  returns: redeemed,
   handler: async (ctx, args) => {
-    const code = await ctx.db
-      .query("watchCodes")
-      .withIndex("by_code_hash", (q) => q.eq("codeHash", args.codeHash))
-      .unique();
     const now = Date.now();
-    if (!code || code.usedAt !== undefined || code.expiresAt < now) {
-      throw new ConvexError("CODE_INVALID");
+    const limited = await admit(ctx, "watch", args, now);
+    if (limited) return limited;
+    const code = await spend(ctx, "watchCodes", args.codeHash, now);
+    if (!code) {
+      await wrongTry(ctx, "watch", args, now);
+      return { refused: "code_invalid" as const };
     }
-    await ctx.db.patch(code._id, { usedAt: now });
     await ctx.db.insert("devices", {
       agent: code.agent,
       agentName: code.agentName,
@@ -53,11 +46,7 @@ export const watch = mutation({
       keyHash: args.keyHash,
       madeAt: now,
     });
-    return {
-      agent: code.agent,
-      agentName: code.agentName,
-      ...(code.tool === undefined ? {} : { tool: code.tool }),
-    };
+    return answerOf(code);
   },
 });
 

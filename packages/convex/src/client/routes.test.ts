@@ -65,10 +65,25 @@ describe("POST /wake/v1/pair", () => {
 
   test("a body that isn't the spec's is refused before anything is looked up", async () => {
     const { ctx } = harness();
-    for (const body of ["not json", { code: "K7QD-2M9X" }, { code: 7, machine: {} }]) {
+    const odd = { code: "K7QD-2M9X", machine: { name: "m", platform: "Darwin OS" } };
+    for (const body of ["not json", { code: "K7QD-2M9X" }, { code: 7, machine: {} }, odd]) {
       const res = await handlePair(ctx, post(body), component, { app: "example" });
       expect(res.status).toBe(400);
       expect(await res.json()).toMatchObject({ error: "invalid_body" });
+    }
+  });
+
+  test("a code for an agent Wake couldn't pair with is never made", async () => {
+    const { t } = harness();
+    const code = { owner: "o", codeHash: "h", expiresAt: Date.now() + 600_000 };
+    for (const bad of [
+      { agent: "a", agentName: "x".repeat(65) },
+      { agent: "a", agentName: "Claude\u001b[2J" },
+      { agent: "no spaces", agentName: "Claude" },
+    ]) {
+      await expect(t.mutation(api.places.storeCode, { ...code, ...bad })).rejects.toThrow(
+        "INVALID_CODE",
+      );
     }
   });
 });

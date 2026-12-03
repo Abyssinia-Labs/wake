@@ -61,6 +61,24 @@ export function checkSummons(s: SummonsShape): void {
   if (s.prompt.trim() === "" || s.prompt.length > MAX_PROMPT) bad("prompt");
 }
 
+const AGENT_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const MACHINE_PLATFORM = /^[a-z][a-z0-9_-]{0,39}$/;
+
+/** What Wake sends as a machine's platform (`darwin`, `linux`): `wake:places` answers it. */
+export function isPlatform(text: string): boolean {
+  return MACHINE_PLATFORM.test(text);
+}
+
+/**
+ * A code is made only for an agent Wake can pair with: the pairing answer's
+ * `agent.id` and `agent.name` rules. Thrown before anything is stored, so a
+ * bad name doesn't spend a code and leave a place Wake refused.
+ */
+export function checkCodeFor(o: { agent: string; agentName: string }): void {
+  if (!AGENT_ID.test(o.agent)) throw new ConvexError("INVALID_CODE: agent");
+  if (!LABEL.test(o.agentName)) throw new ConvexError("INVALID_CODE: agentName");
+}
+
 const RUN_NAME = /^[a-z]{1,16}-[a-z]{1,16}$/;
 const SESSION = /^[A-Za-z0-9_-]{1,128}$/;
 

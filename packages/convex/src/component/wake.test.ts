@@ -63,14 +63,14 @@ describe("pairing", () => {
     const t = convexTest(schema, modules);
     const { code, answer } = await paired(t);
     expect(answer).toEqual({ agent: "agent-1", agentName: "Claude", tool: "claude" });
-    await expect(
-      t.mutation(api.places.pair, {
+    expect(
+      await t.mutation(api.places.pair, {
         codeHash: await hashSecret(code),
         keyHash: "x",
         machine: "m",
         platform: "darwin",
       }),
-    ).rejects.toThrow("CODE_INVALID");
+    ).toEqual({ refused: "code_invalid" });
     expect(await t.query(api.places.list, { agent: "agent-1" })).toHaveLength(1);
   });
 
@@ -83,14 +83,14 @@ describe("pairing", () => {
       codeHash: await hashSecret("AAAA-BBBB"),
       expiresAt: Date.now() - 1,
     });
-    await expect(
-      t.mutation(api.places.pair, {
+    expect(
+      await t.mutation(api.places.pair, {
         codeHash: await hashSecret("AAAA-BBBB"),
         keyHash: "k",
         machine: "m",
         platform: "darwin",
       }),
-    ).rejects.toThrow("CODE_INVALID");
+    ).toEqual({ refused: "code_invalid" });
   });
 });
 

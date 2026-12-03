@@ -8,19 +8,11 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
 
 ## Unreleased
 
-### Added
-
-- **Each app starts at most 30 runs a day.** An app you paired can no longer spend all of your
-  agent's quota or fill the disk with worktrees, and a restart doesn't reset the count.
-  `wakectl limits per-app 50` changes it.
-- **`wakectl push`, `wakectl fetch` and `wakectl gh` are what a run pushes and uses gh with.** They
-  work only inside a run's worktree, for its own repository and branch, with git hooks off.
-- **`wakectl repos trust-clone <folder>` accepts a clone's git settings as they are.** Wake runs no
-  git in a clone whose settings that can run a command (`core.sshCommand`, a remote's
-  `uploadpack`, `core.fsmonitor` and the like) changed since it first saw it, until you look.
-
 ### Changed
 
+- **wake/v1 adds rate limits and a lease on claims.** An app may answer pairing with 429 when it
+  is tried too often, and may fail a claim it hears nothing of for a day; Wake (from this release)
+  tells it every four hours that a run is still going.
 - **A Codex run has no network and keeps git's folder read-only.** It leaves its changes in the
   worktree for you to commit; a commit already on its branch Wake pushes when it ends. A branch
   that ships its own `.codex` settings gets no Codex run.
@@ -32,6 +24,17 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
 - **Rooms and follow-ups belong to the domain an app was paired from.** A room is now
   `rooms/<domain>`, and a run from before the update isn't continued, so each app starts one
   fresh room and session after you update.
+
+### Added
+
+- **Each app starts at most 30 runs a day.** An app you paired can no longer spend all of your
+  agent's quota or fill the disk with worktrees, and a restart doesn't reset the count.
+  `wakectl limits per-app 50` changes it.
+- **`wakectl push`, `wakectl fetch` and `wakectl gh` are what a run pushes and uses gh with.** They
+  work only inside a run's worktree, for its own repository and branch, with git hooks off.
+- **`wakectl repos trust-clone <folder>` accepts a clone's git settings as they are.** Wake runs no
+  git in a clone whose settings that can run a command (`core.sshCommand`, a remote's
+  `uploadpack`, `core.fsmonitor` and the like) changed since it first saw it, until you look.
 
 ### Security
 

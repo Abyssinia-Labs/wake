@@ -5,6 +5,7 @@ import { v } from "convex/values";
 import { mutation, query } from "./_generated/server.js";
 import { answerOf, codeArgs, redeemed, spend, storeCodeIn } from "./codes.js";
 import { admit, limitArgs, rateLimited, wrongTry } from "./limits.js";
+import { isRevoked, revoke } from "./revoke.js";
 import { tool } from "./schema.js";
 
 /** A host's pair code for its agent: the hash, kept ten minutes, one use. */
@@ -39,6 +40,7 @@ export const pair = mutation({
       await wrongTry(ctx, "pair", args, now);
       return { refused: "code_invalid" as const };
     }
+    if (await isRevoked(ctx, code.agent)) return { refused: "agent_unavailable" as const };
     await ctx.db.insert("places", {
       agent: code.agent,
       owner: code.owner,
@@ -142,43 +144,16 @@ export const remove = mutation({
 });
 
 /**
- * An agent the host revoked: its places and devices stop working, its
- * codes can't be used, and what waits for it is dropped. Call it wherever
- * the host revokes the agent, in the same mutation.
+ * An agent the host revoked, for good: its places and devices stop
+ * working, its codes can't be used or made to pair (`agent_unavailable`),
+ * what waits for it is dropped and what runs fails (revoke.ts). Call it
+ * wherever the host revokes the agent, in the same mutation.
  */
 export const revokeAgent = mutation({
   args: { agent: v.string() },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const now = Date.now();
-    for (const table of ["places", "devices"] as const) {
-      for (const row of await ctx.db
-        .query(table)
-        .withIndex("by_agent", (q) => q.eq("agent", args.agent))
-        .take(500)) {
-        if (row.forgottenAt === undefined) await ctx.db.patch(row._id, { forgottenAt: now });
-      }
-    }
-    for (const table of ["codes", "watchCodes"] as const) {
-      for (const code of await ctx.db
-        .query(table)
-        .withIndex("by_agent", (q) => q.eq("agent", args.agent))
-        .take(500)) {
-        if (code.usedAt === undefined) await ctx.db.patch(code._id, { usedAt: now });
-      }
-    }
-    for (const waiting of ["asking", "open"] as const) {
-      for (const row of await ctx.db
-        .query("summonses")
-        .withIndex("by_agent_state", (q) => q.eq("agent", args.agent).eq("state", waiting))
-        .take(500)) {
-        await ctx.db.patch(row._id, {
-          state: "dropped",
-          reason: "The agent was revoked.",
-          updatedAt: now,
-        });
-      }
-    }
+    await revoke(ctx, args.agent);
     return null;
   },
 });

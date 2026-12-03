@@ -16,6 +16,12 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
   is the last `X-Forwarded-For` entry; pass `clientIp` to read it another way.
 - **An agent holds at most three live pair codes, and three live watch codes.** Making a fourth
   spends the oldest, so a guess has few codes to hit.
+- **A revoked agent stays revoked.** `revokeAgent` keeps a row for it, so every place and watch key
+  of the agent opens nothing at once, however many places it had; before, a live place past its
+  500 oldest rows kept working. Pairing or watching with a code for it answers
+  `403 agent_unavailable`, as the spec says. Its waiting summonses are dropped and its running
+  ones fail, in batches through the scheduler. Revoking is permanent: use a new agent id to start
+  again.
 
 ### Changed
 

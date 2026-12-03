@@ -76,7 +76,12 @@ export default defineSchema({
   })
     .index("by_key_hash", ["keyHash"])
     .index("by_agent", ["agent"])
+    .index("by_agent_forgotten", ["agent", "forgottenAt", "pairedAt"])
     .index("by_scope", ["scope"]),
+
+  // An agent the host revoked, for good: no key of its opens anything, and
+  // no code of its pairs (`403 agent_unavailable`).
+  revoked: defineTable({ agent: v.string(), at: v.number() }).index("by_agent", ["agent"]),
 
   // A pair code: one use, ten minutes, kept as a hash.
   codes: defineTable(code)
@@ -123,6 +128,7 @@ export default defineSchema({
   })
     .index("by_key_hash", ["keyHash"])
     .index("by_agent", ["agent"])
+    .index("by_agent_forgotten", ["agent", "forgottenAt", "madeAt"])
     .index("by_scope", ["scope"]),
 
   // One ask of one agent about one subject (the host's ticket or page).

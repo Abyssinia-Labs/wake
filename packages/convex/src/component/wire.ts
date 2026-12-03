@@ -7,6 +7,7 @@ import { ConvexError, v } from "convex/values";
 import type { Doc } from "./_generated/dataModel.js";
 import { type MutationCtx, mutation, type QueryCtx, query } from "./_generated/server.js";
 import { hashSecret, KEY_SHAPE } from "./keys.js";
+import { isRevoked } from "./revoke.js";
 import { target, tool } from "./schema.js";
 import { isRunReport } from "./shape.js";
 
@@ -21,6 +22,8 @@ async function placeOf(ctx: QueryCtx | MutationCtx, key: string): Promise<Doc<"p
     .withIndex("by_key_hash", (q) => q.eq("keyHash", keyHash))
     .unique();
   if (!place || place.forgottenAt !== undefined) throw new ConvexError("UNPAIRED");
+  // Revoked: one indexed read, whether or not revoking has reached this place yet.
+  if (await isRevoked(ctx, place.agent)) throw new ConvexError("UNPAIRED");
   return place;
 }
 

@@ -7,6 +7,7 @@ import { ConvexError, v } from "convex/values";
 import type { Doc } from "./_generated/dataModel.js";
 import { type MutationCtx, mutation, type QueryCtx, query } from "./_generated/server.js";
 import { hashSecret, KEY_SHAPE } from "./keys.js";
+import { isRevoked } from "./revoke.js";
 import { tool } from "./schema.js";
 import { ALERT_KINDS, isPush, isPushToken, pushArgs } from "./shape.js";
 import { answerAsk } from "./summonses.js";
@@ -26,6 +27,7 @@ async function deviceOf(ctx: QueryCtx | MutationCtx, key: string): Promise<Doc<"
     .withIndex("by_key_hash", (q) => q.eq("keyHash", keyHash))
     .unique();
   if (!device || device.forgottenAt !== undefined) throw new ConvexError("UNPAIRED");
+  if (await isRevoked(ctx, device.agent)) throw new ConvexError("UNPAIRED");
   return device;
 }
 

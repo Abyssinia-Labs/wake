@@ -7,6 +7,7 @@ import { v } from "convex/values";
 import { mutation, query } from "./_generated/server.js";
 import { answerOf, codeArgs, redeemed, spend, storeCodeIn } from "./codes.js";
 import { admit, limitArgs, wrongTry } from "./limits.js";
+import { isRevoked } from "./revoke.js";
 import { alertKind, platform, pushRegistration } from "./schema.js";
 
 /**
@@ -35,6 +36,7 @@ export const watch = mutation({
       await wrongTry(ctx, "watch", args, now);
       return { refused: "code_invalid" as const };
     }
+    if (await isRevoked(ctx, code.agent)) return { refused: "agent_unavailable" as const };
     await ctx.db.insert("devices", {
       agent: code.agent,
       agentName: code.agentName,

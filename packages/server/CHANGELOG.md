@@ -6,6 +6,18 @@ that serves wake/v1 over HTTP. What changed in `wakectl` is in
 
 ## Unreleased
 
+## 0.6.0 — 2026-12-03
+
+### Changed
+
+- **Upgrading from 0.5 takes three steps.** Add the new tables and indexes before you deploy
+  (drizzle-kit, `WAKE_TABLES_SQL` again, or `WAKE_SQLITE_0_6_UPGRADE` on SQLite and D1). Deploy,
+  then call `wake.sweep()` from a timer every 5 to 15 minutes, such as a cron trigger. A
+  `WakeStore` of your own needs the new methods (below). Optional: `hooks.ended` to keep your own
+  record of a run in step, and `clientIp: trustHeader(...)` behind a proxy that writes the
+  caller's address. Runs over a day need Wake 0.7 on the person's machine, which tells the app
+  every four hours that a run is still going.
+
 ### Security
 
 - **Pair, watch and forget are rate-limited per address, if you say which header to trust.**

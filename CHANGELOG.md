@@ -8,8 +8,15 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
 
 ## Unreleased
 
+## 0.7.0 — 2026-12-03
+
 ### Changed
 
+- **Upgrading from 0.6: `wakectl update`, then check once.** It installs 0.7.0 and restarts the
+  listener (Wake for Mac updates itself). Then run `wakectl doctor`, which now says whether each
+  agent tool is signed in. Allow rules from your own `~/.claude/settings.json` no longer reach a
+  run: add the commands runs need with `wakectl allow`. A Codex run now leaves its changes
+  uncommitted, and each app gets one fresh room and session.
 - **wake/v1 adds rate limits and a lease on claims.** An app may answer pairing with 429 when it
   is tried too often, and may fail a claim it hears nothing of for a day; Wake (from this release)
   tells it every four hours that a run is still going.

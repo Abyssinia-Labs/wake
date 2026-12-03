@@ -3,15 +3,17 @@
 // an address out for the hour. On Postgres and on SQLite.
 import { describe, expect, test } from "bun:test";
 import { wakeHandler } from "./handler";
+import { trustHeader } from "./http";
 import type { LimitsOption } from "./limits";
 import { STORES, type StoreKind, testWake } from "./test-db";
 
 const BASE = "https://api.acme.dev/api";
 const owner = { agent: "agent-1", agentName: "Claude", owner: "ada" };
 
-async function setup(kind: StoreKind, limits?: LimitsOption) {
+async function setup(kind: StoreKind, limits?: LimitsOption, trusted = true) {
   const { wake, advance } = await testWake(kind, limits === undefined ? {} : { limits });
-  const handle = wakeHandler(wake);
+  // The host says which header its proxy writes; here, x-forwarded-for.
+  const handle = wakeHandler(wake, trusted ? { clientIp: trustHeader("x-forwarded-for") } : {});
   const post = async (path: string, body: unknown, headers: Record<string, string> = {}) => {
     const res = await handle(
       new Request(`${BASE}${path}`, {
@@ -102,6 +104,51 @@ for (const kind of STORES) {
       expect((await guess("10.0.0.1, 203.0.113.20")).status).toBe(400);
       // A forged first entry is not a new address.
       expect((await guess("10.0.0.2, 203.0.113.20")).status).toBe(429);
+    });
+
+    test("one attacker can't shut pairing for everyone: no lockout for all, and 600 a minute", async () => {
+      const { wake, guess } = await setup(kind);
+      for (let i = 0; i < 100; i++) {
+        expect((await guess(`198.18.${Math.floor(i / 3)}.${i % 3}`)).status).toBe(400);
+      }
+      const { code } = await wake.issueCode(owner);
+      expect((await guess("192.0.2.200", code)).status).toBe(200);
+    });
+
+    test("without a trusted header every caller counts together, and a forged one changes nothing", async () => {
+      const { guess } = await setup(
+        kind,
+        { pair: { perIp: 1, failuresPerIp: 1, global: 3 } },
+        false,
+      );
+      for (const ip of ["192.0.2.1", "192.0.2.1", "192.0.2.1"]) {
+        expect((await guess(ip)).status).toBe(400);
+      }
+      expect((await guess("192.0.2.9")).status).toBe(429);
+    });
+
+    test("an IPv6 address counts by its /64", async () => {
+      const { guess } = await setup(kind, { pair: { perIp: 1 } });
+      expect((await guess("2001:db8:1:2::1")).status).toBe(400);
+      expect((await guess("2001:db8:1:2:ffff::9")).status).toBe(429);
+      expect((await guess("2001:db8:1:3::1")).status).toBe(400);
+    });
+
+    test("tries at once are counted before they are judged, so none slip past the limit", async () => {
+      const { guess } = await setup(kind, { pair: { perIp: 3 } });
+      const answers = await Promise.all(Array.from({ length: 10 }, () => guess("203.0.113.30")));
+      const statuses = answers.map((res) => res.status).sort();
+      expect(statuses.filter((one) => one === 400)).toHaveLength(3);
+      expect(statuses.filter((one) => one === 429)).toHaveLength(7);
+    });
+
+    test("a revoked agent's code was real: its 403 isn't a wrong try", async () => {
+      const { wake, guess } = await setup(kind, { pair: { failuresPerIp: 1 } });
+      await wake.revokeAgent("agent-1");
+      const { code } = await wake.issueCode(owner);
+      expect((await guess("203.0.113.40", code)).status).toBe(403);
+      expect((await guess("203.0.113.40")).status).toBe(400);
+      expect((await guess("203.0.113.40")).status).toBe(429);
     });
 
     test("an agent holds three live pair codes at most: a fourth spends the oldest", async () => {

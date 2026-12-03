@@ -48,16 +48,20 @@ export function text(value: unknown, max: number): string | null {
 }
 
 /**
- * The caller's address, for the per-address limits: `cf-connecting-ip`
- * where Cloudflare sets it, else the last `x-forwarded-for` entry (the one
- * the nearest proxy added), else null. Behind another proxy, pass your own
- * `clientIp` to `wakeHandler`.
+ * The caller's address read from a header your own proxy sets, for the
+ * per-address limits: its last comma-separated entry, the one the nearest
+ * proxy wrote. Only for a header that proxy overwrites or appends to on
+ * every request (`cf-connecting-ip` on Cloudflare, `x-forwarded-for` behind
+ * a load balancer that appends): otherwise a caller writes it, and can
+ * dodge its own limits or spend someone else's.
+ *
+ *   wakeHandler(wake, { clientIp: trustHeader("cf-connecting-ip") })
  */
-export function defaultClientIp(req: Request): string | null {
-  const cloudflare = req.headers.get("cf-connecting-ip")?.trim();
-  const forwarded = req.headers.get("x-forwarded-for")?.split(",").pop()?.trim();
-  const ip = cloudflare || forwarded;
-  return ip ? ip.slice(0, 64) : null;
+export function trustHeader(name: string): (req: Request) => string | null {
+  return (req) => {
+    const ip = req.headers.get(name)?.split(",").pop()?.trim();
+    return ip ? ip.slice(0, 64) : null;
+  };
 }
 
 /** A refusal the spec names becomes its answer; anything else is the host's to see. */

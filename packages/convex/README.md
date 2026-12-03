@@ -67,22 +67,28 @@ An app that makes no watch codes passes `devices: false`, and
 handlers are exported: `handlePair`, `handleWatch` and `handleForget`.
 
 **Rate limits.** Anyone on the internet can reach these routes, so each
-route counts tries, per caller's address and in all, in the same mutation
-that tries the code:
+route counts tries in the same mutation that tries the code:
 
-| Route | Tries a minute, one address / all | Wrong tries an hour, one address / all |
-| --- | --- | --- |
-| pair, watch | 10 / 60 | 30 / 600 |
-| forget | 30 / 300 | 60 / 3,000 |
+| Route | Tries a minute, all callers | Tries a minute, one address | Wrong tries an hour, one address |
+| --- | --- | --- | --- |
+| pair, watch | 600 | 10 | 30 |
+| forget | 1,000 | 30 | 60 |
 
-Past one, the route answers `429 rate_limited` with `Retry-After`; past a
-wrong-tries limit it stays shut until the hour is out. An agent holds at
-most three live codes of each kind: a fourth spends the oldest. Pass
-`limits: { pair: { global: 120 } }` for your own numbers, or `limits: false`
-for none. The address is the last `X-Forwarded-For` entry; if your
-deployment's proxy sets it differently, pass
-`clientIp: (req) => string | null`. The global limits hold even when an
-address is forged.
+Past one, the route answers `429 rate_limited` with `Retry-After`; past an
+address's wrong tries it stays shut to that address until the hour is out.
+Nothing shuts a route for everyone, so one attacker can't keep your users
+from pairing; the limit for all callers is a backstop on your bill, and
+with eight letters of thirty and ten-minute codes it keeps guessing
+hopeless too. An agent holds at most three live codes of each kind: a
+fourth spends the oldest. Pass `limits: { pair: { global: 300 } }` for your
+own numbers, or `limits: false` for none.
+
+**The per-address limits are off until you say which header to trust.** A
+header the caller writes would let it dodge its own limit, or spend someone
+else's wrong tries, and we can't vouch for what reaches a Convex HTTP
+action. Where you know your deployment's proxy writes `X-Forwarded-For` on
+every request, pass `clientIp: trustHeader("x-forwarded-for")` (its last
+entry is used, an IPv6 address by its /64).
 
 **Discovery.** Serve `https://<your domain>/.well-known/wake` with
 `discovery({ convexUrl, httpBase })`, from wherever your domain is served.

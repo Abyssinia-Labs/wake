@@ -82,16 +82,16 @@ export function drizzleUpkeepStore<H extends PgQueryResultHKT, S extends Record<
         .where(and(eq(wakeLimits.bucket, bucket), eq(wakeLimits.windowStart, windowStart)));
       return row?.count ?? 0;
     },
-    async limitHit(bucket, windowStart) {
+    async limitHit(bucket, windowStart, by = 1) {
       const [row] = await db
         .insert(wakeLimits)
-        .values({ bucket, windowStart, count: 1 })
+        .values({ bucket, windowStart, count: by })
         .onConflictDoUpdate({
           target: [wakeLimits.bucket, wakeLimits.windowStart],
-          set: { count: sql`${wakeLimits.count} + 1` },
+          set: { count: sql`${wakeLimits.count} + ${by}` },
         })
         .returning({ count: wakeLimits.count });
-      return row?.count ?? 1;
+      return row?.count ?? by;
     },
     async sweepDelete(target, before, limit) {
       if (target === "limits") {

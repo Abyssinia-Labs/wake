@@ -8,12 +8,17 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
 
 ### Security
 
-- **Pair, watch and forget are rate-limited.** Each route takes 10 tries a minute from one address
-  and 60 in all (forget: 30 and 300), and 30 wrong codes an hour from one address or 600 in all
-  lock it until the hour is out (forget: 60 and 3,000). A refused try answers
-  `429 rate_limited` with `Retry-After`, and costs one mutation that writes nothing. Set your own
-  numbers with `limits` on `registerRoutes`, or turn them off with `limits: false`. The address
-  is the last `X-Forwarded-For` entry; pass `clientIp` to read it another way.
+- **Pair, watch and forget are rate-limited.** Each route takes 600 tries a minute in all (forget:
+  1,000), a backstop on your bill that one attacker can't use to shut pairing for everyone. A
+  refused try answers `429 rate_limited` with `Retry-After`, and costs one mutation that writes
+  nothing. Set your own numbers with `limits` on `registerRoutes`, or turn them off with
+  `limits: false`.
+- **Per-address limits, if you say which header to trust.** With
+  `clientIp: trustHeader("x-forwarded-for")`, one address (an IPv6 one by its /64) gets 10 tries
+  a minute (forget: 30), and 30 wrong codes in an hour lock it out until the hour is out (forget:
+  60). Off by default: a header a caller can write would let it dodge its own limit or spend
+  someone else's, and we can't promise what reaches a Convex HTTP action. A revoked agent's code
+  was real, so its `403` is not a wrong try.
 - **An agent holds at most three live pair codes, and three live watch codes.** Making a fourth
   spends the oldest, so a guess has few codes to hit.
 - **A revoked agent stays revoked.** `revokeAgent` keeps a row for it, so every place and watch key

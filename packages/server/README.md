@@ -89,31 +89,33 @@ closes place keys.
 ## Rate limits
 
 Pair, watch and forget are open to anyone, so each try is counted in
-fixed windows: per address and for everyone each minute, and wrong tries
-(a code that is wrong, used, expired or for a revoked agent; a key that
-opens nothing) per address and for everyone each hour. Past a limit the
-route answers `429 rate_limited` with `Retry-After`; thirty wrong tries in
-an hour lock an address out until the hour is out. The defaults:
+fixed windows, each count taken before it is judged so tries in parallel
+can't slip past. Past a limit the route answers `429 rate_limited` with
+`Retry-After`. The defaults:
 
-| Route | A minute, per address | A minute, everyone | Wrong an hour, per address | Wrong an hour, everyone |
-| --- | --- | --- | --- | --- |
-| pair, watch | 10 | 60 | 30 | 600 |
-| forget | 30 | 300 | 60 | 3000 |
+| Route | A minute, everyone | A minute, per address | Wrong an hour, per address |
+| --- | --- | --- | --- |
+| pair, watch | 600 | 10 | 30 |
+| forget | 1000 | 30 | 60 |
 
-The limits for everyone are what bound guessing and your bill when an
-address can be forged; at 600 wrong guesses an hour and three live codes
-an agent, guessing hits one agent's code about once in 360 million hours. Change them
-with `new Wake({ limits: { pair: { global: 120 } } })`, or `limits: false`
-for none. A body of the wrong shape is refused before anything is
-counted.
+Nothing shuts a route for everyone, so one attacker can't keep your users
+from pairing. The limit for everyone is a backstop on your bill, and it
+keeps guessing hopeless: at 600 tries a minute and three live ten-minute
+codes an agent, a guess hits one agent's code about once in 700 years of
+nonstop trying. Change them with `new Wake({ limits: { pair: { global: 300 } } })`,
+or `limits: false` for none. A body of the wrong shape is refused before
+anything is counted. A wrong try is a code that is wrong, used or expired,
+or a key that opens nothing; a revoked agent's code was real, so its `403`
+is not one.
 
-The address comes from `cf-connecting-ip` (Cloudflare), else the last
-`x-forwarded-for` entry, the one your nearest proxy added. Behind another
-proxy, say where it puts the address, or return null to count only the
-limits for everyone:
+**The per-address limits are off until you say which header to trust**,
+since a header the caller writes would let it dodge its own limit or spend
+someone else's. Name the one your proxy writes on every request; its last
+entry is used, an IPv6 address by its /64:
 
 ```ts
-wakeHandler(wake, { clientIp: (req) => req.headers.get("fly-client-ip") });
+wakeHandler(wake, { clientIp: trustHeader("cf-connecting-ip") }); // Cloudflare
+wakeHandler(wake, { clientIp: trustHeader("fly-client-ip") }); // Fly
 ```
 
 An agent holds at most three live pair codes and three live watch codes:

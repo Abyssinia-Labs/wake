@@ -26,6 +26,7 @@ export {
   handleWatch,
   type LimitsOption,
   registerRoutes,
+  trustHeader,
 } from "./routes.js";
 export { exposeWatchApi, type Plan, type PlanOf, type WatchedAgent } from "./watch.js";
 export type { ComponentApi };

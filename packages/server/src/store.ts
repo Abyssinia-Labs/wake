@@ -201,8 +201,11 @@ export interface WakeStore {
   ): Promise<SummonsRow | null>;
   /** A rate-limit window's count so far; 0 when it has none. */
   limitCount(bucket: string, windowStart: number): Promise<number>;
-  /** Adds one to a rate-limit window's count, in one statement; answers the count after. */
-  limitHit(bucket: string, windowStart: number): Promise<number>;
+  /**
+   * Adds `by` (one, or minus one to give a try back) to a rate-limit
+   * window's count, in one statement; answers the count after.
+   */
+  limitHit(bucket: string, windowStart: number, by?: number): Promise<number>;
   /** Deletes up to `limit` rows of `target` older than `before`, oldest first; answers how many. */
   sweepDelete(target: SweepTarget, before: number, limit: number): Promise<number>;
   /** Deletes up to `limit` rows the scope has, of every table; answers how many. */

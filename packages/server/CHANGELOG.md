@@ -8,11 +8,16 @@ that serves wake/v1 over HTTP. What changed in `wakectl` is in
 
 ### Security
 
-- **Pair, watch and forget are rate-limited.** Tries are counted per address and for everyone
-  each minute, and wrong ones each hour; past a limit the route answers `429 rate_limited` with
-  `Retry-After`, and thirty wrong codes in an hour lock an address out until the hour is out.
-  Guessing a code, or running up your bill with guesses, is bounded even when an address can be
-  forged. Set your own numbers with `limits`, and where the address comes from with `clientIp`.
+- **Pair, watch and forget are rate-limited.** Each route takes 600 tries a minute in all (forget:
+  1,000), a backstop on your bill that one attacker can't use to shut pairing for everyone. Each
+  count is taken before it is judged, in one statement, so tries in parallel can't slip past.
+  Past a limit the route answers `429 rate_limited` with `Retry-After`. Set your own numbers with
+  `limits`, or turn them off with `limits: false`.
+- **Per-address limits, if you say which header to trust.** With
+  `clientIp: trustHeader("cf-connecting-ip")` (or the header your proxy writes), one address (an
+  IPv6 one by its /64) gets 10 tries a minute (forget: 30), and 30 wrong codes in an hour lock it
+  out until the hour is out (forget: 60). Off by default, so a header a caller can forge is never
+  read. A revoked agent's code was real, so its `403` is not a wrong try.
 - **An agent holds at most three live codes of each kind.** Making a fourth pair or watch code
   spends the oldest, so fewer codes are there to guess.
 - **A revoked agent stays revoked.** A code made for it later answers `403 agent_unavailable`, as

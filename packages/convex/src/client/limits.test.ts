@@ -8,11 +8,12 @@ import { api } from "../component/_generated/api.js";
 import type { ComponentApi } from "../component/_generated/component.js";
 import { hashSecret } from "../component/keys.js";
 import schema from "../component/schema.js";
-import { handleForget, handlePair, handleWatch } from "./routes.js";
+import { handleForget, handlePair, handleWatch, trustHeader } from "./routes.js";
 
 const modules = import.meta.glob(["../component/**/*.ts", "!../component/**/*.test.ts"]);
 const component = api as unknown as ComponentApi;
-const o = { app: "example" };
+// The host says which header its proxy writes; here, X-Forwarded-For.
+const o = { app: "example", clientIp: trustHeader("x-forwarded-for") };
 
 function harness() {
   const t = convexTest(schema, modules);
@@ -77,14 +78,51 @@ describe("pair", () => {
     expect((await handlePair(ctx, guess("2.2.2.2", "AAAA-BBBB"), component, o)).status).toBe(200);
   });
 
-  test("sixty tries a minute in all, whatever the addresses", async () => {
+  test("every address together is limited too", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(Date.UTC(2026, 11, 3, 12, 0, 0));
     const { ctx } = harness();
-    for (let i = 0; i < 60; i++) {
-      expect((await handlePair(ctx, guess(`10.0.0.${i}`), component, o)).status).toBe(400);
+    const few = { ...o, limits: { pair: { global: 5 } } };
+    for (let i = 0; i < 5; i++) {
+      expect((await handlePair(ctx, guess(`10.0.0.${i}`), component, few)).status).toBe(400);
     }
-    expect((await handlePair(ctx, guess("10.0.1.1"), component, o)).status).toBe(429);
+    expect((await handlePair(ctx, guess("10.0.1.1"), component, few)).status).toBe(429);
+  });
+
+  test("one attacker can't shut pairing for everyone: no lockout for all", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.UTC(2026, 11, 3, 12, 0, 0));
+    const { t, ctx } = harness();
+    for (let i = 0; i < 100; i++) {
+      const ip = `198.18.${Math.floor(i / 3)}.${i % 3}`;
+      expect((await handlePair(ctx, guess(ip), component, o)).status).toBe(400);
+    }
+    await t.mutation(api.places.storeCode, {
+      agent: "a",
+      agentName: "Claude",
+      owner: "o",
+      codeHash: await hashSecret("AAAA-BBBB"),
+      expiresAt: Date.now() + 600_000,
+    });
+    expect((await handlePair(ctx, guess("192.0.2.200", "AAAA-BBBB"), component, o)).status).toBe(
+      200,
+    );
+  });
+
+  test("without a trusted header every caller counts together; a forged one changes nothing", async () => {
+    const { ctx } = harness();
+    const untrusted = { app: "example", limits: { pair: { perIp: 1, failuresPerIp: 1 } } };
+    for (let i = 0; i < 5; i++) {
+      expect((await handlePair(ctx, guess("1.1.1.1"), component, untrusted)).status).toBe(400);
+    }
+  });
+
+  test("an IPv6 address counts by its /64", async () => {
+    const { ctx } = harness();
+    const one = { ...o, limits: { pair: { perIp: 1 } } };
+    expect((await handlePair(ctx, guess("2001:db8:1:2::1"), component, one)).status).toBe(400);
+    expect((await handlePair(ctx, guess("2001:db8:1:2:ffff::9"), component, one)).status).toBe(429);
+    expect((await handlePair(ctx, guess("2001:db8:1:3::1"), component, one)).status).toBe(400);
   });
 
   test("a body of the wrong shape is refused before anything is counted", async () => {
@@ -131,6 +169,7 @@ describe("watch and forget", () => {
           headers: { authorization: `Bearer ${"x".repeat(40)}`, ...from("1.1.1.1") },
         }),
         component,
+        o,
       );
     for (let i = 0; i < 30; i++) expect((await forget()).status).toBe(401);
     expect((await forget()).status).toBe(429);

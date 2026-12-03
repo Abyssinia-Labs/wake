@@ -10,7 +10,6 @@ import {
   answerFor,
   bearer,
   bodyOf,
-  defaultClientIp,
   invalidBody,
   json,
   noContent,
@@ -26,8 +25,10 @@ import type { Wake } from "./wake";
 export type HandlerOptions = StreamOptions & {
   /**
    * The caller's address, for the per-address rate limits on pair, watch
-   * and forget. By default `cf-connecting-ip`, else the last
-   * `x-forwarded-for` entry; null leaves only the limits for everyone.
+   * and forget: your choice, since only you know which header your proxy
+   * writes (`trustHeader("cf-connecting-ip")` on Cloudflare). Without it,
+   * every caller is counted together, and no header a caller can forge is
+   * read.
    */
   clientIp?: (req: Request) => string | null;
   /**
@@ -73,7 +74,7 @@ export function wakeHandler(
   wake: Wake,
   o: HandlerOptions = {},
 ): (req: Request) => Promise<Response | null> {
-  const clientIp = o.clientIp ?? defaultClientIp;
+  const clientIp = o.clientIp ?? (() => null);
   return async (req) => {
     const route = new URL(req.url).pathname.match(/\/wake\/v1\/([a-z]+)\/?$/)?.[1];
     if (!route) return null;

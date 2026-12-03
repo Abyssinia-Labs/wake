@@ -26,7 +26,7 @@ import {
   withCors,
 } from "./http.js";
 
-export type { GuardOptions, LimitsOption } from "./http.js";
+export { type GuardOptions, type LimitsOption, trustHeader } from "./http.js";
 
 type Ctx = Pick<GenericActionCtx<GenericDataModel>, "runMutation">;
 type RouteOptions = GuardOptions & { app: string; keyPrefix?: string };

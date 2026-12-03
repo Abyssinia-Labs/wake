@@ -18,6 +18,7 @@ import { claudeSettings } from "./fence";
 import { promptUntilTurnEnds } from "./herdr-prompt";
 import { readQuestion } from "./herdr-waiting";
 import { modelArgs } from "./models";
+import { codexFence } from "./runners/codex";
 import { branchListsMcps, cursorModeArgs, writeCursorPermissions } from "./runners/cursor";
 import { requireCursorSignIn } from "./runners/cursor-signin";
 
@@ -61,7 +62,7 @@ export function openingPrompt(o: ClaudeRun): string {
 /**
  * The agent's own arguments, per tool (GAT-68). Plain values only: a session
  * id, a sanitised name, a path, fixed flags. Claude Code gets its settings
- * file; Codex its sandbox with network on; Cursor reads the permissions file
+ * file; Codex its permission profile, with no network; Cursor reads the permissions file
  * Wake has written into the worktree, and is told the worktree is trusted:
  * every worktree is a folder it has not seen, and its trust question is one
  * herdr does not report as blocked, so a start waits out its timeout (GAT-31).
@@ -78,10 +79,7 @@ function toolArgs(o: ClaudeRun, settings: string, approveMcps: boolean): string[
       return [
         // A follow-up whose tab was closed continues the thread in a new one.
         ...(o.resume ? ["resume", o.sessionId] : []),
-        "--sandbox",
-        "workspace-write",
-        "-c",
-        "sandbox_workspace_write.network_access=true",
+        ...codexFence(o),
       ];
     case "cursor":
       return [

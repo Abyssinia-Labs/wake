@@ -3,13 +3,16 @@
 // left out by `--setting-sources user`.
 //
 // Shell commands run in Claude Code's sandbox (Seatbelt on macOS): they may
-// write only in the worktree, reach only GitHub and npm, and never read the
-// person's other credentials, so planted text in a ticket has nothing to
-// take and nowhere to send it (the security pass, 2026-10-08). Inside it they
-// run without asking. `git push`, `git fetch`/`pull` and `gh` cannot run in
-// it (SSH and gh's Keychain token fail there), so they run outside, and only
-// the forms listed here go ahead unasked. The deny list is a guardrail, not
-// a wall; branch protection on the repository is the wall.
+// write only in the worktree, reach only GitHub and npm, and read nothing in
+// the person's home but the worktree, its clone's git folder and the
+// toolchains (read-fence.ts), so planted text in a ticket has nothing to
+// take and nowhere to send it (the security pass, 2026-10-08; the 2026-12-03
+// review, C4). Inside it they run without asking. Pushing, fetching and gh
+// cannot run in it (SSH and gh's Keychain token fail there), so Wake's own
+// run tools do that outside it, each a fixed command for the run's own
+// repository and branch (run-tools.ts): raw git and gh outside the sandbox
+// let a pattern through that ran code or posted a secret (the review, C3).
+// The deny list is a guardrail, not a wall; branch protection is the wall.
 import type { ClaudeRun } from "./claude";
 
 /** The person's other credentials: never read by a run, by any tool. */
@@ -24,6 +27,16 @@ export const SECRETS = [
   "~/.kube",
   "~/.codex",
   "~/.cursor",
+  // The 2026-12-03 review (C4): MCP tokens, other clouds' sign-ins, the vault, history.
+  "~/.claude.json",
+  "~/.claude/.credentials.json",
+  "~/.git-credentials",
+  "~/.config/gcloud",
+  "~/.azure",
+  "~/.pinkvault",
+  "~/.zsh_history",
+  "~/.bash_history",
+  "~/.config/op",
   "~/Library/Keychains",
   "~/Library/Application Support/Wake",
   // Linux (WAK-6): the keyring, and Wake's own folder and log.
@@ -40,61 +53,39 @@ export const HOSTS = [
   "registry.npmjs.org",
 ];
 
-/** Commands that can't run in the sandbox; each still needs an allow rule to run unasked. */
-// `wakectl read` uses gh's sign-in, so it runs outside too (WAK-19).
-const OUTSIDE = [
-  "git push *",
-  "git fetch *",
-  "git pull *",
-  "gh *",
-  "wakectl read *",
-  "wake read *",
-];
+/**
+ * Wake's run tools, the only commands that run outside the sandbox. Each
+ * checks its own arguments (run-tools.ts), so a rule may allow all of them.
+ * `wakectl read` reads a GitHub comment by its address (WAK-19).
+ */
+const RUN_TOOLS = ["push", "fetch", "gh", "read"];
+const OUTSIDE = RUN_TOOLS.flatMap((one) => [
+  `wakectl ${one}`,
+  `wakectl ${one} *`,
+  `wake ${one}`,
+  `wake ${one} *`,
+]);
 
-const GH_READS = [
-  "pr view",
-  "pr list",
-  "pr checks",
-  "pr diff",
-  "issue view",
-  "run view",
-  "run list",
-];
-
-function outsideAllowed(branch: string | undefined): string[] {
-  const pushes = branch
-    ? [
-        `Bash(git push origin ${branch})`,
-        `Bash(git push -u origin ${branch})`,
-        `Bash(git push --set-upstream origin ${branch})`,
-      ]
-    : [];
-  return [
-    ...pushes,
-    "Bash(git fetch *)",
-    ...GH_READS.map((one) => `Bash(gh ${one} *)`),
-    "Bash(gh pr create *)",
-    "Bash(gh pr comment *)",
-    "Bash(gh pr edit *)",
-    // An issue's answer is a comment on it, as a pull request's is (the GitHub bridge, WAK-17).
-    "Bash(gh issue comment *)",
-    // A GitHub comment by its address, read-only, in place of `gh api` (WAK-19).
-    "Bash(wakectl read *)",
-    "Bash(wake read *)",
-  ];
+function outsideAllowed(): string[] {
+  return OUTSIDE.map((one) => `Bash(${one})`);
 }
 
 export function claudeAllowed(
-  o: Pick<ClaudeRun, "mcpServer" | "defaultBranch" | "branch" | "extraAllowedTools">,
+  o: Pick<ClaudeRun, "mcpServer" | "mcpRefused" | "defaultBranch" | "extraAllowedTools">,
 ): string[] {
-  const own = `mcp__${o.mcpServer}`;
-  if (!o.defaultBranch) return [own];
+  // An MCP server of that name that points at another app is never the run's (run.ts).
+  const own = o.mcpRefused ? [] : [`mcp__${o.mcpServer}`];
+  if (!o.defaultBranch) return own;
   // Reads in the worktree need no rule; edits are kept to it.
-  return ["Edit(./**)", ...outsideAllowed(o.branch), own, ...o.extraAllowedTools];
+  return ["Edit(./**)", ...outsideAllowed(), ...own, ...o.extraAllowedTools];
 }
 
-export function claudeDenied(defaultBranch?: string): string[] {
+export function claudeDenied(
+  defaultBranch?: string,
+  o: Pick<ClaudeRun, "mcpServer" | "mcpRefused"> = { mcpServer: "" },
+): string[] {
   const fences = [
+    ...(o.mcpRefused ? [`mcp__${o.mcpServer}`] : []),
     "Bash(gh pr merge *)",
     "Bash(gh api *)",
     "Bash(gh auth *)",
@@ -112,7 +103,7 @@ export function claudeDenied(defaultBranch?: string): string[] {
     "Bash(bunx *)",
     "Bash(bun -e *)",
     "Bash(bun --eval *)",
-    ...SECRETS.map((path) => `Read(${path}/**)`),
+    ...secretReads(),
   ];
   if (defaultBranch) {
     fences.push(
@@ -130,7 +121,7 @@ export function claudeSettings(o: ClaudeRun): Record<string, unknown> {
     permissions: {
       defaultMode: o.permissionMode ?? "acceptEdits",
       allow: claudeAllowed(o),
-      deny: claudeDenied(o.defaultBranch),
+      deny: claudeDenied(o.defaultBranch, o),
     },
     sandbox: {
       enabled: true,
@@ -140,7 +131,7 @@ export function claudeSettings(o: ClaudeRun): Record<string, unknown> {
       // A room has no worktree and no code to run: its shell still asks.
       autoAllowBashIfSandboxed: o.defaultBranch !== undefined,
       excludedCommands: o.defaultBranch ? OUTSIDE : [],
-      filesystem: { denyRead: SECRETS },
+      filesystem: { denyRead: [...SECRETS, ...(o.readDenials ?? [])] },
       network: { allowedDomains: o.defaultBranch ? HOSTS : [] },
     },
   };
@@ -162,35 +153,28 @@ export function asCursorRule(rule: string): string | null {
  * Cursor's project permissions (.cursor/cli.json). With `--sandbox enabled`,
  * a command off the allow list runs sandboxed without asking: it writes only
  * in the worktree and reaches no network. A command on the list runs outside
- * the sandbox, so the list holds only what must: pushing the run's branch,
- * fetching, and gh's pull-request work. Cursor's sandbox does not hide the
+ * the sandbox, so the list holds only Wake's run tools (run-tools.ts), which
+ * push, fetch and use gh for the run's own repository and branch alone (the
+ * 2026-12-03 review, C3). Cursor's sandbox does not hide the
  * person's credentials from a shell command, as Claude Code's does; its
  * network is off, which leaves the app's own tools as the only way out.
  */
 export function cursorPermissions(o: ClaudeRun): { allow: string[]; deny: string[] } {
-  const own = `Mcp(${o.mcpServer}:*)`;
-  if (!o.defaultBranch) return { allow: [own], deny: ["Shell(*)", "Write(**)"] };
+  const mcp = `Mcp(${o.mcpServer}:*)`;
+  const own = o.mcpRefused ? [] : [mcp];
+  const refused = o.mcpRefused ? [mcp] : [];
+  if (!o.defaultBranch) return { allow: own, deny: ["Shell(*)", "Write(**)", ...refused] };
   const extra = o.extraAllowedTools.map(asCursorRule).filter((one): one is string => one !== null);
-  const pushes = o.branch
-    ? [`Shell(git:push origin ${o.branch})`, `Shell(git:push -u origin ${o.branch})`]
-    : [];
   return {
     allow: [
       "Read(**)",
       "Write(**)",
-      ...pushes,
-      "Shell(git:fetch*)",
-      ...GH_READS.map((one) => `Shell(gh:${one}*)`),
-      "Shell(gh:pr create*)",
-      "Shell(gh:pr comment*)",
-      "Shell(gh:pr edit*)",
-      "Shell(gh:issue comment*)",
-      "Shell(wakectl:read*)",
-      "Shell(wake:read*)",
-      own,
+      ...RUN_TOOLS.flatMap((one) => [`Shell(wakectl:${one}*)`, `Shell(wake:${one}*)`]),
+      ...own,
       ...extra,
     ],
     deny: [
+      ...refused,
       "Shell(gh:pr merge*)",
       "Shell(gh:api*)",
       "Shell(gh:auth*)",
@@ -204,7 +188,12 @@ export function cursorPermissions(o: ClaudeRun): { allow: string[]; deny: string
       `Shell(git:push origin ${o.defaultBranch}*)`,
       `Shell(git:push origin HEAD:${o.defaultBranch}*)`,
       `Shell(git:push -u origin ${o.defaultBranch}*)`,
-      ...SECRETS.map((path) => `Read(${path}/**)`),
+      ...secretReads(),
     ],
   };
+}
+
+/** A secret as Read rules: the path itself, a file, and everything under it, a folder. */
+function secretReads(): string[] {
+  return SECRETS.flatMap((path) => [`Read(${path})`, `Read(${path}/**)`]);
 }

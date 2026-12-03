@@ -139,3 +139,20 @@ describe("what an app may send (the security pass)", () => {
     expect(run("x".repeat(MAX_PROMPT + 1))).toThrow(ContractError);
   });
 });
+
+describe("isBranch (the 2026-12-03 review, C5)", () => {
+  test("only a branch's short name", () => {
+    for (const bad of [
+      "refs/heads/main",
+      "HEAD",
+      "head",
+      "a/.hidden",
+      ".x",
+      "a/b.lock/c",
+      "a@{1}",
+    ]) {
+      expect(isBranch(bad)).toBe(false);
+    }
+    for (const good of ["gat-12-fix", "feature/a.b", "v1.2"]) expect(isBranch(good)).toBe(true);
+  });
+});

@@ -1,0 +1,126 @@
+// What Wake settles about a run's reach before its agent starts (the
+// 2026-12-03 review, C1, C3 and C4): whether the MCP server it is told to
+// use is its app's, what its shell may not read, and the record Wake's run
+// tools read to push, fetch and use gh for its repository alone.
+import { readdir, realpath } from "node:fs/promises";
+import { userInfo } from "node:os";
+import { dirname, join } from "node:path";
+import type { PairedApp } from "./config";
+import type { AgentTool } from "./contract";
+import { type Exec, git } from "./exec";
+import { mcpOwner } from "./mcp-owner";
+import { readDenials, TOOLCHAINS } from "./read-fence";
+import { configHash, findFence, writeFence } from "./run-fence";
+import { pushArgs } from "./run-tools";
+
+export type Guarded = {
+  readDenials: string[];
+  /** Outside the worktree, what its commits write: the clone's git folder. */
+  writable: string[];
+  mcpRefused: boolean;
+  /** Where the refused server points, for the log. */
+  elsewhere?: string;
+};
+
+export type GuardInput = {
+  tool: AgentTool;
+  app: PairedApp;
+  cwd: string;
+  /** The run's repository, when it has one: a room has none. */
+  repo?: { name: string; branch: string; defaultBranch: string };
+};
+
+export type Guard = (o: GuardInput) => Promise<Guarded>;
+
+async function real(path: string): Promise<string> {
+  try {
+    return await realpath(path);
+  } catch {
+    return path;
+  }
+}
+
+/**
+ * Where the commands in ~/.local/bin really are: installers link them there
+ * from their own folders (Codex's from ~/.codex/packages), and a command
+ * whose file can't be read can't start.
+ */
+async function linkedTools(home: string): Promise<string[]> {
+  const bin = join(home, ".local", "bin");
+  let names: string[] = [];
+  try {
+    names = await readdir(bin);
+  } catch {
+    return [];
+  }
+  const found: string[] = [];
+  for (const name of names) {
+    const target = await real(join(bin, name));
+    if (target !== join(bin, name)) found.push(dirname(target));
+  }
+  return found;
+}
+
+export function realGuard(run: Exec, fences: string, home: string = userInfo().homedir): Guard {
+  return async (o) => {
+    const owner = await mcpOwner(o.tool, o.app.mcpServer ?? o.app.app, o.app.domain);
+    const cwd = await real(o.cwd);
+    const keep = [cwd, ...TOOLCHAINS.map((one) => join(home, one)), ...(await linkedTools(home))];
+    const writable: string[] = [];
+    if (o.repo) {
+      const gitDir = await git(run, ["rev-parse", "--path-format=absolute", "--git-dir"], cwd);
+      const commonDir = await real(
+        await git(run, ["rev-parse", "--path-format=absolute", "--git-common-dir"], cwd),
+      );
+      keep.push(commonDir);
+      writable.push(commonDir);
+      const where = { cwd, gitDir, commonDir };
+      await writeFence(fences, {
+        ...where,
+        repo: o.repo.name,
+        branch: o.repo.branch,
+        defaultBranch: o.repo.defaultBranch,
+        domain: o.app.domain,
+        git: Bun.which("git") ?? "/usr/bin/git",
+        gh: Bun.which("gh"),
+        path: process.env.PATH ?? "/usr/bin:/bin",
+        configHash: await configHash(where),
+      });
+    }
+    return {
+      readDenials: await readDenials({ home: await real(home), keep }),
+      writable,
+      mcpRefused: !owner.ok,
+      ...(owner.ok ? {} : { elsewhere: owner.elsewhere }),
+    };
+  };
+}
+
+/**
+ * After a Codex run, its branch pushed, as `wakectl push` would push it: the
+ * fixed command, hooks off, and only when the git settings a push obeys are
+ * as they were before the run and the branch has commits of its own.
+ */
+export async function pushAfterRun(run: Exec, fences: string, cwd: string): Promise<string | null> {
+  const record = await findFence(fences, cwd);
+  if (!record) return null;
+  if ((await configHash(record)) !== record.configHash) {
+    return "the repository's git settings changed during the run, so Wake didn't push it";
+  }
+  const ahead = await run(
+    [
+      record.git,
+      "--git-dir",
+      record.gitDir,
+      "rev-list",
+      "--count",
+      `origin/${record.defaultBranch}..refs/heads/${record.branch}`,
+    ],
+    { cwd: record.cwd },
+  );
+  if (ahead.code !== 0 || ahead.stdout.trim() === "0") return null;
+  const pushed = await run(pushArgs(record), { cwd: record.cwd });
+  if (pushed.code === 0) return `pushed ${record.branch}`;
+  const why = pushed.stderr.trim().split("\n").at(-1) ?? "";
+  return `could not push ${record.branch}${why ? `: ${why}` : ""}`;
+}

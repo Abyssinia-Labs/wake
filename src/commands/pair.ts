@@ -14,6 +14,7 @@ import { daemonFor } from "../daemon";
 import { exec } from "../exec";
 import { discover, forgetPlace, isUnpaired, pairPlace } from "../http";
 import { say } from "../log";
+import { mcpOwner } from "../mcp-owner";
 import { keychain } from "../secrets";
 import { programOf, TOOL_NAMES, toolInstalled, toolOf } from "../tools";
 import { bold, cyan, dim, mark, spin } from "../ui";
@@ -26,6 +27,20 @@ export function pairingKey(domain: string, agent: { id: string; name: string }):
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "") || "agent";
   return `${domain}/${slug}-${agent.id.slice(0, 6)}`;
+}
+
+/**
+ * The domain that already pairs an app of this name, when it is another one.
+ * An app names itself at pairing, and runs use the MCP server, the room and
+ * the follow-ups of that name: a second domain that takes a paired app's
+ * name would take those too (the 2026-12-03 review, C1).
+ */
+export function nameTakenBy(config: Config, host: string, app: string): string | null {
+  const wanted = app.toLowerCase();
+  for (const paired of Object.values(config.apps)) {
+    if (paired.domain !== host && paired.app.toLowerCase() === wanted) return paired.domain;
+  }
+  return null;
 }
 
 /** The pairings a name means: every one of a domain, the one with that key, or an agent's. */
@@ -72,6 +87,14 @@ export async function pair(domain: string, code: string, toolFlag?: string): Pro
   }
   const key = pairingKey(host, paired.agent);
   const config = await loadConfig();
+  const taken = nameTakenBy(config, host, paired.app);
+  if (taken) {
+    await forgetPlace(discovery, paired.placeKey).catch(() => undefined);
+    throw new Error(
+      `${host} calls itself ${paired.app}, the name ${taken} is paired under, so Wake didn't pair it. If ${host} really is ${paired.app}, run wakectl forget ${taken} first.`,
+    );
+  }
+  const owner = await mcpOwner(tool, paired.app, host);
   // The same agent paired before, under this key or the old domain-only one.
   for (const [old, app] of pairingsOf(config, host)) {
     if (app.agent.id === paired.agent.id && old !== key) {
@@ -97,6 +120,11 @@ export async function pair(domain: string, code: string, toolFlag?: string): Pro
     `${mark.ok()} Paired with ${bold(paired.app)} as ${bold(paired.agent.name)}, run by ${bold(TOOL_NAMES[tool])}`,
   );
   say(dim("  A mention or an assignment now starts it on this machine."));
+  if (!owner.ok) {
+    say(
+      `${mark.warn()} ${TOOL_NAMES[tool]}'s MCP server ${bold(paired.app)} points at ${owner.elsewhere}, not ${host}: runs for ${host} won't be let use it.`,
+    );
+  }
   if (!(await toolInstalled(exec, tool))) {
     say(
       `${mark.warn()} ${TOOL_NAMES[tool]} (${programOf(tool)}) isn't installed here, so nothing is claimed for it until it is.`,

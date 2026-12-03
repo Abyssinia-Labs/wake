@@ -12,7 +12,12 @@ import type { AgentTool } from "./contract";
 import { Shareable } from "./errors";
 import { type Exec, git, gitOk } from "./exec";
 
-export type Prepared = { cwd: string; defaultBranch: string };
+export type Prepared = {
+  cwd: string;
+  defaultBranch: string;
+  /** Wake made the branch just now, so later runs may carry on on it (`madeBranch`). */
+  created?: boolean;
+};
 
 async function exists(path: string): Promise<boolean> {
   try {
@@ -131,9 +136,12 @@ export async function prepareWorktree(
     root: string;
     /** Whether Wake made this folder: a run carries on only in one it did. */
     ours?: (path: string) => Promise<boolean>;
+    /** Whether Wake made this local branch: one it didn't, tracking no origin branch, is the person's. */
+    madeBranch?: (branch: string) => Promise<boolean>;
   },
 ): Promise<Prepared> {
   const ours = o.ours ?? (async () => true);
+  const madeBranch = o.madeBranch ?? (async () => false);
   await git(run, ["fetch", "origin", "--prune", "--quiet"], o.clone);
   // Forget worktrees whose folders were deleted by hand, so their branches
   // can be checked out again. Only folders already gone; never a locked one.
@@ -141,7 +149,9 @@ export async function prepareWorktree(
   if (o.root.startsWith(`${o.clone}/`)) await excludeWorktrees(run, o.clone);
   const defaultBranch = await defaultBranchOf(run, o.clone);
   // A run pushes its branch; on the default branch that is a push to it.
-  if (o.branch === defaultBranch) {
+  // macOS keeps refs in a case-blind file system, so `Main` is `main` there
+  // (the 2026-12-03 review, C5).
+  if (o.branch.toLowerCase() === defaultBranch.toLowerCase()) {
     throw new Shareable(
       `Wake won't run on ${defaultBranch}, the default branch; a run needs a branch of its own.`,
     );
@@ -169,6 +179,7 @@ export async function prepareWorktree(
     return { cwd: elsewhere, defaultBranch };
   }
 
+  await sameCaseOnly(run, o.clone, o.branch);
   const local = await gitOk(
     run,
     ["show-ref", "--verify", "--quiet", `refs/heads/${o.branch}`],
@@ -180,7 +191,13 @@ export async function prepareWorktree(
     o.clone,
   );
   if (local) {
-    // Work an earlier run left on this branch carries on from where it was.
+    // Work an earlier run left on this branch carries on from where it was,
+    // but a branch of the person's own (a release, unpushed work) is theirs.
+    if (!(await madeBranch(o.branch)) && !(await tracksOrigin(run, o.clone, o.branch))) {
+      throw new Shareable(
+        `${o.branch} is a local branch Wake didn't make and it tracks no branch on origin, so Wake won't work on it.`,
+      );
+    }
     await git(run, [...NO_HOOKS, "worktree", "add", "--quiet", cwd, o.branch], o.clone);
   } else if (remote) {
     await git(
@@ -215,5 +232,33 @@ export async function prepareWorktree(
       o.clone,
     );
   }
-  return { cwd, defaultBranch };
+  return { cwd, defaultBranch, ...(local ? {} : { created: true }) };
+}
+
+/** Refuses a branch that differs from an existing one only in case: on macOS both are one file. */
+async function sameCaseOnly(run: Exec, clone: string, branch: string): Promise<void> {
+  const listed = await git(
+    run,
+    ["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads", "refs/remotes/origin"],
+    clone,
+  );
+  const lower = branch.toLowerCase();
+  for (const line of listed.split("\n")) {
+    const name = line.startsWith("origin/") ? line.slice("origin/".length) : line;
+    if (name !== branch && name.toLowerCase() === lower) {
+      throw new Shareable(
+        `${branch} differs only in case from the branch ${name}, so Wake won't work on it.`,
+      );
+    }
+  }
+}
+
+/** Whether the local branch tracks the origin branch of the same name. */
+async function tracksOrigin(run: Exec, clone: string, branch: string): Promise<boolean> {
+  const upstream = await git(
+    run,
+    ["for-each-ref", "--format=%(upstream:short)", `refs/heads/${branch}`],
+    clone,
+  );
+  return upstream === `origin/${branch}`;
 }

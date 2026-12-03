@@ -126,7 +126,12 @@ export function isBranch(v: unknown): v is string {
     !v.includes("..") &&
     !v.includes("//") &&
     !v.endsWith("/") &&
-    !v.endsWith(".lock")
+    // A branch's short name only: `refs/heads/x` and `HEAD` name something
+    // else to git, and a component git refuses (`.x`, `x.lock`) is refused
+    // here too (the 2026-12-03 review, C5; git check-ref-format's rules).
+    !/^refs\//i.test(v) &&
+    v.toUpperCase() !== "HEAD" &&
+    v.split("/").every((part) => !part.startsWith(".") && !part.endsWith(".lock"))
   );
 }
 

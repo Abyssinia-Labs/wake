@@ -13,6 +13,7 @@ import { prune } from "./commands/prune";
 import { read } from "./commands/read";
 import { repos } from "./commands/repos";
 import { roots } from "./commands/roots";
+import { fetch, gh, push } from "./commands/run-tools";
 import { install, logs, pause, resume, uninstall } from "./commands/service";
 import { allow, mode, permissions, trust } from "./commands/settings";
 import { status } from "./commands/status";
@@ -31,6 +32,8 @@ class Usage extends Error {
 }
 
 async function main(argv: string[]): Promise<void> {
+  // gh's own flags (--json, --title) are its, not wakectl's: run-tools.ts reads them.
+  if (argv[0] === "gh") return gh(argv.slice(1));
   const { positionals, values } = parseArgs({
     args: argv,
     allowPositionals: true,
@@ -89,6 +92,10 @@ async function main(argv: string[]): Promise<void> {
       return logs(values.follow);
     case "read":
       return read(rest[0]);
+    case "push":
+      return push();
+    case "fetch":
+      return fetch();
     case "stop": {
       const [name] = rest;
       if (!name) throw new Usage("stop <name>");

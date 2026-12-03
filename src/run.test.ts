@@ -19,6 +19,8 @@ const p: Paths = {
   paused: join(home, "paused"),
   worktrees: join(home, "worktrees"),
   made: join(home, "worktrees.json"),
+  branches: join(home, "branches.json"),
+  fences: join(home, "fences"),
   asked: join(home, "asked-repos.json"),
   history: join(home, "runs.json"),
   stops: join(home, "stop"),
@@ -65,10 +67,10 @@ describe("runSummons", () => {
       onStart: (s) => started.push(s.cwd),
     });
     expect(outcome).toEqual({ id: "s1", outcome: "done" });
-    expect(seen[0]?.cwd).toBe(join(home, "rooms", "antescript"));
+    expect(seen[0]?.cwd).toBe(join(home, "rooms", "antescript.dev"));
     expect(seen[0]?.defaultBranch).toBeUndefined();
     expect(seen[0]?.mcpServer).toBe("antescript");
-    expect(started).toEqual([join(home, "rooms", "antescript")]);
+    expect(started).toEqual([join(home, "rooms", "antescript.dev")]);
   });
 
   test("a missing clone fails without starting anything or naming local folders", async () => {

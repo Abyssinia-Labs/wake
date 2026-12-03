@@ -1,10 +1,12 @@
 // Where Wake keeps things, and what it remembers between runs. Place keys
 // are not here: they live in the Keychain (secrets.ts).
+
 import { chmod, mkdir, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { type Agent, type AgentTool, isRepo, type Transport } from "./contract";
 import { type Models, readModels } from "./models";
+import { fenceDir } from "./run-fence";
 
 export type PairedApp = {
   /** As the person typed it to `wakectl pair`, and the Keychain's name for its key. */
@@ -68,6 +70,10 @@ export type Paths = {
   worktrees: string;
   /** The list of worktrees Wake made (made.ts). */
   made: string;
+  /** The local branches Wake made (made.ts), so a run never takes over one of the person's. */
+  branches: string;
+  /** What each run's tools may reach (run-fence.ts). */
+  fences: string;
   /** The repositories each app has named in a summons (asked.ts). */
   asked: string;
   /** The runs this machine made, by name, for `wakectl open` (history.ts). */
@@ -104,6 +110,8 @@ export function paths(env: NodeJS.ProcessEnv = process.env, platform = process.p
     paused: join(home, "paused"),
     worktrees: join(home, "worktrees"),
     made: join(home, "worktrees.json"),
+    branches: join(home, "branches.json"),
+    fences: env.WAKE_HOME ? join(home, "fences") : fenceDir(platform),
     asked: join(home, "asked-repos.json"),
     history: join(home, "runs.json"),
     stops: join(home, "stop"),

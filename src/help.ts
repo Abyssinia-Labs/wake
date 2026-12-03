@@ -31,9 +31,16 @@ const GROUPS: readonly { title: string; entries: readonly Entry[] }[] = [
       { use: "logs [-f]", what: "The listener's log, following it with -f" },
       { use: "open [name]", what: "Back into a run by its name (amber-heron), or list them" },
       { use: "stop <name>", what: "End a run now; its app hears its owner stopped it" },
+    ],
+  },
+  {
+    title: "What a run uses (inside its worktree only)",
+    entries: [
+      { use: "push | fetch", what: "Push the run's branch, or fetch origin, with git hooks off" },
+      { use: "gh <pr|issue|run> <verb> …", what: "gh for the run's own repository, nothing else" },
       {
         use: "read <comment url>",
-        what: "A GitHub comment, read-only: what a run uses for review comments",
+        what: "A GitHub comment of the run's repository, read-only",
       },
     ],
   },
@@ -82,6 +89,9 @@ export const COMMANDS = [
   "open",
   "stop",
   "read",
+  "push",
+  "fetch",
+  "gh",
   "pause",
   "resume",
   "mode",

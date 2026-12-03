@@ -56,10 +56,11 @@ describe("claudeArgs", () => {
     expect(rules).toContain("Don't add a link.");
   });
 
-  test("a repository run is told to run gh on its own, never chained into the sandbox", () => {
+  test("a repository run is told to push and use gh through Wake's run tools, on their own", () => {
     const args = claudeArgs({ ...base, defaultBranch: "main" });
     const rules = args[args.indexOf("--append-system-prompt") + 1] ?? "";
-    expect(rules).toContain("Run each git push, git fetch and gh command on its own.");
+    expect(rules).toContain("`wakectl push` pushes your branch");
+    expect(rules).toContain("never chained with others");
   });
 
   test("the branch's settings are left out; Wake's own come as one --settings", () => {

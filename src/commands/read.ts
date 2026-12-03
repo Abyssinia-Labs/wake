@@ -5,6 +5,9 @@
 // GitHub comment's, and it becomes exactly one fixed GET, with no flags.
 import { CommandError, type Exec, exec } from "../exec";
 import { say } from "../log";
+import type { FenceRecord } from "../run-fence";
+import { Refused, sameRepo } from "../run-tools";
+import { fenceHere } from "./run-tools";
 
 const REPO = "([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)";
 const KINDS: { pattern: RegExp; path: (m: string[]) => string }[] = [
@@ -65,14 +68,22 @@ export function shown(raw: unknown): string {
   return lines.join("\n");
 }
 
-export async function read(url: string | undefined, run: Exec = exec): Promise<void> {
+export async function read(
+  url: string | undefined,
+  run: Exec = exec,
+  fence: () => Promise<FenceRecord> = () => fenceHere(),
+): Promise<void> {
   const path = url ? readPath(url) : null;
   if (!url || !path) {
     throw new Error(
       "Give a GitHub comment's address: …/pull/13#discussion_r7, …/issues/12#issuecomment-9 or …/pull/13#pullrequestreview-5.",
     );
   }
-  const cmd = ["gh", "api", path];
+  // Only the run's own repository: the person's gh sign-in reads their
+  // private repositories too (the 2026-12-03 review, C3).
+  const r = await fence();
+  if (!sameRepo(r, url)) throw new Refused(`wakectl read reads comments of ${r.repo} only.`);
+  const cmd = [r.gh ?? "gh", "api", path];
   const result = await run(cmd);
   if (result.code !== 0) throw new CommandError(cmd, result);
   say(shown(JSON.parse(result.stdout) as unknown));

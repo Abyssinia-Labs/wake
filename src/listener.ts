@@ -28,7 +28,7 @@ const TIDY_MS = 6 * 60 * 60_000;
 export async function listen(): Promise<void> {
   const p = paths();
   await keepPrivate(p);
-  const deps = realDeps(exec);
+  const deps = realDeps(exec, p.fences);
   const startedAt = Date.now();
   const live = new Map<string, LivePlace>();
   // Keyed by domain, holding the pairing's `pairedAt`: a new `wakectl pair`
@@ -125,6 +125,7 @@ export async function listen(): Promise<void> {
             );
             const now = {
               app: app.app,
+              domain: app.domain,
               ref: summons.target.ref,
               sessionId,
               cwd,

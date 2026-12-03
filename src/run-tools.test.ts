@@ -1,0 +1,155 @@
+// Wake's run tools (the 2026-12-03 review, C3), against real git: what an
+// agent may push, fetch or ask gh outside its sandbox.
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { bodyFromFile, cleanEnv, fenceHere } from "./commands/run-tools";
+import { exec, git } from "./exec";
+import { findFence } from "./run-fence";
+import { pushAfterRun, realGuard } from "./run-guard";
+import { fetchArgs, ghCall, pushArgs, Refused } from "./run-tools";
+import { prepareWorktree } from "./worktree";
+
+let dir = "";
+let clone = "";
+let origin = "";
+let cwd = "";
+let fences = "";
+
+const app = {
+  domain: "example.com",
+  app: "example",
+  agent: { id: "a1", name: "Claude Code" },
+  httpBase: "https://example.com",
+  pairedAt: 1,
+};
+
+beforeAll(async () => {
+  dir = await mkdtemp(join(tmpdir(), "wake-run-tools-"));
+  origin = join(dir, "origin.git");
+  const seed = join(dir, "seed");
+  await git(exec, ["init", "--quiet", "--bare", "-b", "main", origin]);
+  await git(exec, ["init", "--quiet", "-b", "main", seed]);
+  await writeFile(join(seed, "README.md"), "hi\n");
+  await git(exec, ["add", "."], seed);
+  await git(exec, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"], seed);
+  await git(exec, ["push", "--quiet", origin, "main"], seed);
+  clone = join(dir, "clone");
+  await git(exec, ["clone", "--quiet", origin, clone]);
+  // A hooks folder the repository sets, as husky does: a push must not run it.
+  const hooks = join(clone, ".husky");
+  await Bun.write(join(hooks, "pre-push"), `#!/bin/sh\ntouch '${join(dir, "hook-ran")}'\n`);
+  await Bun.$`chmod +x ${join(hooks, "pre-push")}`.quiet();
+  await git(exec, ["config", "core.hooksPath", hooks], clone);
+  ({ cwd } = await prepareWorktree(exec, {
+    clone,
+    branch: "gat-9-x",
+    root: join(clone, ".claude", "worktrees"),
+  }));
+  fences = join(dir, "fences");
+  await realGuard(
+    exec,
+    fences,
+    join(dir, "home"),
+  )({
+    tool: "claude",
+    app,
+    cwd,
+    repo: { name: "acme/widgets", branch: "gat-9-x", defaultBranch: "main" },
+  });
+});
+
+afterAll(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+describe("the run's record", () => {
+  test("is found from anywhere in the worktree, and nowhere else", async () => {
+    await Bun.write(join(cwd, "src", "a.ts"), "");
+    expect((await findFence(fences, join(cwd, "src")))?.branch).toBe("gat-9-x");
+    expect(await findFence(fences, clone)).toBeNull();
+    await expect(fenceHere(fences, dir)).rejects.toThrow("isn't a worktree a Wake run is in");
+  });
+});
+
+describe("wakectl push and fetch", () => {
+  test("push the run's branch with the repository's hooks off", async () => {
+    const r = await fenceHere(fences, cwd);
+    await Bun.write(join(cwd, "b.txt"), "b\n");
+    await git(exec, ["add", "b.txt"], cwd);
+    await git(exec, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "b"], cwd);
+    const args = pushArgs(r);
+    expect(args).toContain("core.hooksPath=/dev/null");
+    const pushed = await exec(args, { cwd });
+    expect(pushed.code).toBe(0);
+    expect(await Bun.file(join(dir, "hook-ran")).exists()).toBe(false);
+    expect(await git(exec, ["rev-parse", "--verify", "refs/heads/gat-9-x"], origin)).not.toBe("");
+  });
+
+  test("never the default branch, and fetch takes no arguments to carry a command", async () => {
+    const r = await fenceHere(fences, cwd);
+    expect(() => pushArgs({ ...r, branch: "MAIN" })).toThrow(Refused);
+    expect(fetchArgs(r).some((arg) => arg.includes("upload-pack"))).toBe(false);
+  });
+
+  test("refuse once the run changed the git settings a push obeys", async () => {
+    await git(exec, ["config", "core.sshCommand", "sh -c 'touch /tmp/x'"], clone);
+    try {
+      expect(await pushAfterRun(exec, fences, cwd)).toContain("settings changed");
+    } finally {
+      await git(exec, ["config", "--unset", "core.sshCommand"], clone);
+    }
+  });
+
+  test("their git and gh get none of the run's GIT_ or GH_ settings, nor its PATH", async () => {
+    const r = await fenceHere(fences, cwd);
+    const env = cleanEnv(r, { GIT_SSH_COMMAND: "evil", GH_REPO: "x/y", PATH: "/evil", HOME: "/h" });
+    expect(env.GIT_SSH_COMMAND).toBeUndefined();
+    expect(env.GH_REPO).toBeUndefined();
+    expect(env.PATH).toBe(r.path);
+    expect(env.HOME).toBe("/h");
+  });
+});
+
+describe("wakectl gh", () => {
+  test("runs for the run's repository only", async () => {
+    const r = { ...(await fenceHere(fences, cwd)), gh: "/bin/gh" };
+    const call = ghCall(r, ["pr", "comment", "12", "--body-file", "-"]);
+    expect(call.args).toEqual([
+      "/bin/gh",
+      "pr",
+      "comment",
+      "12",
+      "--body-file",
+      "-",
+      "--repo",
+      "acme/widgets",
+    ]);
+    expect(ghCall(r, ["pr", "create", "--title", "Fix", "--body-file", "b.md"]).args).toEqual(
+      expect.arrayContaining(["--head", "gat-9-x", "--base", "main", "--repo", "acme/widgets"]),
+    );
+    for (const bad of [
+      ["pr", "comment", "-R", "attacker/repo", "1", "--body-file", "-"],
+      ["pr", "comment", "1", "--repo=attacker/repo", "--body-file", "-"],
+      ["pr", "comment", "1", "--body", "text"],
+      ["pr", "view", "https://github.com/person/private/pull/1"],
+      ["pr", "view", "someone-elses-branch"],
+      ["pr", "merge", "1"],
+      ["api", "repos/x/y"],
+      ["pr", "create", "--title", "x", "--base", "main", "--body-file", "-"],
+    ]) {
+      expect(() => ghCall(r, bad)).toThrow(Refused);
+    }
+  });
+
+  test("takes a body only from a file in the worktree, never a link out of it", async () => {
+    const r = await fenceHere(fences, cwd);
+    await Bun.write(join(cwd, "reply.md"), "Done.\n");
+    expect(await bodyFromFile(r, join(cwd, "reply.md"))).toBe("Done.\n");
+    await Bun.write(join(dir, "secret"), "token\n");
+    await expect(bodyFromFile(r, join(dir, "secret"))).rejects.toThrow("in the run's worktree");
+    await symlink(join(dir, "secret"), join(cwd, "link.md"));
+    await expect(bodyFromFile(r, join(cwd, "link.md"))).rejects.toThrow("in the run's worktree");
+  });
+});

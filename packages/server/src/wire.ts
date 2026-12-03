@@ -20,7 +20,14 @@ import { type PendingSummons, pendingOf } from "./views";
  */
 export type WakeHooks = {
   started?: (summons: SummonsRow) => void | Promise<void>;
+  /** A claimed run ended: its place's finish, a lease, a forgotten place, a revoke. */
   finished?: (summons: SummonsRow) => void | Promise<void>;
+  /**
+   * Any summons ended, whatever ended it: a finish, `settle`, the owner's
+   * no, a deadline, a forgotten place, a revoke. Keep your own record of it
+   * (a task's "live") in step here.
+   */
+  ended?: (summons: SummonsRow) => void | Promise<void>;
 };
 
 /** What an agent's plan includes: devices that watch, and alerts sent to them. */
@@ -148,7 +155,7 @@ export async function finish(
   id: string,
   outcome: "done" | "failed",
   reason?: string,
-): Promise<void> {
+): Promise<boolean> {
   const place = await placeOf(c, key);
   const now = c.now();
   const said = reason === undefined ? "" : cleanReason(reason).trim();
@@ -166,6 +173,8 @@ export async function finish(
   await seen(c, place, now);
   if (ended) c.changes.publish(place.agent);
   await tell(c.hooks?.finished, ended);
+  await tell(c.hooks?.ended, ended);
+  return ended !== null;
 }
 
 /**

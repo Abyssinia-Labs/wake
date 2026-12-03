@@ -3,10 +3,11 @@
 // wanted. Each reads only the subject's live summonses, by index, however
 // long its history; apart from wake.ts so the class stays the rules.
 import { overdue } from "./deadlines";
+import { WakeError } from "./errors";
 import { checkSummons } from "./shape";
 import type { State, Target } from "./store";
 import { end } from "./upkeep";
-import type { WakeContext } from "./wire";
+import { tell, type WakeContext } from "./wire";
 
 export type SummonArgs = {
   agent: string;
@@ -34,6 +35,8 @@ const WAITING: readonly State[] = ["asking", "open"];
 
 export async function summon(c: WakeContext, o: SummonArgs): Promise<string> {
   checkSummons(o);
+  // Revoked for good: nothing it is asked runs, so nothing is made to wait.
+  if (await c.store.isRevoked(o.agent)) throw new WakeError("AGENT_UNAVAILABLE");
   const now = c.now();
   for (const live of await c.store.liveAbout(o.subject, o.agent)) {
     // A claim whose machine went quiet, or an ask nobody took, blocks nothing.
@@ -79,6 +82,7 @@ export async function settle(c: WakeContext, o: SettleArgs): Promise<number> {
     if (moved) {
       ended += 1;
       c.changes.publish(row.agent);
+      await tell(c.hooks?.ended, moved);
     }
   }
   return ended;

@@ -35,6 +35,7 @@ export async function end(
   if (!ended) return null;
   c.changes.publish(row.agent);
   if (row.state === "claimed") await tell(c.hooks?.finished, ended);
+  await tell(c.hooks?.ended, ended);
   return ended;
 }
 

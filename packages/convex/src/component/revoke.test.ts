@@ -93,6 +93,16 @@ describe("a revoked agent", () => {
     ).resolves.toEqual([]);
   });
 
+  test("it can't be summoned", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(api.places.revokeAgent, { agent: "agent-1" });
+    const target = { kind: "ticket", ref: "ACME-1", url: "https://app.example.com/t/1" };
+    const ask = { agent: "agent-1", owner: "ada", askedBy: "ada", subject: "s", kind: "assigned" };
+    await expect(
+      t.mutation(api.summonses.summon, { ...ask, target, prompt: "Read it." }),
+    ).rejects.toThrow("AGENT_UNAVAILABLE");
+  });
+
   test("what waits is dropped and what runs fails, in batches past the first", async () => {
     vi.useFakeTimers();
     const t = convexTest(schema, modules);

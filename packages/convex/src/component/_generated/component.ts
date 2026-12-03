@@ -307,6 +307,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           askerName?: string;
           branch?: string;
           kind: string;
+          onEnded?: string;
           owner: string;
           prompt: string;
           repo?: string;
@@ -419,7 +420,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           outcome: "done" | "failed";
           reason?: string;
         },
-        null,
+        boolean,
         Name
       >;
       pending: FunctionReference<

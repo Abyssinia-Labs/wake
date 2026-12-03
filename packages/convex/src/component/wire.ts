@@ -147,7 +147,12 @@ export const started = mutation({
   },
 });
 
-/** wake:finish: what became of a run this place claimed. */
+/**
+ * wake:finish: what became of a run this place claimed. True when it ended
+ * one; false, never a throw, for another place's summons, one already
+ * ended, or an id that is no summons. (`exposeApi`'s `finish` answers null,
+ * as the spec has it.) A key that opens nothing still throws UNPAIRED.
+ */
 export const finish = mutation({
   args: {
     key: v.string(),
@@ -155,18 +160,18 @@ export const finish = mutation({
     outcome: v.union(v.literal("done"), v.literal("failed")),
     reason: v.optional(v.string()),
   },
-  returns: v.null(),
+  returns: v.boolean(),
   handler: async (ctx, args) => {
     const place = await placeOf(ctx, args.key);
     // Another place's run, or one already finished: nothing of this place's to end.
     const row = await claimedBy(ctx, place, args.id);
-    if (!row) return null;
+    if (!row) return false;
     const now = Date.now();
     // People read the reason in the host, so control characters go.
     const reason = args.reason === undefined ? undefined : cleanReason(args.reason);
     await endSummons(ctx, row, args.outcome, reason, now);
     await seen(ctx, place, now);
-    return null;
+    return true;
   },
 });
 

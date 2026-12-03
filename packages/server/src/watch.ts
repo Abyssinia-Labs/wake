@@ -9,7 +9,7 @@ import { hashSecret, KEY_SHAPE } from "./keys";
 import { ALERT_KINDS, type Inclusion, isPush, isPushToken, type PushShape } from "./shape";
 import type { DeviceRow, Tool } from "./store";
 import { type WatchedPlace, type WatchedSummons, watchedOf, watchedPlaceOf } from "./watched";
-import type { Plan, WakeContext, WatchedAgent } from "./wire";
+import { type Plan, tell, type WakeContext, type WatchedAgent } from "./wire";
 
 /** Newest first, at most this many (the spec's `wake:runs`). */
 const RUNS_LIMIT = 100;
@@ -52,6 +52,7 @@ export async function answerAsk(c: WakeContext, id: string, yes: boolean): Promi
       : { state: "dropped", reason: "The owner said no.", updatedAt: now },
   );
   if (row) c.changes.publish(row.agent);
+  if (row?.state === "dropped") await tell(c.hooks?.ended, row);
 }
 
 export class WatchCalls {

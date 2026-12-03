@@ -29,6 +29,9 @@ that serves wake/v1 over HTTP. What changed in `wakectl` is in
 
 ### Added
 
+- **`hooks.ended` hears every end of a summons.** A finish, `settle`, the owner's no, a deadline,
+  a forgotten place or a revoke: keep your own record of the summons (a task's "live") in step
+  there. `hooks.finished` still hears only claimed runs.
 - **`wake.sweep()`: nothing waits for ever, and old rows are deleted.** Call it from a timer every
   5 to 15 minutes. A claimed run with no word from its machine in 24 hours (7 days while it waits
   on its owner) fails with a reason; an ask nobody answered and an open summons nobody took in 7
@@ -45,6 +48,11 @@ that serves wake/v1 over HTTP. What changed in `wakectl` is in
 
 ### Changed
 
+- **`finish` answers whether it ended a run.** `wake.finish(...)` resolves true when it did, and
+  false, never a throw, for another place's summons, one already ended, or no such summons. The
+  route still answers `204`.
+- **`summon` refuses a revoked agent.** It throws `AGENT_UNAVAILABLE`, rather than make a summons
+  nothing will ever claim.
 - **`summon` refuses a branch Wake would drop.** One that starts with `refs/`, is `HEAD`, or has a
   part that starts with a dot or ends in `.lock` is `INVALID_SUMMONS`, instead of a summons no
   machine ever takes.

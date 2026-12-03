@@ -5,6 +5,9 @@
 // pair, watch and forget routes. docs/spec/wake-v1.md is the protocol these
 // serve.
 import {
+  createFunctionHandle,
+  type FunctionReference,
+  type FunctionVisibility,
   type GenericActionCtx,
   type GenericDataModel,
   type GenericMutationCtx,
@@ -16,9 +19,11 @@ import { v } from "convex/values";
 import type { ComponentApi } from "../component/_generated/component.js";
 import { CODE_TTL_MS, hashSecret, newPairCode, normalizeCode } from "../component/keys.js";
 import { type ALERT_KINDS, APP } from "../component/shape.js";
+import type { EndedSummons } from "../component/views.js";
 
 export { DEFAULT_LIMITS, type Limit, type LimitRoute } from "../component/guards.js";
 export { WEB_PUSH_HOSTS } from "../component/shape.js";
+export { type EndedSummons, endedArgs } from "../component/views.js";
 export {
   type GuardOptions,
   handleForget,
@@ -42,6 +47,14 @@ export type Target = { kind: string; ref: string; url: string };
 export type WakeOptions = {
   /** The app's name in wake/v1: lower case, digits and dashes (`gatherd`). */
   app: string;
+  /**
+   * Your mutation told of every summons that ends, whatever ends it (a
+   * run's finish, `settle`, the owner's no, a deadline, a forgotten place, a
+   * revoked agent), in the same transaction, with `endedArgs`. Keep your
+   * own record of the summons in step with it here. It shouldn't throw: a
+   * throw is logged and the end stands.
+   */
+  onEnded?: FunctionReference<"mutation", FunctionVisibility, EndedSummons>;
 };
 
 function checkApp(app: string): string {
@@ -70,11 +83,13 @@ export function watchLink(domain: string, code: string): string {
 
 export class Wake {
   readonly app: string;
+  private readonly onEnded: WakeOptions["onEnded"];
   constructor(
     readonly component: ComponentApi,
     options: WakeOptions,
   ) {
     this.app = checkApp(options.app);
+    this.onEnded = options.onEnded;
   }
 
   /**
@@ -134,7 +149,12 @@ export class Wake {
       prompt: string;
     },
   ): Promise<string> {
-    return await ctx.runMutation(this.component.summonses.summon, o);
+    // Kept on the summons, so the component can tell you when it ends on its own.
+    const onEnded = this.onEnded ? await createFunctionHandle(this.onEnded) : undefined;
+    return await ctx.runMutation(this.component.summonses.summon, {
+      ...o,
+      ...(onEnded === undefined ? {} : { onEnded }),
+    });
   }
 
   /** The owner's yes or no to a summons someone else made. Check it is the owner first. */
@@ -265,7 +285,11 @@ export function exposeApi(component: ComponentApi, options: WakeOptions) {
         outcome: v.union(v.literal("done"), v.literal("failed")),
         reason: v.optional(v.string()),
       },
-      handler: async (ctx, args) => await ctx.runMutation(component.wire.finish, args),
+      // The spec's answer is null; the component's says whether it ended one.
+      handler: async (ctx, args) => {
+        await ctx.runMutation(component.wire.finish, args);
+        return null;
+      },
     }),
     waiting: mutationGeneric({
       args: { key: v.string(), id: v.string(), waiting: v.boolean() },

@@ -54,6 +54,11 @@ describe("a place's last sight", () => {
     vi.setSystemTime(1_800_000_400_000);
     await t.mutation(api.wire.waiting, { key, id, waiting: false });
     expect((await place())?.lastSeenAt).toBe(1_800_000_400_000);
+    // finish says whether it ended anything: never throws for another's.
+    const finish = { key, id, outcome: "done" as const };
+    expect(await t.mutation(api.wire.finish, { ...finish, id: "nope" })).toBe(false);
+    expect(await t.mutation(api.wire.finish, finish)).toBe(true);
+    expect(await t.mutation(api.wire.finish, finish)).toBe(false);
   });
 });
 

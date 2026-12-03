@@ -177,6 +177,8 @@ export default defineSchema({
      * stale and stops, so a summons has one chain however often it changes.
      */
     dueAt: v.optional(v.number()),
+    /** The host's `onEnded` mutation, a function handle, told when this summons ends. */
+    onEnded: v.optional(v.string()),
   })
     .index("by_subject_agent", ["subject", "agent", "state"])
     .index("by_subject_state", ["subject", "state", "agent"])

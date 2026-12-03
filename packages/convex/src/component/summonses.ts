@@ -2,7 +2,7 @@
 // one when a person asks, let the owner answer one someone else made, and
 // settle the waiting ones that stop being wanted. The host decides what
 // asks (an assignment, a mention); the component keeps the rules.
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api.js";
 import type { Doc, Id } from "./_generated/dataModel.js";
 import {
@@ -14,6 +14,7 @@ import {
 } from "./_generated/server.js";
 import { ASK_MS, deadlineOf, endingOf, OPEN_MS } from "./deadlines.js";
 import { endSummons } from "./ends.js";
+import { isRevoked } from "./revoke.js";
 import { target } from "./schema.js";
 import { checkSummons } from "./shape.js";
 import { scheduleDue } from "./upkeep.js";
@@ -78,10 +79,14 @@ export const summon = mutation({
     repo: v.optional(v.string()),
     branch: v.optional(v.string()),
     prompt: v.string(),
+    /** The host's `onEnded` mutation as a function handle (the client's `onEnded` option). */
+    onEnded: v.optional(v.string()),
   },
   returns: v.string(),
   handler: async (ctx, args) => {
     checkSummons(args);
+    // Revoked for good: nothing it is asked runs, so nothing is made to wait.
+    if (await isRevoked(ctx, args.agent)) throw new ConvexError("AGENT_UNAVAILABLE");
     const now = Date.now();
     let [live] = await liveFor(ctx, args.subject, args.agent);
     const deadline = live ? deadlineOf(live) : null;
@@ -97,6 +102,10 @@ export const summon = mutation({
       // every `wake:pending` that reads the row), unless it is the owner's
       // yes a waiting one needed.
       if (live.state === "asking" && args.askedBy === live.owner) await open(ctx, live._id, now);
+      // A summons made before the host gave `onEnded` takes it now, once.
+      if (args.onEnded !== undefined && live.onEnded !== args.onEnded) {
+        await ctx.db.patch(live._id, { onEnded: args.onEnded });
+      }
       return live._id;
     }
     const { prompt, ...row } = args;

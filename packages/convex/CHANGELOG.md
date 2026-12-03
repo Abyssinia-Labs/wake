@@ -32,6 +32,12 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
 
 ### Changed
 
+- **`wire.finish` answers whether it ended a run.** True when it did; false, never a throw, for
+  another place's summons, one already ended, or no such summons. `exposeApi`'s `finish` still
+  answers `null`, as the spec has it; only a host calling `components.wake.wire.finish` itself
+  sees the boolean.
+- **`summon` refuses a revoked agent.** It throws `AGENT_UNAVAILABLE`, rather than make a summons
+  nothing will ever claim.
 - **`summon` refuses a branch Wake would drop.** One that starts with `refs/`, is `HEAD`, or has a
   part that starts with a dot or ends in `.lock` is `INVALID_SUMMONS: branch`, instead of a
   summons no machine ever takes.
@@ -72,6 +78,17 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
 
 ### Added
 
+- **`onEnded` tells you when a summons ends.** Pass `onEnded: internal.tasks.onWakeEnded` to
+  `new Wake(...)`: your mutation, with `endedArgs`, runs in the same transaction whenever a
+  summons ends, whatever ended it (a run's finish, `settle`, the owner's no, a deadline, a
+  forgotten place, a revoked agent), so your own record of it (a task's "live") moves with it.
+  A throw in it is logged and the end stands. Summonses made before you pass it take it the next
+  time they are asked about.
+- **`registerRoutes` takes `devices: false`.** An app that makes no watch codes leaves
+  `POST /wake/v1/watch` unmounted, so it answers 404 and `wakectl check` passes without the watch
+  calls.
+- **`handlePair`, `handleWatch` and `handleForget` are exported.** Mount only the routes you want
+  on your own router, instead of copying them off a scratch one.
 - **`migrate`: run it once after upgrading from 0.4.** `wake.migrate(ctx)` moves old prompts off
   their rows, so `forOwner` stays under Convex's read limit, and gives rows made before this
   release their deadlines and deletions, a page of 100 at a time through the scheduler. It
@@ -93,14 +110,6 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
   re-run. A place's `lastSeenAt` moves at most every five minutes and a device's every minute,
   for the same reason.
 - **Discovery's `httpBase` loses a trailing slash.** Wake's routes were `//wake/v1/pair`.
-
-### Added
-
-- **`registerRoutes` takes `devices: false`.** An app that makes no watch codes leaves
-  `POST /wake/v1/watch` unmounted, so it answers 404 and `wakectl check` passes without the watch
-  calls.
-- **`handlePair`, `handleWatch` and `handleForget` are exported.** Mount only the routes you want
-  on your own router, instead of copying them off a scratch one.
 
 ## 0.4.0 — 2026-10-24
 

@@ -251,7 +251,11 @@ export class Wake {
   started(key: string, id: string, run: RunReport): Promise<void> {
     return started(this.context, key, id, run);
   }
-  finish(key: string, id: string, outcome: "done" | "failed", reason?: string): Promise<void> {
+  /**
+   * True when it ended this place's run; false, never a throw, for another
+   * place's summons, one already ended, or no such summons.
+   */
+  finish(key: string, id: string, outcome: "done" | "failed", reason?: string): Promise<boolean> {
     return finish(this.context, key, id, outcome, reason);
   }
   waiting(key: string, id: string, waits: boolean): Promise<void> {

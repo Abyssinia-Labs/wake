@@ -1,10 +1,12 @@
 // How a summons ends, whoever ends it: its run's finish, the host's settle,
 // the owner's no, a revoked agent, a forgotten place, or a deadline. One
 // place for it, so every ending does the same upkeep.
+import type { FunctionHandle } from "convex/server";
 import type { Doc } from "./_generated/dataModel.js";
 import type { MutationCtx } from "./_generated/server.js";
 import { ENDED_KEEP_MS } from "./deadlines.js";
 import { dropAt } from "./upkeep.js";
+import type { EndedSummons } from "./views.js";
 
 export type Ended = "done" | "failed" | "dropped";
 
@@ -43,4 +45,32 @@ export async function endSummons(
   if (row.state !== "claimed" || row.prompt !== undefined) await takePrompt(ctx, row);
   // Kept for the host's lists a while, then deleted (deadlines.ts).
   await dropAt(ctx, "summonses", row._id, dropAtTime);
+  await tellHost(ctx, row, state, reason);
+}
+
+/**
+ * The host's `onEnded`, in the same transaction, for every end: its own
+ * record of the summons (a task's "live") moves with ours. A host mutation
+ * that throws changes nothing of its own and is logged; the end stands.
+ */
+async function tellHost(
+  ctx: MutationCtx,
+  row: Doc<"summonses">,
+  state: Ended,
+  reason: string | undefined,
+): Promise<void> {
+  if (row.onEnded === undefined) return;
+  const handle = row.onEnded as FunctionHandle<"mutation", EndedSummons, unknown>;
+  const ended: EndedSummons = {
+    id: row._id,
+    subject: row.subject,
+    agent: row.agent,
+    state,
+    ...(reason ? { reason: reason.slice(0, 300) } : {}),
+  };
+  try {
+    await ctx.runMutation(handle, ended);
+  } catch (error) {
+    console.error(`wake: the host's onEnded failed for ${row._id}:`, error);
+  }
 }

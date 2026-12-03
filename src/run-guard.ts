@@ -8,11 +8,13 @@ import { dirname, join, relative } from "node:path";
 import { readSignIn } from "./claude-user";
 import type { PairedApp } from "./config";
 import type { AgentTool } from "./contract";
-import { type Exec, git } from "./exec";
+import type { Exec } from "./exec";
+import { messageOf } from "./log";
 import { mcpOwner } from "./mcp-owner";
 import { readDenials, TOOLCHAINS } from "./read-fence";
 import { configHash, findFence, writeFence } from "./run-fence";
 import { pushArgs } from "./run-tools";
+import { gitDirsOf, pointersHold } from "./worktree-pointers";
 
 export type Guarded = {
   readDenials: string[];
@@ -34,7 +36,7 @@ export type GuardInput = {
   app: PairedApp;
   cwd: string;
   /** The run's repository, when it has one: a room has none. */
-  repo?: { name: string; branch: string; defaultBranch: string };
+  repo?: { name: string; branch: string; defaultBranch: string; clone: string };
 };
 
 export type Guard = (o: GuardInput) => Promise<Guarded>;
@@ -74,21 +76,25 @@ async function linkedTools(home: string): Promise<string[]> {
   return found;
 }
 
-export function realGuard(run: Exec, fences: string, home: string = userInfo().homedir): Guard {
+export function realGuard(fences: string, home: string = userInfo().homedir): Guard {
   return async (o) => {
     const owner = await mcpOwner(o.tool, o.app.mcpServer ?? o.app.app, o.app.domain);
     const cwd = await real(o.cwd);
     const keep = [cwd, ...TOOLCHAINS.map((one) => join(home, one)), ...(await linkedTools(home))];
     const writeDenials: string[] = [];
     if (o.repo) {
-      const gitDir = await git(run, ["rev-parse", "--path-format=absolute", "--git-dir"], cwd);
-      const commonDir = await real(
-        await git(run, ["rev-parse", "--path-format=absolute", "--git-common-dir"], cwd),
-      );
+      // From the clone's side, never the worktree's own files (worktree-pointers.ts).
+      const { gitDir, commonDir } = await gitDirsOf(o.repo.clone, cwd);
       keep.push(commonDir);
+      const others = (await readdir(join(commonDir, "worktrees")).catch(() => [] as string[]))
+        .map((name) => join(commonDir, "worktrees", name))
+        .filter((one) => one !== gitDir);
       writeDenials.push(
+        // What Wake's own git and the person's obey, and the default branch.
         ...[
           "config",
+          "config.worktree",
+          "HEAD",
           "hooks",
           "modules",
           "info",
@@ -96,7 +102,13 @@ export function realGuard(run: Exec, fences: string, home: string = userInfo().h
           "shallow",
           `refs/heads/${o.repo.defaultBranch}`,
         ].map((part) => join(commonDir, part)),
+        // The pointers that say which git folder is this worktree's (the PR 68 review, round 2).
+        join(cwd, ".git"),
+        join(gitDir, "commondir"),
+        join(gitDir, "gitdir"),
         join(gitDir, "config.worktree"),
+        // Every other worktree's git folder.
+        ...others,
       );
       const where = { cwd, gitDir, commonDir };
       await writeFence(fences, {
@@ -129,6 +141,11 @@ export function realGuard(run: Exec, fences: string, home: string = userInfo().h
 export async function pushAfterRun(run: Exec, fences: string, cwd: string): Promise<string | null> {
   const record = await findFence(fences, cwd);
   if (!record) return null;
+  try {
+    await pointersHold(record);
+  } catch (error) {
+    return messageOf(error);
+  }
   if ((await configHash(record)) !== record.configHash) {
     return "the repository's git settings changed during the run, so Wake didn't push it";
   }

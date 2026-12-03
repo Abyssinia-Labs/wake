@@ -6,8 +6,10 @@ import { constants, fstatSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { join } from "node:path";
+import { messageOf } from "../log";
 import { configHash, type FenceRecord, fenceDir, findFence } from "../run-fence";
 import { fetchArgs, ghCall, pushArgs, Refused } from "../run-tools";
+import { pointersHold } from "../worktree-pointers";
 
 const MAX_BODY = 64 * 1024;
 
@@ -48,6 +50,11 @@ export function cleanEnv(
 }
 
 async function unchanged(r: FenceRecord): Promise<void> {
+  try {
+    await pointersHold(r);
+  } catch (error) {
+    throw new Refused(messageOf(error));
+  }
   if ((await configHash(r)) !== r.configHash) {
     throw new Refused(
       "The repository's git settings changed during the run, so Wake won't push or fetch with your sign-in. Look at .git/config in the clone.",

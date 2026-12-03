@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Claim, Outcome, Summons } from "./contract";
 import { PRIVATE_FAILURE, Shareable } from "./errors";
-import { type Place, Scheduler, type SchedulerOptions } from "./scheduler";
+import { dailyLedger, type Place, Scheduler, type SchedulerOptions } from "./scheduler";
 
 const s = (id: string, at: number): Summons => ({
   id,
@@ -192,4 +192,14 @@ test("the day's count outlives a restart", async () => {
   again.offer(later, [s("b2", 2)]);
   await settle();
   expect(later.claims).toEqual([]);
+});
+
+// The PR 68 review, round 2: a count that couldn't be kept was swallowed.
+test("a day's count that can't be kept is said, once", () => {
+  const said: string[] = [];
+  const ledger = dailyLedger("/nonexistent-folder/daily.json", (line) => said.push(line));
+  ledger.save({ a: [1] });
+  ledger.save({ a: [1, 2] });
+  expect(said).toHaveLength(1);
+  expect(said[0]).toContain("Could not keep the day's run count");
 });

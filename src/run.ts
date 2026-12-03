@@ -67,7 +67,7 @@ export type RunDeps = {
 
 export const realDeps = (exec: Exec, fences: string = paths().fences): RunDeps => ({
   exec,
-  guard: realGuard(exec, fences),
+  guard: realGuard(fences),
   pushAfter: (cwd) => pushAfterRun(exec, fences, cwd),
   herdrUp: () => herdrRunning(exec),
   claude: async (run, how) => {
@@ -176,6 +176,7 @@ async function runOne(
   if (o.signal?.aborted) return { id: summons.id, outcome: "failed", reason: STOPPED };
   let cwd: string;
   let defaultBranch: string | undefined;
+  let clone = "";
   const tool = toolOf(app) ?? "claude";
 
   if (summons.repo && summons.branch) {
@@ -186,8 +187,8 @@ async function runOne(
         reason: `This machine hasn't approved ${summons.repo.toLowerCase()} for ${app.domain}. To let runs work there: ${approveLine(app.domain, summons.repo)}`,
       };
     }
-    const clone = await findClone(o.deps.exec, summons.repo, o.config.roots);
-    if (!clone) {
+    const found = await findClone(o.deps.exec, summons.repo, o.config.roots);
+    if (!found) {
       return {
         id: summons.id,
         outcome: "failed",
@@ -195,6 +196,7 @@ async function runOne(
         reason: `No clone of ${summons.repo} in the folders Wake looks in (wakectl status).`,
       };
     }
+    clone = found;
     await checkClone(o.deps.exec, clone, o.paths.clones);
     const prepared = await prepareWorktree(o.deps.exec, {
       clone,
@@ -230,7 +232,7 @@ async function runOne(
     app,
     cwd,
     ...(summons.repo && summons.branch && defaultBranch
-      ? { repo: { name: summons.repo, branch: summons.branch, defaultBranch } }
+      ? { repo: { name: summons.repo, branch: summons.branch, defaultBranch, clone } }
       : {}),
   })) ?? { readDenials: [], writeDenials: [], mcpRefused: false };
   if (guarded.mcpRefused) {

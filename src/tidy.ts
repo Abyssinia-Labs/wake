@@ -11,7 +11,10 @@ import { untrustCodexFolder } from "./codex-trust";
 import type { Paths } from "./config";
 import { type Exec, git, gitOk } from "./exec";
 import type { RunRecord } from "./history";
+import { messageOf } from "./log";
 import { forgetWorktree, madeWorktrees } from "./made";
+import { findFence } from "./run-fence";
+import { cloneOf, type GitDirs, gitDirsOf, pointersHold } from "./worktree-pointers";
 
 /** A merged branch's worktree goes a day after its last run; a pushed one, a week. */
 export const MERGED_HOURS = 24;
@@ -30,6 +33,8 @@ export type TidyDeps = {
   herdrOpen: (run: RunRecord) => Promise<boolean>;
   /** Each clone's git settings that can run a command, as Wake first saw them (clone-guard.ts). */
   clones?: string;
+  /** The runs' records, which say each worktree's git folders (run-fence.ts). */
+  fences?: string;
 };
 
 /** The latest run in a folder, and when it last did anything. */
@@ -80,6 +85,41 @@ async function merged(
   }
 }
 
+const SAFE = [
+  "-c",
+  "core.hooksPath=/dev/null",
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  "protocol.ext.allow=never",
+];
+
+/**
+ * The worktree's git folders, as its clone knows them, once the clone's
+ * settings are checked; or why tidy leaves it. The clone is the fence
+ * record's, or the folder a Claude Code worktree sits in.
+ */
+async function trustedDirs(path: string, deps: TidyDeps): Promise<GitDirs | string> {
+  try {
+    const record = deps.fences ? await findFence(deps.fences, path) : null;
+    let dirs: GitDirs;
+    if (record) {
+      await pointersHold(record);
+      dirs = record;
+    } else {
+      const clone = path.match(/^(.+)\/\.claude\/worktrees\/[^/]+$/)?.[1];
+      if (!clone) return "Wake has no record of its clone";
+      dirs = await gitDirsOf(clone, path);
+    }
+    if (deps.clones) {
+      await checkClone(deps.exec, cloneOf(dirs.commonDir), deps.clones, dirs.gitDir);
+    }
+    return dirs;
+  } catch (error) {
+    return messageOf(error);
+  }
+}
+
 /** What becomes of one worktree, and why. */
 async function judge(
   path: string,
@@ -94,22 +134,22 @@ async function judge(
   const last = lastIn(history, path);
   if (last?.herdr && (await deps.herdrOpen(last)))
     return { remove: false, why: "its herdr tab is open" };
-  // Outside every sandbox: no fsmonitor the clone's config names (the PR 68 review).
-  if ((await git(run, ["-c", "core.fsmonitor=false", "status", "--porcelain"], path)) !== "") {
+  // Outside every sandbox, so only in git folders the clone vouches for, in
+  // a clone whose settings are as Wake first saw them (the PR 68 review).
+  const dirs = await trustedDirs(path, deps);
+  if (typeof dirs === "string") return { remove: false, why: dirs };
+  const status = await git(
+    run,
+    [...SAFE, "--git-dir", dirs.gitDir, "--work-tree", path, "status", "--porcelain"],
+    path,
+  );
+  if (status !== "") {
     return { remove: false, why: "it has uncommitted changes" };
   }
   const branch = await git(run, ["rev-parse", "--abbrev-ref", "HEAD"], path);
   const repo = dirname(
     await git(run, ["rev-parse", "--path-format=absolute", "--git-common-dir"], path),
   );
-  // A clone whose settings gained one that runs a command gets no git from Wake.
-  if (deps.clones) {
-    try {
-      await checkClone(run, repo, deps.clones);
-    } catch {
-      return { remove: false, why: "its clone's git settings changed since Wake last ran there" };
-    }
-  }
   // Once a tidy per clone: what the remote has now, without asking for a password.
   if (!fetched.has(repo)) {
     await run(

@@ -18,7 +18,9 @@ export async function hook(kind: string | undefined): Promise<void> {
   try {
     input = JSON.parse(await Bun.stdin.text());
   } catch {
-    // Not a tool call: nothing to refuse.
+    // A call it can't read is refused, never let by (the PR 68 review, round 2).
+    process.stderr.write("Wake couldn't read this tool call, so it isn't run.\n");
+    process.exit(2);
   }
   const command = commandOf(input);
   const why = command === null ? null : refuseRunLine(command);
@@ -28,12 +30,16 @@ export async function hook(kind: string | undefined): Promise<void> {
   }
 }
 
-/** The hook's command line: this Wake, by its own path, with no bunfig or .env from the worktree. */
-export function hookCommand(exe: string = process.execPath, main: string = Bun.main): string {
-  const quote = (v: string): string => `'${v.replaceAll("'", "'\\''")}'`;
+export type HookCommand = { command: string; args: string[] };
+
+/**
+ * The hook as a program and its arguments, so no shell reads it: this Wake,
+ * by its own path, with no bunfig or .env from the worktree.
+ */
+export function hookCommand(exe: string = process.execPath, main: string = Bun.main): HookCommand {
   // A compiled wakectl is its own program; otherwise Bun runs this file.
   const compiled = main.startsWith("/$bunfs/") || main.startsWith("B:/~BUN/");
   return compiled
-    ? `${quote(exe)} hook bash`
-    : `${quote(exe)} --config=/dev/null --no-env-file ${quote(main)} hook bash`;
+    ? { command: exe, args: ["hook", "bash"] }
+    : { command: exe, args: ["--config=/dev/null", "--no-env-file", main, "hook", "bash"] };
 }

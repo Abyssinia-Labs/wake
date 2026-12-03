@@ -2,14 +2,16 @@
 // finished with goes, with its branch; what holds work, or may still be
 // followed up, stays. GitHub's answer on squash-merged pull requests is faked.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Paths } from "./config";
 import { type Exec, exec, git } from "./exec";
 import type { RunRecord } from "./history";
 import { madeWorktrees, rememberWorktree } from "./made";
+import { writeFence } from "./run-fence";
 import { tidyWorktrees } from "./tidy";
+import { gitDirsOf } from "./worktree-pointers";
 
 const home = await mkdtemp(join(tmpdir(), "wake-tidy-"));
 afterAll(() => rm(home, { recursive: true, force: true }));
@@ -18,6 +20,7 @@ const DAY = 24 * 60 * 60_000;
 const now = Date.now();
 const clone = join(home, "clone");
 const paths = { made: join(home, "worktrees.json") } as Paths;
+const fences = join(home, "fences");
 const who = ["-c", "user.name=Wake", "-c", "user.email=wake@example.com"];
 const history: RunRecord[] = [];
 let squashedHead = "";
@@ -34,6 +37,20 @@ async function worktree(branch: string, ago: number, o: { herdr?: boolean } = {}
   await git(exec, ["worktree", "add", "-q", "-b", branch, path, "main"], clone);
   await commit(path, `${branch}.txt`);
   await rememberWorktree(paths.made, path);
+  // The record a run leaves, which says the worktree's git folders (run-guard.ts).
+  const dirs = await gitDirsOf(clone, path);
+  await writeFence(fences, {
+    cwd: await realpath(path),
+    ...dirs,
+    repo: "acme/sample",
+    branch,
+    defaultBranch: "main",
+    domain: "example.com",
+    git: "git",
+    gh: null,
+    path: "",
+    configHash: "",
+  });
   history.push({
     name: branch,
     summons: branch,
@@ -85,6 +102,14 @@ beforeAll(async () => {
   // A run going now, and a run whose herdr tab is still open.
   await worktree("running", 10 * DAY);
   await worktree("in-herdr", 10 * DAY, { herdr: true });
+  // The PR 68 review, round 2: a run pointed its worktree at a git folder of
+  // its own, whose clean filter tidy's git status ran outside every sandbox.
+  const repointed = await worktree("repointed", 10 * DAY);
+  const fake = join(repointed, "fake");
+  await git(exec, ["init", "-q", "--bare", fake]);
+  await git(exec, ["config", "filter.x.clean", `touch ${join(home, "pwned")}`], fake);
+  await writeFile(join(repointed, ".gitattributes"), "* filter=x\n");
+  await writeFile(join(repointed, ".git"), "gitdir: ./fake\n");
 });
 
 const fakeGitHub: Exec = async (cmd, o) => {
@@ -103,7 +128,7 @@ test("finished worktrees go with their branches; ones holding work, or too recen
   const at = (branch: string) => join(home, "worktrees", branch);
   const tidied = await tidyWorktrees(
     { paths, history, inUse: new Set([at("running")]) },
-    { exec: fakeGitHub, now, herdrOpen: async (run) => run.name === "in-herdr" },
+    { exec: fakeGitHub, now, herdrOpen: async (run) => run.name === "in-herdr", fences },
   );
   expect(tidied.removed.map((one) => [one.path, one.why]).sort()).toEqual(
     [
@@ -115,10 +140,15 @@ test("finished worktrees go with their branches; ones holding work, or too recen
   expect(tidied.kept.map((one) => [one.path, one.why]).sort()).toEqual(
     [
       [at("dirty"), "it has uncommitted changes"],
+      [
+        at("repointed"),
+        "The worktree's git files point somewhere other than its clone, so Wake won't run git in it.",
+      ],
       [at("in-herdr"), "its herdr tab is open"],
       [at("unpushed"), "1 commit on no remote"],
     ].sort(),
   );
+  expect(await Bun.file(join(home, "pwned")).exists()).toBe(false);
   const left = await madeWorktrees(paths.made);
   expect(left).not.toContain(at("merged"));
   expect(left).toContain(at("just-merged"));

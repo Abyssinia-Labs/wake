@@ -98,7 +98,7 @@ export async function listen(): Promise<void> {
     // The config is read again every half minute (reconcile).
     maxRuns: () => config.maxRuns,
     perAppPerDay: () => config.runsPerAppPerDay,
-    ledger: dailyLedger(p.daily),
+    ledger: dailyLedger(p.daily, note),
     isPaused: () => existsSync(p.paused),
     note,
     work: async (place, summons, run) => {
@@ -296,6 +296,7 @@ export async function listen(): Promise<void> {
         now: Date.now(),
         herdrOpen: (run) => agentOpen(exec, agentName(run.ref, run.sessionId)),
         clones: p.clones,
+        fences: p.fences,
       },
     );
     for (const { path, why } of done.removed) note(`Removed the worktree ${path}: ${why}.`);

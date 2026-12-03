@@ -12,18 +12,38 @@ import type { Exec } from "./exec";
 
 /** Settings that make git run a program, or reach somewhere else, when it fetches, logs or diffs. */
 const RISKY =
-  /^(core\.(sshcommand|hookspath|fsmonitor|askpass|gitproxy|pager|editor)|credential\..*|remote\..*\.(uploadpack|receivepack|proxy)|url\..*\.(insteadof|pushinsteadof)|protocol\..*|include\.path|includeif\..*|filter\..*|diff\..*\.(command|textconv)|merge\..*\.driver|gpg\..*|sequence\.editor|pager\..*|alias\..*)$/i;
+  /^(core\.(sshcommand|hookspath|fsmonitor|askpass|gitproxy|pager|editor|alternaterefscommand|attributesfile|worktree)|credential\..*|remote\..*\.(uploadpack|receivepack|proxy|vcs)|url\..*\.(insteadof|pushinsteadof)|protocol\..*|include\.path|includeif\..*|filter\..*|diff\.external|diff\..*\.(command|textconv)|merge\..*\.driver|gpg\..*|sequence\.editor|pager\..*|alias\..*)$/i;
 
-/** The clone's own settings (not the person's global ones) that can run a command, as `key=value`. */
-export async function riskySettings(run: Exec, clone: string): Promise<string[]> {
-  const listed = await run(["git", "config", "--local", "--null", "--list"], { cwd: clone });
+/**
+ * The clone's own settings (not the person's global ones) that can run a
+ * command, as `key=value`: its config, its config.worktree and every file
+ * either includes, which `git config --local` alone missed (the PR 68
+ * review, round 2). With `gitDir`, a worktree's own config.worktree too.
+ */
+export async function riskySettings(run: Exec, clone: string, gitDir?: string): Promise<string[]> {
+  const listed = await run(
+    [
+      "git",
+      ...(gitDir ? ["--git-dir", gitDir] : []),
+      "config",
+      "--list",
+      "--show-scope",
+      "--includes",
+      "--null",
+    ],
+    { cwd: clone },
+  );
   if (listed.code !== 0) return [];
-  return listed.stdout
-    .split("\0")
-    .filter((entry) => entry !== "")
-    .map((entry) => entry.replace("\n", "="))
-    .filter((entry) => RISKY.test(entry.split("=")[0] ?? ""))
-    .sort();
+  const parts = listed.stdout.split("\0");
+  const found: string[] = [];
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const scope = parts[i] ?? "";
+    const entry = (parts[i + 1] ?? "").replace("\n", "=");
+    // The person's own (system, global) are theirs; a command line's are Wake's.
+    if (scope !== "local" && scope !== "worktree") continue;
+    if (RISKY.test(entry.split("=")[0] ?? "")) found.push(entry);
+  }
+  return [...new Set(found)].sort();
 }
 
 async function known(file: string): Promise<Record<string, string[]>> {
@@ -36,8 +56,13 @@ async function known(file: string): Promise<Record<string, string[]>> {
 }
 
 /** Refuses a clone whose risky settings changed since Wake first saw it; remembers a new one's. */
-export async function checkClone(run: Exec, clone: string, file: string): Promise<void> {
-  const now = await riskySettings(run, clone);
+export async function checkClone(
+  run: Exec,
+  clone: string,
+  file: string,
+  gitDir?: string,
+): Promise<void> {
+  const now = await riskySettings(run, clone, gitDir);
   const all = await known(file);
   const before = all[clone];
   if (!Array.isArray(before)) {

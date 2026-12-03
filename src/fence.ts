@@ -14,7 +14,7 @@
 // let a pattern through that ran code or posted a secret (the review, C3).
 // The deny list is a guardrail, not a wall; branch protection is the wall.
 import type { ClaudeRun } from "./claude";
-import { hookCommand } from "./commands/hook";
+import { type HookCommand, hookCommand } from "./commands/hook";
 
 /** The person's other credentials: never read by a run, by any tool. */
 export const SECRETS = [
@@ -119,7 +119,7 @@ export function claudeDenied(
 /** The whole of a run's settings: permissions and the sandbox. */
 export function claudeSettings(
   o: ClaudeRun,
-  hook: string = hookCommand(),
+  hook: HookCommand = hookCommand(),
 ): Record<string, unknown> {
   return {
     // How the person signs in, and nothing else of theirs (claude-user.ts).
@@ -127,7 +127,9 @@ export function claudeSettings(
     // Every shell line passes Wake's check first: a run tool's line runs
     // outside the sandbox, shell and all (run-line.ts; the PR 68 review).
     hooks: {
-      PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: hook, timeout: 10 }] }],
+      PreToolUse: [
+        { matcher: "Bash", hooks: [{ type: "command", ...hook, onFailure: "block", timeout: 10 }] },
+      ],
     },
     permissions: {
       defaultMode: o.permissionMode ?? "acceptEdits",

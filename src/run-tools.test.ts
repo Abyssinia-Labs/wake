@@ -49,14 +49,13 @@ beforeAll(async () => {
   }));
   fences = join(dir, "fences");
   await realGuard(
-    exec,
     fences,
     join(dir, "home"),
   )({
     tool: "claude",
     app,
     cwd,
-    repo: { name: "acme/widgets", branch: "gat-9-x", defaultBranch: "main" },
+    repo: { name: "acme/widgets", branch: "gat-9-x", defaultBranch: "main", clone },
   });
 });
 
@@ -211,14 +210,13 @@ describe("wakectl gh", () => {
 describe("the clone's git folder", () => {
   test("is not the run's to write", async () => {
     const guarded = await realGuard(
-      exec,
       fences,
       join(dir, "home"),
     )({
       tool: "codex",
       app,
       cwd,
-      repo: { name: "acme/widgets", branch: "gat-9-x", defaultBranch: "main" },
+      repo: { name: "acme/widgets", branch: "gat-9-x", defaultBranch: "main", clone },
     });
     const common = await realpath(join(clone, ".git"));
     expect(guarded.writeDenials).toEqual(
@@ -253,5 +251,75 @@ describe("the clone's git folder", () => {
       await git(exec, ["config", "--unset", "remote.origin.uploadpack"], clone);
     }
     await checkClone(exec, clone, seen);
+  });
+
+  // The PR 68 review, round 2: --local missed config.worktree and included files.
+  test("a setting planted in config.worktree or an included file stops it too", async () => {
+    const { checkClone } = await import("./clone-guard");
+    const seen = join(dir, "clones-2.json");
+    await checkClone(exec, clone, seen);
+    const common = await realpath(join(clone, ".git"));
+    await git(exec, ["config", "extensions.worktreeConfig", "true"], clone);
+    await writeFile(join(common, "config.worktree"), "[core]\n\tsshCommand = touch /tmp/pwn\n");
+    try {
+      await expect(checkClone(exec, clone, seen)).rejects.toThrow("core.sshcommand");
+    } finally {
+      await rm(join(common, "config.worktree"), { force: true });
+    }
+    await writeFile(join(dir, "inc.cfg"), "[diff]\n\texternal = touch /tmp/pwn\n");
+    await git(exec, ["config", "include.path", join(dir, "inc.cfg")], clone);
+    try {
+      await expect(
+        checkClone(exec, join(dir, "clone"), join(dir, "clones-3.json")),
+      ).resolves.toBeUndefined();
+      await expect(checkClone(exec, clone, seen)).rejects.toThrow("diff.external");
+    } finally {
+      await git(exec, ["config", "--unset", "include.path"], clone);
+      await git(exec, ["config", "--unset", "extensions.worktreeConfig"], clone);
+    }
+  });
+});
+
+// The PR 68 review, round 2 (critical): a run wrote <worktree>/.git to point
+// at a git folder of its own, whose config's sshCommand Wake's push then ran.
+describe("the worktree's git pointers", () => {
+  test("a worktree repointed at a folder the run wrote is refused, by the guard and by push", async () => {
+    const { gitDirsOf } = await import("./worktree-pointers");
+    const fake = join(cwd, "fake");
+    await git(exec, ["init", "--quiet", "--bare", fake]);
+    await git(exec, ["config", "core.sshCommand", `touch ${join(dir, "pwned")}`], fake);
+    const saved = await Bun.file(join(cwd, ".git")).text();
+    await writeFile(join(cwd, ".git"), "gitdir: ./fake\n");
+    try {
+      await expect(gitDirsOf(clone, cwd)).rejects.toThrow("point somewhere other");
+      await expect(
+        realGuard(
+          fences,
+          join(dir, "home"),
+        )({
+          tool: "claude",
+          app,
+          cwd,
+          repo: { name: "acme/widgets", branch: "gat-9-x", defaultBranch: "main", clone },
+        }),
+      ).rejects.toThrow("point somewhere other");
+      expect(await pushAfterRun(exec, fences, cwd)).toContain("point somewhere other");
+    } finally {
+      await writeFile(join(cwd, ".git"), saved);
+      await rm(fake, { recursive: true, force: true });
+    }
+    expect(await Bun.file(join(dir, "pwned")).exists()).toBe(false);
+  });
+
+  test("a git folder whose commondir the run rewrote is refused", async () => {
+    const { gitDirsOf } = await import("./worktree-pointers");
+    const { gitDir } = await gitDirsOf(clone, cwd);
+    const saved = await Bun.file(join(gitDir, "commondir")).text();
+    await writeFile(join(gitDir, "commondir"), `${join(cwd, "elsewhere")}\n`);
+    try {
+      await expect(gitDirsOf(clone, cwd)).rejects.toThrow("point somewhere other");
+    } finally {
+      await writeFile(join(gitDir, "commondir"), saved);
+    }
   });
 });

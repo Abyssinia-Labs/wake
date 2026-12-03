@@ -41,6 +41,10 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
   could write the clone's whole `.git` folder, which Wake's own git and yours obey.
 - **Each shell line of a Claude Code run that starts a run tool is checked first.** A `$(…)`, a
   redirection, a pipe or a `VAR=value` beside `wakectl` ran outside the sandbox with it.
+- **Wake runs git in a run's worktree only through the git folders its clone vouches for.** A
+  run that pointed its worktree's `.git` at a folder of its own had Wake's push and tidy obey
+  that folder's settings.
+- **The check on each shell line blocks when it can't run.** It used to let a line by.
 - **An app can't take another app's name.** Pairing refuses a name another domain is paired
   under, and a run is denied an MCP server of its app's name that points at another host, or
   that is a program on this machine.

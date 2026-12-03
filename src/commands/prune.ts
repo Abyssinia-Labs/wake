@@ -63,6 +63,7 @@ export async function prune(days: number): Promise<void> {
       now: Date.now(),
       herdrOpen: (run) => agentOpen(exec, agentName(run.ref, run.sessionId)),
       clones: paths().clones,
+      fences: paths().fences,
     },
   );
   for (const { path, why } of tidied.removed)

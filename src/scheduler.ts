@@ -217,7 +217,11 @@ export class Scheduler {
 }
 
 /** The day's count in a file of Wake's own, written whole each time. */
-export function dailyLedger(file: string): NonNullable<SchedulerOptions["ledger"]> {
+export function dailyLedger(
+  file: string,
+  note: (line: string) => void = () => {},
+): NonNullable<SchedulerOptions["ledger"]> {
+  let failing = false;
   return {
     load: () => {
       try {
@@ -230,8 +234,11 @@ export function dailyLedger(file: string): NonNullable<SchedulerOptions["ledger"
     save: (day) => {
       try {
         writeFileSync(file, JSON.stringify(day), { mode: 0o600 });
-      } catch {
-        // A count not kept only means a restart forgets it, as before.
+        failing = false;
+      } catch (error) {
+        // Said once until it works again: a restart would forget today's count (the PR 68 review).
+        if (!failing) note(`Could not keep the day's run count in ${file}: ${messageOf(error)}`);
+        failing = true;
       }
     },
   };

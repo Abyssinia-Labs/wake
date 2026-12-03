@@ -145,8 +145,11 @@ export default defineSchema({
     target,
     repo: v.optional(v.string()),
     branch: v.optional(v.string()),
-    /** What a winning claim hands the agent: tools to call, never the text that asked. */
-    prompt: v.string(),
+    /**
+     * Only on summonses made before 0.5.0: the prompt is in `prompts` now,
+     * off this row that every list reads. `claim` still reads it here.
+     */
+    prompt: v.optional(v.string()),
     state,
     at: v.number(),
     updatedAt: v.number(),
@@ -168,5 +171,16 @@ export default defineSchema({
     .index("by_agent_at", ["agent", "at"])
     .index("by_owner_state", ["owner", "state", "at"])
     .index("by_owner_updated", ["owner", "updatedAt"])
+    .index("by_scope", ["scope"]),
+
+  // What a winning claim hands the agent (tools to call, never the text that
+  // asked), up to 64 KiB: apart from its summons, so the lists that read
+  // summonses reactively never read it. Deleted when the summons ends.
+  prompts: defineTable({
+    summons: v.id("summonses"),
+    text: v.string(),
+    scope: v.optional(v.string()),
+  })
+    .index("by_summons", ["summons"])
     .index("by_scope", ["scope"]),
 });

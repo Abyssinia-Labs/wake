@@ -12,6 +12,7 @@ import {
   type QueryCtx,
   query,
 } from "./_generated/server.js";
+import { endSummons } from "./ends.js";
 import { target } from "./schema.js";
 import { checkSummons } from "./shape.js";
 import { summonsView, viewOf } from "./views.js";
@@ -88,11 +89,17 @@ export const summon = mutation({
       if (live.state === "asking" && args.askedBy === live.owner) await open(ctx, live._id, now);
       return live._id;
     }
+    const { prompt, ...row } = args;
     const id = await ctx.db.insert("summonses", {
-      ...args,
+      ...row,
       state: "asking",
       at: now,
       updatedAt: now,
+    });
+    await ctx.db.insert("prompts", {
+      summons: id,
+      text: prompt,
+      ...(args.scope === undefined ? {} : { scope: args.scope }),
     });
     if (args.askedBy === args.owner) await open(ctx, id, now);
     return id;
@@ -111,8 +118,7 @@ export async function answerAsk(
   if (row.state !== "asking") return;
   const now = Date.now();
   if (yes) await open(ctx, row._id, now);
-  else
-    await ctx.db.patch(row._id, { state: "dropped", reason: "The owner said no.", updatedAt: now });
+  else await endSummons(ctx, row, "dropped", "The owner said no.", now);
 }
 
 /** The owner's answer to a summons someone else made. The host checks it is the owner. */
@@ -146,11 +152,7 @@ export const settle = mutation({
     let ended = 0;
     for (const row of await liveFor(ctx, args.subject, args.agent)) {
       if (row.state === "claimed" || (args.kind !== undefined && row.kind !== args.kind)) continue;
-      await ctx.db.patch(row._id, {
-        state: args.state,
-        reason: args.reason.slice(0, 300),
-        updatedAt: now,
-      });
+      await endSummons(ctx, row, args.state, args.reason, now);
       ended += 1;
     }
     return ended;

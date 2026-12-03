@@ -35,6 +35,13 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
   `^[A-Za-z0-9_-]{1,128}$`, or a name over 64 characters or with control characters, throws
   `INVALID_CODE` before a code is made, instead of a code that pairs a place Wake then refuses.
 
+- **A summons's prompt is kept in its own table.** `wake:pending`, `wake:runs`, `forOwner` and
+  `forSubject` read summons rows reactively, and a 64 KiB prompt on each could push `forOwner`
+  past Convex's 16 MB read limit. Only a winning `wake:claim` reads the prompt now, and it is
+  deleted once claimed or ended. Summonses made before this release keep theirs on the row, and
+  `claim` still reads it there: no migration is needed (`migrate` moves them, below).
+- **`wake:finish`'s reason loses control and format characters.** Your app shows it to people.
+
 ### Fixed
 
 - **A subject's live summons is never lost behind ended ones.** `summon`, `settle` and
@@ -43,7 +50,8 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
   `settle` missed it. `forSubject` shows an agent's live summons over an ended one changed in the
   same millisecond.
 - **Asking again about a live summons writes nothing.** Every `wake:pending` reading it used to
-  re-run.
+  re-run. A place's `lastSeenAt` moves at most every five minutes and a device's every minute,
+  for the same reason.
 - **Discovery's `httpBase` loses a trailing slash.** Wake's routes were `//wake/v1/pair`.
 
 ### Added

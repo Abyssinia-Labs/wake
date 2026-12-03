@@ -83,7 +83,11 @@ export const answer = mutation({
     const row = id ? await ctx.db.get(id) : null;
     // Answered already, not asking, or another agent's: nothing to do.
     if (row?.agent === device.agent) await answerAsk(ctx, row, args.yes);
-    await ctx.db.patch(device._id, { lastSeenAt: Date.now() });
+    // At most once a minute: `wake:runs` reads the device row.
+    const now = Date.now();
+    if (device.lastSeenAt === undefined || now - device.lastSeenAt >= 60_000) {
+      await ctx.db.patch(device._id, { lastSeenAt: now });
+    }
     return null;
   },
 });

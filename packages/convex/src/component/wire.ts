@@ -6,13 +6,30 @@
 import { ConvexError, v } from "convex/values";
 import type { Doc } from "./_generated/dataModel.js";
 import { type MutationCtx, mutation, type QueryCtx, query } from "./_generated/server.js";
+import { endSummons, takePrompt } from "./ends.js";
 import { hashSecret, KEY_SHAPE } from "./keys.js";
 import { isRevoked } from "./revoke.js";
 import { target, tool } from "./schema.js";
-import { isRunReport } from "./shape.js";
+import { cleanReason, isRunReport } from "./shape.js";
 
 /** Oldest first, at most this many: Wake runs two at a time. */
 const PENDING_LIMIT = 50;
+/**
+ * A place's last sight moves at most this often. `wake:pending` reads the
+ * place row, so every write to it re-runs the subscription for nothing.
+ */
+const SEEN_EVERY_MS = 5 * 60_000;
+
+async function seen(
+  ctx: MutationCtx,
+  place: Doc<"places">,
+  now: number,
+  also: { lastClaimAt?: number } = {},
+): Promise<void> {
+  const stale = place.lastSeenAt === undefined || now - place.lastSeenAt >= SEEN_EVERY_MS;
+  if (!stale && also.lastClaimAt === undefined) return;
+  await ctx.db.patch(place._id, { ...(stale ? { lastSeenAt: now } : {}), ...also });
+}
 
 async function placeOf(ctx: QueryCtx | MutationCtx, key: string): Promise<Doc<"places">> {
   if (!KEY_SHAPE.test(key)) throw new ConvexError("UNPAIRED");
@@ -83,14 +100,15 @@ export const claim = mutation({
     if (!row || row.agent !== place.agent || row.state !== "open")
       return { claimed: false as const };
     const now = Date.now();
+    const prompt = await takePrompt(ctx, row);
     await ctx.db.patch(row._id, {
       state: "claimed",
       place: place._id,
       claimedAt: now,
       updatedAt: now,
     });
-    await ctx.db.patch(place._id, { lastSeenAt: now, lastClaimAt: now });
-    return { claimed: true as const, run: { prompt: row.prompt } };
+    await seen(ctx, place, now, { lastClaimAt: now });
+    return { claimed: true as const, run: { prompt } };
   },
 });
 
@@ -121,7 +139,7 @@ export const started = mutation({
       },
       updatedAt: now,
     });
-    await ctx.db.patch(place._id, { lastSeenAt: now });
+    await seen(ctx, place, now);
     return null;
   },
 });
@@ -141,13 +159,10 @@ export const finish = mutation({
     const row = await claimedBy(ctx, place, args.id);
     if (!row) return null;
     const now = Date.now();
-    await ctx.db.patch(row._id, {
-      state: args.outcome,
-      finishedAt: now,
-      updatedAt: now,
-      ...(args.reason ? { reason: args.reason.slice(0, 300) } : {}),
-    });
-    await ctx.db.patch(place._id, { lastSeenAt: now });
+    // People read the reason in the host, so control characters go.
+    const reason = args.reason === undefined ? undefined : cleanReason(args.reason);
+    await endSummons(ctx, row, args.outcome, reason, now);
+    await seen(ctx, place, now);
     return null;
   },
 });
@@ -166,7 +181,7 @@ export const waiting = mutation({
     if (!row) return null;
     const now = Date.now();
     await ctx.db.patch(row._id, { waiting: args.waiting, updatedAt: now });
-    await ctx.db.patch(place._id, { lastSeenAt: now });
+    await seen(ctx, place, now);
     return null;
   },
 });

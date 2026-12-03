@@ -219,7 +219,7 @@ describe("deleting a scope", () => {
       expiresAt: Date.now() + 1000,
     });
     expect(await t.mutation(api.scopes.deleteScope, { scope: "ws-1" })).toEqual({
-      deleted: 4,
+      deleted: 7, // three summonses, their prompts, one code
       done: true,
     });
     expect(await t.query(api.summonses.forSubject, { subject: "t-0" })).toEqual([]);

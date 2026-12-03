@@ -61,6 +61,17 @@ export function checkSummons(s: SummonsShape): void {
   if (s.prompt.trim() === "" || s.prompt.length > MAX_PROMPT) bad("prompt");
 }
 
+/**
+ * `wake:finish`'s reason as people read it in the host: format characters
+ * out, control characters but a newline or a tab made spaces, 300 at most.
+ */
+export function cleanReason(text: string): string {
+  return text
+    .replace(/\p{Cf}/gu, "")
+    .replace(/[^\P{Cc}\n\t]/gu, " ")
+    .slice(0, 300);
+}
+
 const AGENT_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const MACHINE_PLATFORM = /^[a-z][a-z0-9_-]{0,39}$/;
 

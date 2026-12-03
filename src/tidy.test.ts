@@ -112,7 +112,9 @@ beforeAll(async () => {
   await writeFile(join(repointed, ".git"), "gitdir: ./fake\n");
 });
 
+const calls: { cmd: string[]; cwd?: string }[] = [];
 const fakeGitHub: Exec = async (cmd, o) => {
+  calls.push({ cmd, ...(o?.cwd ? { cwd: o.cwd } : {}) });
   if (cmd[0] === "gh") {
     const branch = cmd[cmd.indexOf("--head") + 1];
     return {
@@ -149,6 +151,14 @@ test("finished worktrees go with their branches; ones holding work, or too recen
     ].sort(),
   );
   expect(await Bun.file(join(home, "pwned")).exists()).toBe(false);
+  // The PR 68 review, round 3: every git call names the folders the clone
+  // vouched for, so a .git swapped after the check is never followed; gh
+  // runs in the clone, never a worktree.
+  for (const { cmd, cwd } of calls) {
+    const git = cmd.indexOf("git");
+    if (git !== -1 && cmd[git + 1] !== "config") expect(cmd).toContain("--git-dir");
+    if (cmd[0] === "gh") expect(cwd).toBe(await realpath(clone));
+  }
   const left = await madeWorktrees(paths.made);
   expect(left).not.toContain(at("merged"));
   expect(left).toContain(at("just-merged"));

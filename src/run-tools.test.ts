@@ -311,6 +311,40 @@ describe("the worktree's git pointers", () => {
     expect(await Bun.file(join(dir, "pwned")).exists()).toBe(false);
   });
 
+  // Round 3: a .git linked to another worktree's .git took that one's git folder.
+  test("a .git that is a link to another worktree's is refused", async () => {
+    const { gitDirsOf } = await import("./worktree-pointers");
+    const other = await prepareWorktree(exec, {
+      clone,
+      branch: "gat-10-other",
+      root: join(clone, ".claude", "worktrees"),
+    });
+    const saved = await Bun.file(join(cwd, ".git")).text();
+    // Only the other worktree's entry left for the link to match, whatever the folder order.
+    const { gitDir } = await gitDirsOf(clone, cwd);
+    const { rename } = await import("node:fs/promises");
+    await rename(gitDir, join(dir, "aside"));
+    await rm(join(cwd, ".git"));
+    await symlink(join(other.cwd, ".git"), join(cwd, ".git"));
+    try {
+      await expect(gitDirsOf(clone, cwd)).rejects.toThrow("point somewhere other");
+    } finally {
+      await rm(join(cwd, ".git"));
+      await writeFile(join(cwd, ".git"), saved);
+      await rename(join(dir, "aside"), gitDir);
+    }
+  });
+
+  test("a clone whose git settings git can't read is refused, not let by", async () => {
+    const { checkClone } = await import("./clone-guard");
+    const broken = join(dir, "broken");
+    await git(exec, ["init", "--quiet", broken]);
+    await writeFile(join(broken, ".git", "config"), "[core\n\tbroken\n");
+    await expect(checkClone(exec, broken, join(dir, "clones-4.json"))).rejects.toThrow(
+      "couldn't read the clone's git settings",
+    );
+  });
+
   test("a git folder whose commondir the run rewrote is refused", async () => {
     const { gitDirsOf } = await import("./worktree-pointers");
     const { gitDir } = await gitDirsOf(clone, cwd);

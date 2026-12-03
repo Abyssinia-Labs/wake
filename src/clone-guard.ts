@@ -33,7 +33,12 @@ export async function riskySettings(run: Exec, clone: string, gitDir?: string): 
     ],
     { cwd: clone },
   );
-  if (listed.code !== 0) return [];
+  // A config git can't read is one Wake can't vouch for (the PR 68 review, round 3).
+  if (listed.code !== 0) {
+    throw new Shareable(
+      "Wake couldn't read the clone's git settings, so it won't run git in it. Try git config --list in the clone.",
+    );
+  }
   const parts = listed.stdout.split("\0");
   const found: string[] = [];
   for (let i = 0; i + 1 < parts.length; i += 2) {

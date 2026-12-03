@@ -5,8 +5,8 @@
 // config that runs a command, had Wake's push and tidy run it outside every
 // sandbox. So Wake finds the worktree's git folder from the clone, which the
 // run can't write, and refuses when the worktree's own files say otherwise.
-import { readdir, readFile, realpath, stat } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import { Shareable } from "./errors";
 
 export type GitDirs = { gitDir: string; commonDir: string };
@@ -41,12 +41,16 @@ export async function gitDirsOf(clone: string, cwd: string): Promise<GitDirs> {
       "The clone has no .git folder of its own, so Wake won't make worktrees in it.",
     );
   }
-  const dotGit = await real(join(cwd, ".git"));
+  // The worktree's .git is a plain file, never a link to another worktree's
+  // (the PR 68 review, round 3), and is matched by where it sits, unresolved.
+  const linked = await lstat(join(cwd, ".git")).catch(() => null);
+  if (!linked?.isFile()) throw moved();
+  const here = await real(cwd);
   let gitDir: string | null = null;
   const names = await readdir(join(commonDir, "worktrees")).catch(() => [] as string[]);
   for (const name of names) {
     const back = await text(join(commonDir, "worktrees", name, "gitdir"));
-    if (back && dotGit && (await real(back)) === dotGit) {
+    if (back && basename(back) === ".git" && here && (await real(dirname(back))) === here) {
       gitDir = join(commonDir, "worktrees", name);
       break;
     }

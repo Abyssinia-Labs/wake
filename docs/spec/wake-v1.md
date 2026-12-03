@@ -175,7 +175,7 @@ serve `wake:started` and `wake:waiting`; Wake does without them.
 | `target.kind` | What it is about, same shape (`ticket`, `page`). |
 | `target.ref` | How a person names it: 1 to 64 characters, no control or format characters (`GAT-70`, a page's title). |
 | `target.url` | Where it is, `https:` (or local `http:`), at most 2048 characters. |
-| `repo`, `branch` | Together or not at all. `repo` is a GitHub `owner/name`; `branch` matches `^[A-Za-z0-9][A-Za-z0-9._/-]*$`, at most 200 characters, with no `..` or `//`, not ending in `/` or `.lock`. A summons with a repository runs on that branch; the app MUST NOT name the repository's default branch. |
+| `repo`, `branch` | Together or not at all. `repo` is a GitHub `owner/name`; `branch` matches `^[A-Za-z0-9][A-Za-z0-9._/-]*$`, at most 200 characters, with no `..` or `//`, not ending in `/`, is a branch's short name (not starting with `refs/`, and not `HEAD` in any case), and has no part between slashes that starts with `.` or ends in `.lock`. Wake drops a summons whose branch is not this shape, and refuses to run on one that differs from the default branch, or from another branch, only in case. A summons with a repository runs on that branch; the app MUST NOT name the repository's default branch. |
 | `at` | When it was made, in milliseconds. |
 
 An app MAY add fields; Wake ignores what it does not know. Wake skips a
@@ -190,7 +190,9 @@ exist or is not this agent's. A winning claim moves the summons to
 claimed and records the place.
 
 `run.prompt` is the app's instructions to the agent: which tools to call to
-read the summons and how to finish it. At most 64 KiB. It MUST NOT include
+read the summons and how to finish it. At most 64 KiB. Wake removes its
+control and format characters (Unicode `Cc` and `Cf`) but newline and tab
+before the agent sees it. It MUST NOT include
 the text that asked (principle 1). The app writes it, so a change of tools
 needs no new Wake.
 

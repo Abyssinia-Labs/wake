@@ -62,6 +62,28 @@ registerRoutes(http, components.wake, { app: "acme", keyPrefix: "acme_" });
 export default http;
 ```
 
+An app that makes no watch codes passes `devices: false`, and
+`POST /wake/v1/watch` isn't mounted. To mount the routes yourself, the
+handlers are exported: `handlePair`, `handleWatch` and `handleForget`.
+
+**Rate limits.** Anyone on the internet can reach these routes, so each
+route counts tries, per caller's address and in all, in the same mutation
+that tries the code:
+
+| Route | Tries a minute, one address / all | Wrong tries an hour, one address / all |
+| --- | --- | --- |
+| pair, watch | 10 / 60 | 30 / 600 |
+| forget | 30 / 300 | 60 / 3,000 |
+
+Past one, the route answers `429 rate_limited` with `Retry-After`; past a
+wrong-tries limit it stays shut until the hour is out. An agent holds at
+most three live codes of each kind: a fourth spends the oldest. Pass
+`limits: { pair: { global: 120 } }` for your own numbers, or `limits: false`
+for none. The address is the last `X-Forwarded-For` entry; if your
+deployment's proxy sets it differently, pass
+`clientIp: (req) => string | null`. The global limits hold even when an
+address is forged.
+
 **Discovery.** Serve `https://<your domain>/.well-known/wake` with
 `discovery({ convexUrl, httpBase })`, from wherever your domain is served.
 If your domain is your Convex site, pass `discovery` to `registerRoutes`
@@ -121,11 +143,38 @@ branch: Wake refuses to run on it.
 | `wake.forOwner(ctx, { owner, scope?, limit? })` | A person's runs list, outside the comments: their agents' summonses, newest first, without the dropped, each with its `target` and `run`. Check the caller is `owner`. |
 | `wake.places(ctx, agent)` / `wake.forgetPlace(ctx, { agent, place })` | An agent's machines, on your agents screen. |
 | `wake.devices(ctx, agent)` / `wake.forgetDevice(ctx, { agent, device })` | The devices watching an agent, for its owner to see and remove. |
-| `wake.revokeAgent(ctx, agent)` | In the same mutation that revokes an agent: its keys, codes and waiting summonses end. |
+| `wake.revokeAgent(ctx, agent)` | In the same mutation that revokes an agent, for good: its keys open nothing at once, a code for it answers `403 agent_unavailable`, what waits is dropped and what runs fails. A revoked agent id can't pair again. |
 | `wake.deleteScope(ctx, scope)` | A tenant (workspace) is deleted: one batch of its rows; call again until `done`. Pass `scope` when you pair and summon. |
+| `wake.migrate(ctx)` | Once, after upgrading from 0.4 or earlier (below). |
 
 The component has no `ctx.auth`: check who may do what in your functions
 before you call it.
+
+**What it keeps, and for how long.** Nothing waits for ever, and nothing
+is kept for ever. Each row gets one scheduled job when it is due; nothing
+scans a table.
+
+| What | When it ends |
+| --- | --- |
+| A claimed run with no word from Wake (claim, `wake:started`, `wake:waiting`) | Fails after 24 hours, or 7 days while it waits on its owner: "No word from the machine in 24 hours." |
+| A run whose place is forgotten | Fails at once: "The machine was forgotten." |
+| An ask nobody answers | Dropped after 7 days: "Nobody answered in 7 days." |
+| An open summons nobody claims | Dropped after 7 days: "No machine took it in 7 days." |
+| A pair or watch code | Deleted an hour after it expires. |
+| A forgotten place or device | Deleted after 30 days. |
+| A done, failed or dropped summons | Deleted 90 days after it ended. |
+
+A summons's prompt is kept apart from it, read only by the winning claim,
+and deleted once claimed or ended.
+
+**Upgrading from 0.4.** Deploy: the schema takes 0.4's rows as they are,
+and everything works on them. Then, once, run a mutation of yours that
+calls `await wake.migrate(ctx)`: it moves old prompts off their summonses
+and gives old rows their deadlines and deletions, 100 rows a page through
+the scheduler. Running it twice does no harm. Until it runs, a claim made
+before the upgrade stays claimed until its subject is asked about again,
+and old rows are kept. If you call `components.wake.places.pair` or
+`devices.watch` yourself, they now answer `{ refused }` instead of throwing.
 
 ## Devices that watch
 
@@ -158,7 +207,8 @@ Without `plan`, devices and alerts are included. On a plan without
 devices, every watch call but `wake:watching` throws
 `ConvexError("not-in-plan")`, and forget still forgets. `registerRoutes`
 already serves `POST /wake/v1/watch`, with CORS, so a device in a browser
-can call it.
+can call it. A Web Push endpoint is taken only on a browser's push service
+(`WEB_PUSH_HOSTS`).
 
 **The watch code.** Make one only in your own interface, for the agent's
 owner signed in there, when they ask to add a device, and only where the

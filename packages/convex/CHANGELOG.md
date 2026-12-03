@@ -91,8 +91,9 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
   their rows, so `forOwner` stays under Convex's read limit, and gives rows made before this
   release their deadlines and deletions, a page of 100 at a time through the scheduler. It
   deletes at once what is already past keeping: summonses that ended over 90 days ago, places
-  and devices forgotten over 30 days ago, and expired codes. It runs once (a second call answers
-  false) and touches only rows made before it started. Until it runs, old claims stay claimed
+  and devices forgotten over 30 days ago, and expired codes. It runs once, and touches only rows
+  made before it started; a call while it runs or after it is done answers false, and a call
+  after a step died resumes it at that step. Until it runs, old claims stay claimed
   until their subject is asked about again, and old prompts stay on their rows.
 
 ### Fixed

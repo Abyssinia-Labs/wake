@@ -96,6 +96,33 @@ test("migrate runs once, and leaves rows made after it alone", async () => {
   expect(await dueChains(t)).toHaveLength(2);
 });
 
+test("a migrate whose step died resumes where it was, and only then", async () => {
+  const t = convexTest(schema, modules);
+  const now = Date.now();
+  await t.run(async (ctx) => {
+    const { prompt, ...row } = ask;
+    await ctx.db.insert("summonses", { ...row, prompt, state: "open", at: now, updatedAt: now });
+  });
+  expect(await t.mutation(api.migrate.run, {})).toBe(true);
+  // Still running: a second call starts nothing.
+  expect(await t.mutation(api.migrate.run, {})).toBe(false);
+  // The step dies (as a throw would leave it): nothing else will run it.
+  await t.run(async (ctx) => {
+    for (const job of await ctx.db.system.query("_scheduled_functions").collect()) {
+      if (job.name.includes("migrate") && job.state.kind === "pending") {
+        await ctx.scheduler.cancel(job._id);
+      }
+    }
+  });
+  for (let i = 0; i < 5; i++) await wait(t, 1);
+  expect(await t.mutation(api.migrate.run, {})).toBe(true);
+  for (let i = 0; i < 10; i++) await wait(t, 1);
+  const prompts = await t.run(async (ctx) => await ctx.db.query("prompts").collect());
+  expect(prompts).toHaveLength(1);
+  expect(await dueChains(t)).toHaveLength(1);
+  expect(await t.mutation(api.migrate.run, {})).toBe(false);
+});
+
 test("a Web Push endpoint kept before the push-host rule gets no alerts", async () => {
   const t = convexTest(schema, modules);
   await t.run(async (ctx) => {

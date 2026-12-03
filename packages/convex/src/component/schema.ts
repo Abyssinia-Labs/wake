@@ -88,6 +88,10 @@ export default defineSchema({
   migrations: defineTable({
     name: v.string(),
     cutoff: v.number(),
+    /** Where the next step starts, and its job: what `run` resumes from if the step died. */
+    table: v.optional(v.number()),
+    cursor: v.optional(v.union(v.string(), v.null())),
+    job: v.optional(v.id("_scheduled_functions")),
     doneAt: v.optional(v.number()),
   }).index("by_name", ["name"]),
 

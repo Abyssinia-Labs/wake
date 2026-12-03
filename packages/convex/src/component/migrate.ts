@@ -77,46 +77,73 @@ async function page(
 }
 
 /** One page of one table; schedules the next page, or the next table, or marks it done. */
+type Progress = { table: number; cursor: string | null; cutoff: number };
+
+/** Schedules the step at `at`, and keeps it on the run's row: where to resume, and its job. */
+async function next(ctx: MutationCtx, run: Doc<"migrations">, at: Progress): Promise<void> {
+  const job = await ctx.scheduler.runAfter(0, internal.migrate.step, at);
+  await ctx.db.patch(run._id, { table: at.table, cursor: at.cursor, job });
+}
+
+async function runOf(ctx: MutationCtx): Promise<Doc<"migrations"> | null> {
+  return await ctx.db
+    .query("migrations")
+    .withIndex("by_name", (q) => q.eq("name", NAME))
+    .unique();
+}
+
+/**
+ * One page of one table; schedules the next page, or the next table, or
+ * marks it done. A step that throws changes nothing, its page included,
+ * so `run` resumes at that same page.
+ */
 export const step = internalMutation({
   args: { table: v.number(), cursor: v.union(v.string(), v.null()), cutoff: v.number() },
   returns: v.null(),
   handler: async (ctx, args) => {
+    const run = await runOf(ctx);
+    if (!run || run.doneAt !== undefined) return null;
     const table = TABLES[args.table];
-    if (table) {
-      const done = await page(ctx, table, args.cursor, args.cutoff, Date.now());
-      const next = done.isDone
-        ? { table: args.table + 1, cursor: null, cutoff: args.cutoff }
-        : { table: args.table, cursor: done.continueCursor, cutoff: args.cutoff };
-      await ctx.scheduler.runAfter(0, internal.migrate.step, next);
+    if (!table) {
+      await ctx.db.patch(run._id, { doneAt: Date.now() });
       return null;
     }
-    const run = await ctx.db
-      .query("migrations")
-      .withIndex("by_name", (q) => q.eq("name", NAME))
-      .unique();
-    if (run) await ctx.db.patch(run._id, { doneAt: Date.now() });
+    const done = await page(ctx, table, args.cursor, args.cutoff, Date.now());
+    await next(
+      ctx,
+      run,
+      done.isDone
+        ? { table: args.table + 1, cursor: null, cutoff: args.cutoff }
+        : { table: args.table, cursor: done.continueCursor, cutoff: args.cutoff },
+    );
     return null;
   },
 });
 
 /**
  * Starts bringing the rows of a release before 0.5.0 under upkeep; it
- * finishes on its own through the scheduler. True when it started; false
- * when it had already (it runs once).
+ * finishes on its own through the scheduler. True when it started, or
+ * resumed one whose step died (where it was, with the same cutoff); false
+ * while one runs and once it is done.
  */
 export const run = mutation({
   args: {},
   returns: v.boolean(),
   handler: async (ctx) => {
-    const ran = await ctx.db
-      .query("migrations")
-      .withIndex("by_name", (q) => q.eq("name", NAME))
-      .unique();
-    if (ran) return false;
-    // Through this millisecond: `_creationTime` has fractions of one.
-    const cutoff = Date.now() + 1;
-    await ctx.db.insert("migrations", { name: NAME, cutoff });
-    await ctx.scheduler.runAfter(0, internal.migrate.step, { table: 0, cursor: null, cutoff });
+    const ran = await runOf(ctx);
+    if (!ran) {
+      // Through this millisecond: `_creationTime` has fractions of one.
+      const cutoff = Date.now() + 1;
+      const id = await ctx.db.insert("migrations", { name: NAME, cutoff });
+      const run = await ctx.db.get(id);
+      if (run) await next(ctx, run, { table: 0, cursor: null, cutoff });
+      return true;
+    }
+    if (ran.doneAt !== undefined) return false;
+    const job = ran.job ? await ctx.db.system.get(ran.job) : null;
+    const kind = job?.state.kind;
+    if (kind === "pending" || kind === "inProgress") return false;
+    await next(ctx, ran, { table: ran.table ?? 0, cursor: ran.cursor ?? null, cutoff: ran.cutoff });
     return true;
   },
 });

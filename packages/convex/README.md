@@ -195,8 +195,9 @@ and deleted once claimed or ended.
    rows can still pass Convex's 16 MB read limit) and gives old rows their
    deadlines and deletions, 100 rows a page through the scheduler. It
    deletes at once summonses that ended over 90 days ago, places and
-   devices forgotten over 30 days ago, and expired codes. It runs once: a
-   second call answers false and does nothing.
+   devices forgotten over 30 days ago, and expired codes. It runs once:
+   a call while it runs or after it is done answers false and does
+   nothing, and a call after a step failed resumes it there.
 3. Call `wake.revokeAgent` again for every agent you revoked under 0.4:
    0.4 kept no revoked row, so a new code for one would still pair.
 

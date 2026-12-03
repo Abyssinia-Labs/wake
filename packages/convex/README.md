@@ -173,14 +173,21 @@ scans a table.
 A summons's prompt is kept apart from it, read only by the winning claim,
 and deleted once claimed or ended.
 
-**Upgrading from 0.4.** Deploy: the schema takes 0.4's rows as they are,
-and everything works on them. Then, once, run a mutation of yours that
-calls `await wake.migrate(ctx)`: it moves old prompts off their summonses
-and gives old rows their deadlines and deletions, 100 rows a page through
-the scheduler. Running it twice does no harm. Until it runs, a claim made
-before the upgrade stays claimed until its subject is asked about again,
-and old rows are kept. If you call `components.wake.places.pair` or
-`devices.watch` yourself, they now answer `{ refused }` instead of throwing.
+**Upgrading from 0.4.** Three steps:
+
+1. Deploy. The schema takes 0.4's rows as they are.
+2. Once, run a mutation of yours that calls `await wake.migrate(ctx)`. It
+   moves old prompts off their summonses (until then, `forOwner` over old
+   rows can still pass Convex's 16 MB read limit) and gives old rows their
+   deadlines and deletions, 100 rows a page through the scheduler. It
+   deletes at once summonses that ended over 90 days ago, places and
+   devices forgotten over 30 days ago, and expired codes. It runs once: a
+   second call answers false and does nothing.
+3. Call `wake.revokeAgent` again for every agent you revoked under 0.4:
+   0.4 kept no revoked row, so a new code for one would still pair.
+
+If you call `components.wake.places.pair` or `devices.watch` yourself, they
+now answer `{ refused }` instead of throwing.
 
 ## Devices that watch
 

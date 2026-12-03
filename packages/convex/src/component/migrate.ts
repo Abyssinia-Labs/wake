@@ -1,15 +1,21 @@
 // Brings rows made before 0.5.0 under its upkeep, once, after upgrading:
 // a summons's prompt moves off its row, and every row that would have had a
-// deadline or a deletion scheduled when it was made gets one now. In pages
-// of 100 through the scheduler, table by table, so no transaction reads
-// more than a page. Safe to run twice: each job checks its row first.
+// deadline or a deletion scheduled when it was made gets one now. Rows
+// already past theirs go at once: summonses ended over 90 days ago, places
+// and devices forgotten over 30, expired codes.
+//
+// Cost-safe to call again: `run` starts it only once (the `migrations`
+// row), it stops at rows made after it started (`cutoff`), which have
+// their own jobs, and a summons with a job (`dueAt`) is left alone. In
+// pages of 100 through the scheduler, table by table.
 import { v } from "convex/values";
 import { internal } from "./_generated/api.js";
 import type { Doc } from "./_generated/dataModel.js";
 import { internalMutation, type MutationCtx, mutation } from "./_generated/server.js";
 import { CODE_KEEP_MS, deadlineOf, ENDED_KEEP_MS, FORGOTTEN_KEEP_MS } from "./deadlines.js";
-import { dropAt } from "./upkeep.js";
+import { dropAt, scheduleDue } from "./upkeep.js";
 
+const NAME = "0.5.0";
 const PAGE = 100;
 const TABLES = ["summonses", "codes", "watchCodes", "places", "devices"] as const;
 type Page = { isDone: boolean; continueCursor: string };
@@ -26,68 +32,91 @@ async function summons(ctx: MutationCtx, row: Doc<"summonses">, now: number): Pr
     }
     await ctx.db.patch(row._id, { prompt: undefined });
   }
+  if (row.dueAt !== undefined) return;
   const deadline = deadlineOf(row);
   if (deadline !== null) {
-    await ctx.scheduler.runAt(Math.max(deadline, now), internal.upkeep.due, { id: row._id });
-  } else {
-    await dropAt(ctx, "summonses", row._id, Math.max(row.updatedAt + ENDED_KEEP_MS, now));
+    await scheduleDue(ctx, row._id, Math.max(deadline, now));
+    return;
   }
+  const at = Math.max(row.updatedAt + ENDED_KEEP_MS, now);
+  await ctx.db.patch(row._id, { dueAt: at });
+  await dropAt(ctx, "summonses", row._id, at);
 }
 
-/** One page of `TABLES[table]`, each row given what it would have had. */
+/** One page of `table`, rows made before `cutoff` only; done at the first made after. */
 async function page(
   ctx: MutationCtx,
   table: (typeof TABLES)[number],
   cursor: string | null,
+  cutoff: number,
   now: number,
 ): Promise<Page> {
   const opts = { numItems: PAGE, cursor };
+  const before = <R extends { _creationTime: number }>(rows: R[]) =>
+    rows.filter((row) => row._creationTime < cutoff);
+  const past = (rows: { _creationTime: number }[]) =>
+    rows.some((row) => row._creationTime >= cutoff);
   if (table === "summonses") {
     const found = await ctx.db.query(table).paginate(opts);
-    for (const row of found.page) await summons(ctx, row, now);
-    return found;
+    for (const row of before(found.page)) await summons(ctx, row, now);
+    return { ...found, isDone: found.isDone || past(found.page) };
   }
   if (table === "codes" || table === "watchCodes") {
     const found = await ctx.db.query(table).paginate(opts);
-    for (const row of found.page) {
+    for (const row of before(found.page)) {
       await dropAt(ctx, table, row._id, Math.max(row.expiresAt + CODE_KEEP_MS, now));
     }
-    return found;
+    return { ...found, isDone: found.isDone || past(found.page) };
   }
   const found = await ctx.db.query(table).paginate(opts);
-  for (const row of found.page) {
+  for (const row of before(found.page)) {
     if (row.forgottenAt === undefined) continue;
     await dropAt(ctx, table, row._id, Math.max(row.forgottenAt + FORGOTTEN_KEEP_MS, now));
   }
-  return found;
+  return { ...found, isDone: found.isDone || past(found.page) };
 }
 
-/** One page of one table; schedules the next page, or the next table. */
+/** One page of one table; schedules the next page, or the next table, or marks it done. */
 export const step = internalMutation({
-  args: { table: v.number(), cursor: v.union(v.string(), v.null()) },
+  args: { table: v.number(), cursor: v.union(v.string(), v.null()), cutoff: v.number() },
   returns: v.null(),
   handler: async (ctx, args) => {
     const table = TABLES[args.table];
-    if (!table) return null;
-    const done = await page(ctx, table, args.cursor, Date.now());
-    const next = done.isDone
-      ? { table: args.table + 1, cursor: null }
-      : { table: args.table, cursor: done.continueCursor };
-    if (next.table < TABLES.length) await ctx.scheduler.runAfter(0, internal.migrate.step, next);
+    if (table) {
+      const done = await page(ctx, table, args.cursor, args.cutoff, Date.now());
+      const next = done.isDone
+        ? { table: args.table + 1, cursor: null, cutoff: args.cutoff }
+        : { table: args.table, cursor: done.continueCursor, cutoff: args.cutoff };
+      await ctx.scheduler.runAfter(0, internal.migrate.step, next);
+      return null;
+    }
+    const run = await ctx.db
+      .query("migrations")
+      .withIndex("by_name", (q) => q.eq("name", NAME))
+      .unique();
+    if (run) await ctx.db.patch(run._id, { doneAt: Date.now() });
     return null;
   },
 });
 
 /**
  * Starts bringing the rows of a release before 0.5.0 under upkeep; it
- * finishes on its own through the scheduler. Call it once after upgrading
- * (the client's `migrate`).
+ * finishes on its own through the scheduler. True when it started; false
+ * when it had already (it runs once).
  */
 export const run = mutation({
   args: {},
-  returns: v.null(),
+  returns: v.boolean(),
   handler: async (ctx) => {
-    await ctx.scheduler.runAfter(0, internal.migrate.step, { table: 0, cursor: null });
-    return null;
+    const ran = await ctx.db
+      .query("migrations")
+      .withIndex("by_name", (q) => q.eq("name", NAME))
+      .unique();
+    if (ran) return false;
+    // Through this millisecond: `_creationTime` has fractions of one.
+    const cutoff = Date.now() + 1;
+    await ctx.db.insert("migrations", { name: NAME, cutoff });
+    await ctx.scheduler.runAfter(0, internal.migrate.step, { table: 0, cursor: null, cutoff });
+    return true;
   },
 });

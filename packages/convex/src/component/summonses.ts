@@ -16,6 +16,7 @@ import { ASK_MS, deadlineOf, endingOf, OPEN_MS } from "./deadlines.js";
 import { endSummons } from "./ends.js";
 import { target } from "./schema.js";
 import { checkSummons } from "./shape.js";
+import { scheduleDue } from "./upkeep.js";
 import { summonsView, viewOf } from "./views.js";
 
 /** The spec's "nothing has claimed it in thirty minutes". */
@@ -112,7 +113,7 @@ export const summon = mutation({
     });
     if (args.askedBy === args.owner) await open(ctx, id, now);
     // One wake-up when its wait would end: an ask's week, or an open one's.
-    await ctx.scheduler.runAt(now + Math.min(ASK_MS, OPEN_MS), internal.upkeep.due, { id });
+    await scheduleDue(ctx, id, now + Math.min(ASK_MS, OPEN_MS));
     return id;
   },
 });

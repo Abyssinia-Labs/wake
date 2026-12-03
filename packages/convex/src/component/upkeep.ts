@@ -4,7 +4,7 @@
 // deadlines.ts has the numbers.
 import { v } from "convex/values";
 import { internal } from "./_generated/api.js";
-import type { Doc } from "./_generated/dataModel.js";
+import type { Doc, Id } from "./_generated/dataModel.js";
 import { internalMutation, type MutationCtx } from "./_generated/server.js";
 import { deadlineOf, endingOf, FORGOTTEN_KEEP_MS, PLACE_FORGOTTEN } from "./deadlines.js";
 import { endSummons } from "./ends.js";
@@ -55,19 +55,37 @@ export async function forgetRow(
 }
 
 /**
+ * Moves a live summons's one chain to `at`: the job is scheduled, and
+ * `dueAt` says it is the one that counts, so an earlier job finds itself
+ * stale and stops. Pass the patch the caller makes anyway, so it is one
+ * write.
+ */
+export async function scheduleDue(
+  ctx: MutationCtx,
+  id: Id<"summonses">,
+  at: number,
+  patch: Partial<Doc<"summonses">> = {},
+): Promise<void> {
+  await ctx.db.patch(id, { ...patch, dueAt: at });
+  await ctx.scheduler.runAt(at, internal.upkeep.due, { id, at });
+}
+
+/**
  * A live summons's wait may have ended: past its deadline it ends with a
- * reason; before it (a word from its run moved it on), it wakes again then.
+ * reason; before it (a word from its run moved it on), it wakes again
+ * then. A job the row no longer expects (`dueAt`) is stale, and stops.
  */
 export const due = internalMutation({
-  args: { id: v.id("summonses") },
+  args: { id: v.id("summonses"), at: v.optional(v.number()) },
   returns: v.null(),
   handler: async (ctx, args) => {
     const row = await ctx.db.get(args.id);
-    const at = row ? deadlineOf(row) : null;
-    if (!row || at === null) return null;
+    if (!row || row.dueAt !== args.at) return null;
+    const at = deadlineOf(row);
+    if (at === null) return null;
     const now = Date.now();
     if (at > now) {
-      await ctx.scheduler.runAt(at, internal.upkeep.due, args);
+      await scheduleDue(ctx, row._id, at);
       return null;
     }
     const { state, reason } = endingOf(row);

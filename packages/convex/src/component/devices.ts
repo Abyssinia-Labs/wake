@@ -9,6 +9,7 @@ import { answerOf, codeArgs, redeemed, spend, storeCodeIn } from "./codes.js";
 import { admit, limitArgs, wrongTry } from "./limits.js";
 import { isRevoked } from "./revoke.js";
 import { alertKind, platform, pushRegistration } from "./schema.js";
+import { isWebPush } from "./shape.js";
 import { forgetRow } from "./upkeep.js";
 
 /**
@@ -147,6 +148,9 @@ export const alertTargets = query({
     for (const device of devices) {
       const push = device.push;
       if (!push?.kinds.includes(args.kind)) continue;
+      // Kept before the push-host rule: an endpoint off the browsers' push
+      // services gets nothing, as `wake:push` would refuse it now.
+      if (push.webPush && !isWebPush(push.webPush)) continue;
       const activity = device.activities?.find((one) => one.summons === args.summons);
       out.push({
         device: device._id,

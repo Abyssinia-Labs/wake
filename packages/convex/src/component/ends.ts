@@ -30,14 +30,17 @@ export async function endSummons(
   reason: string | undefined,
   now: number,
 ): Promise<void> {
+  const dropAtTime = now + ENDED_KEEP_MS;
   await ctx.db.patch(row._id, {
     state,
     updatedAt: now,
+    // Its one job now is its deletion; a wait's job finds itself stale.
+    dueAt: dropAtTime,
     ...(reason ? { reason: reason.slice(0, 300) } : {}),
     ...(row.state === "claimed" ? { finishedAt: now } : {}),
   });
   // A claim took its prompt already, unless it was made before 0.5.0.
   if (row.state !== "claimed" || row.prompt !== undefined) await takePrompt(ctx, row);
   // Kept for the host's lists a while, then deleted (deadlines.ts).
-  await dropAt(ctx, "summonses", row._id, now + ENDED_KEEP_MS);
+  await dropAt(ctx, "summonses", row._id, dropAtTime);
 }

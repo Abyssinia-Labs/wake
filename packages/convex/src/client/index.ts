@@ -214,10 +214,13 @@ export class Wake {
   /**
    * After upgrading from a release before 0.5.0, once: moves prompts off
    * old summonses and gives old rows their deadlines and deletions. It
-   * finishes on its own through the scheduler, a page at a time.
+   * finishes on its own through the scheduler, a page at a time, and
+   * deletes at once what is past keeping (summonses ended over 90 days
+   * ago, places and devices forgotten over 30). It runs once: true when it
+   * started, false when it had already.
    */
-  async migrate(ctx: RunMutation): Promise<void> {
-    await ctx.runMutation(this.component.migrate.run, {});
+  async migrate(ctx: RunMutation): Promise<boolean> {
+    return await ctx.runMutation(this.component.migrate.run, {});
   }
 }
 

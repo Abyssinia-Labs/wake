@@ -83,6 +83,14 @@ export default defineSchema({
   // no code of its pairs (`403 agent_unavailable`).
   revoked: defineTable({ agent: v.string(), at: v.number() }).index("by_agent", ["agent"]),
 
+  // A one-time `migrate` (migrate.ts): run once, and only rows made before
+  // `cutoff` are its to touch.
+  migrations: defineTable({
+    name: v.string(),
+    cutoff: v.number(),
+    doneAt: v.optional(v.number()),
+  }).index("by_name", ["name"]),
+
   // A pair code: one use, ten minutes, kept as a hash.
   codes: defineTable(code)
     .index("by_code_hash", ["codeHash"])
@@ -163,6 +171,12 @@ export default defineSchema({
     /** True while its claimed run waits on its owner (`wake:waiting`). */
     waiting: v.optional(v.boolean()),
     finishedAt: v.optional(v.number()),
+    /**
+     * When its one scheduled job next runs (upkeep.ts): the end of its wait
+     * while live, its deletion once ended. A job for any other time is
+     * stale and stops, so a summons has one chain however often it changes.
+     */
+    dueAt: v.optional(v.number()),
   })
     .index("by_subject_agent", ["subject", "agent", "state"])
     .index("by_subject_state", ["subject", "state", "agent"])

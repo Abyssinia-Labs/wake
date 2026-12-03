@@ -4,7 +4,6 @@
 // app's name. Each finds the place by its key's hash and answers for that
 // place's agent only.
 import { ConvexError, v } from "convex/values";
-import { internal } from "./_generated/api.js";
 import type { Doc } from "./_generated/dataModel.js";
 import { type MutationCtx, mutation, type QueryCtx, query } from "./_generated/server.js";
 import { LEASE_MS } from "./deadlines.js";
@@ -13,6 +12,7 @@ import { hashSecret, KEY_SHAPE } from "./keys.js";
 import { isRevoked } from "./revoke.js";
 import { target, tool } from "./schema.js";
 import { cleanReason, isRunReport } from "./shape.js";
+import { scheduleDue } from "./upkeep.js";
 
 /** Oldest first, at most this many: Wake runs two at a time. */
 const PENDING_LIMIT = 50;
@@ -103,15 +103,14 @@ export const claim = mutation({
       return { claimed: false as const };
     const now = Date.now();
     const prompt = await takePrompt(ctx, row);
-    await ctx.db.patch(row._id, {
+    // The lease: a day without a word from the run, and it fails (upkeep.ts).
+    await scheduleDue(ctx, row._id, now + LEASE_MS, {
       state: "claimed",
       place: place._id,
       claimedAt: now,
       updatedAt: now,
     });
     await seen(ctx, place, now, { lastClaimAt: now });
-    // The lease: a day without a word from the run, and it fails (upkeep.ts).
-    await ctx.scheduler.runAt(now + LEASE_MS, internal.upkeep.due, { id: row._id });
     return { claimed: true as const, run: { prompt } };
   },
 });
@@ -184,11 +183,10 @@ export const waiting = mutation({
     const row = await claimedBy(ctx, place, args.id);
     if (!row) return null;
     const now = Date.now();
-    await ctx.db.patch(row._id, { waiting: args.waiting, updatedAt: now });
+    const patch = { waiting: args.waiting, updatedAt: now };
     // Done waiting, its lease is a day again: sooner than the week's wake-up.
-    if (row.waiting && !args.waiting) {
-      await ctx.scheduler.runAt(now + LEASE_MS, internal.upkeep.due, { id: row._id });
-    }
+    if (row.waiting && !args.waiting) await scheduleDue(ctx, row._id, now + LEASE_MS, patch);
+    else await ctx.db.patch(row._id, patch);
     await seen(ctx, place, now);
     return null;
   },

@@ -27,6 +27,8 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
   `403 agent_unavailable`, as the spec says. Its waiting summonses are dropped and its running
   ones fail, in batches through the scheduler. Revoking is permanent: use a new agent id to start
   again.
+- **Call `revokeAgent` again for agents you revoked before upgrading.** 0.4 kept no revoked row,
+  so a new code made for such an agent would still pair. Calling it again is safe.
 
 ### Changed
 
@@ -46,8 +48,11 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
 - **A summons's prompt is kept in its own table.** `wake:pending`, `wake:runs`, `forOwner` and
   `forSubject` read summons rows reactively, and a 64 KiB prompt on each could push `forOwner`
   past Convex's 16 MB read limit. Only a winning `wake:claim` reads the prompt now, and it is
-  deleted once claimed or ended. Summonses made before this release keep theirs on the row, and
-  `claim` still reads it there: no migration is needed (`migrate` moves them, below).
+  deleted once claimed or ended. Summonses made before this release keep theirs on the row
+  until you run `migrate` once (below): `claim` still reads it there, but until then `forOwner`
+  can still pass the limit on old rows.
+- **Alerts skip a Web Push endpoint off the browsers' push services.** One a device registered
+  before this release is never re-checked by `wake:push`, so `alertTargets` leaves it out.
 - **`wake:finish`'s reason loses control and format characters.** Your app shows it to people.
 - **`wake:push` takes a Web Push endpoint only on a browser's push service.** Google's, Mozilla's,
   Apple's or Microsoft's (`WEB_PUSH_HOSTS`): your server posts to it, so a device can't point it
@@ -55,9 +60,9 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
 
 - **Nothing waits for ever.** A claimed run with no word from its machine (claim, `wake:started`,
   `wake:waiting`) in 24 hours fails, "No word from the machine in 24 hours." (seven days while it
-  waits on its owner). An ask nobody answers and an open summons nobody claims are dropped after
-  seven days. Each is one scheduled job for the row when it is due, not a sweep. A run that goes
-  longer than a day should call `wake:started` again now and then.
+  waits on its owner). Wake sends `wake:started` again every few hours during a run to keep its
+  claim. An ask nobody answers and an open summons nobody claims are dropped after seven days.
+  Each summons has one scheduled job at a time (`dueAt`), not a sweep.
 - **Forgetting a place fails what it was running.** "The machine was forgotten.": nothing would
   finish it, and it blocked its subject.
 - **What is done with is deleted.** Codes an hour after they expire, rate-limit windows when they
@@ -67,10 +72,13 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
 
 ### Added
 
-- **`migrate`, once after upgrading.** `wake.migrate(ctx)` moves old prompts off their rows and
-  gives rows made before this release their deadlines and deletions, a page of 100 at a time
-  through the scheduler. Everything works without it, but old claimed runs stay claimed (until the
-  subject is asked about again) and old rows are kept.
+- **`migrate`: run it once after upgrading from 0.4.** `wake.migrate(ctx)` moves old prompts off
+  their rows, so `forOwner` stays under Convex's read limit, and gives rows made before this
+  release their deadlines and deletions, a page of 100 at a time through the scheduler. It
+  deletes at once what is already past keeping: summonses that ended over 90 days ago, places
+  and devices forgotten over 30 days ago, and expired codes. It runs once (a second call answers
+  false) and touches only rows made before it started. Until it runs, old claims stay claimed
+  until their subject is asked about again, and old prompts stay on their rows.
 
 ### Fixed
 

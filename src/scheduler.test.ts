@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Claim, Outcome, Summons } from "./contract";
 import { PRIVATE_FAILURE, Shareable } from "./errors";
-import { type Place, Scheduler, type SchedulerOptions } from "./scheduler";
+import { dailyLedger, type Place, Scheduler, type SchedulerOptions } from "./scheduler";
 
 const s = (id: string, at: number): Summons => ({
   id,
@@ -147,4 +147,59 @@ describe("Scheduler", () => {
     expect(place.claims).toEqual(["x", "x"]);
     expect(place.finished).toEqual([{ id: "x", outcome: "done" }]);
   });
+});
+
+// The 2026-12-03 review (C8): one app could spend the person's agent quota.
+test("an app past its runs for the day waits, and the others don't", async () => {
+  let now = 0;
+  const sch = scheduler({
+    now: () => now,
+    perAppPerDay: () => 2,
+    work: async (_p, summons) => ({ id: summons.id, outcome: "done" }),
+  });
+  const busy = fakePlace("busy.example/claude-1", () => won);
+  const other = fakePlace("other.example/claude-1", () => won);
+  sch.offer(busy, [s("b1", 1), s("b2", 2), s("b3", 3)]);
+  sch.offer(other, [s("o1", 4)]);
+  await settle();
+  expect(busy.claims).toEqual(["b1", "b2"]);
+  expect(other.claims).toEqual(["o1"]);
+  now = 24 * 60 * 60_000 + 1;
+  sch.poke();
+  await settle();
+  expect(busy.claims).toEqual(["b1", "b2", "b3"]);
+});
+
+// The PR 68 review (C8): the count lived in memory, so a restart reset it.
+test("the day's count outlives a restart", async () => {
+  let kept: Record<string, number[]> = {};
+  const ledger = {
+    load: () => kept,
+    save: (day: Record<string, number[]>) => {
+      kept = { ...day };
+    },
+  };
+  const work = async (_p: Place, summons: Summons): Promise<Outcome> => ({
+    id: summons.id,
+    outcome: "done",
+  });
+  const first = scheduler({ now: () => 0, perAppPerDay: () => 1, ledger, work });
+  const place = fakePlace("busy.example/claude-1", () => won);
+  first.offer(place, [s("b1", 1)]);
+  await settle();
+  const again = scheduler({ now: () => 1, perAppPerDay: () => 1, ledger, work });
+  const later = fakePlace("busy.example/claude-1", () => won);
+  again.offer(later, [s("b2", 2)]);
+  await settle();
+  expect(later.claims).toEqual([]);
+});
+
+// The PR 68 review, round 2: a count that couldn't be kept was swallowed.
+test("a day's count that can't be kept is said, once", () => {
+  const said: string[] = [];
+  const ledger = dailyLedger("/nonexistent-folder/daily.json", (line) => said.push(line));
+  ledger.save({ a: [1] });
+  ledger.save({ a: [1, 2] });
+  expect(said).toHaveLength(1);
+  expect(said[0]).toContain("Could not keep the day's run count");
 });

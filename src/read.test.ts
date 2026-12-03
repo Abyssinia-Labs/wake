@@ -1,6 +1,21 @@
 import { expect, test } from "bun:test";
 import { read, readPath, shown } from "./commands/read";
 import type { Exec } from "./exec";
+import type { FenceRecord } from "./run-fence";
+
+const FENCE: FenceRecord = {
+  cwd: "/w",
+  gitDir: "/c/.git/worktrees/w",
+  commonDir: "/c/.git",
+  repo: "acme/widgets",
+  branch: "gat-1",
+  defaultBranch: "main",
+  domain: "example.com",
+  git: "/usr/bin/git",
+  gh: "/usr/bin/gh",
+  path: "/usr/bin",
+  configHash: "",
+};
 
 test("a comment's address becomes one fixed read, and nothing else does", () => {
   expect(readPath("https://github.com/acme/widgets/pull/13#discussion_r7")).toBe(
@@ -45,9 +60,18 @@ test("asks gh for exactly that path, with no flags", async () => {
     calls.push(cmd);
     return { code: 0, stdout: JSON.stringify({ user: { login: "ada" }, body: "hi" }), stderr: "" };
   };
-  await read("https://github.com/acme/widgets/pull/13#discussion_r7", run);
-  expect(calls).toEqual([["gh", "api", "repos/acme/widgets/pulls/comments/7"]]);
-  await expect(read("https://github.com/acme/widgets/pull/13", run)).rejects.toThrow(
+  const fence = async (): Promise<FenceRecord> => ({ ...FENCE, repo: "acme/widgets" });
+  await read("https://github.com/acme/widgets/pull/13#discussion_r7", run, fence);
+  expect(calls).toEqual([["/usr/bin/gh", "api", "repos/acme/widgets/pulls/comments/7"]]);
+  await expect(read("https://github.com/acme/widgets/pull/13", run, fence)).rejects.toThrow(
     "GitHub comment's address",
   );
+});
+
+test("reads only the run's own repository (the 2026-12-03 review, C3)", async () => {
+  const run: Exec = async () => ({ code: 0, stdout: "{}", stderr: "" });
+  const fence = async (): Promise<FenceRecord> => ({ ...FENCE, repo: "acme/widgets" });
+  await expect(
+    read("https://github.com/person/private/pull/1#discussion_r7", run, fence),
+  ).rejects.toThrow("acme/widgets only");
 });

@@ -3,17 +3,34 @@
 import { mkdir } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { type ClaudeResult, type ClaudeRun, runClaude } from "./claude";
+import { checkClone } from "./clone-guard";
+import { codexSettingsIn } from "./codex-trust";
 import { approveLine } from "./commands/repos";
-import { type Config, type PairedApp, type Paths, type RunMode, repoApproved } from "./config";
-import type { AgentTool, Outcome, Run, RunReport, Summons } from "./contract";
+import {
+  type Config,
+  type PairedApp,
+  type Paths,
+  paths,
+  type RunMode,
+  repoApproved,
+} from "./config";
+import {
+  type AgentTool,
+  type Outcome,
+  plainText,
+  type Run,
+  type RunReport,
+  type Summons,
+} from "./contract";
 import type { Exec } from "./exec";
 import { herdrRunning, runInHerdr } from "./herdr";
 import type { Waiting } from "./herdr-waiting";
 import { lastRunOn, readHistory } from "./history";
 import { installDependencies } from "./install";
-import { madeWorktrees, rememberWorktree } from "./made";
+import { madeBranches, madeWorktrees, rememberBranch, rememberWorktree } from "./made";
 import { describeModel } from "./models";
 import { findClone } from "./repos";
+import { type Guard, type Guarded, pushAfterRun, realGuard } from "./run-guard";
 import { runName, runTitle } from "./run-name";
 import { runCodex } from "./runners/codex";
 import { runCursor } from "./runners/cursor";
@@ -40,10 +57,18 @@ export type RunDeps = {
     how: { mode: RunMode; ref: string; tool: AgentTool },
   ) => Promise<ClaudeResult>;
   newId: () => string;
+  /** The run's reach, settled before it starts (run-guard.ts); none in a test that fakes the tools. */
+  guard?: Guard;
+  /** The local branches Wake made, as `<clone>#<branch>` (made.ts). */
+  madeBranches?: () => Promise<string[]>;
+  /** Pushes a Codex run's branch after it ends, saying what it did (run-tools.ts). */
+  pushAfter?: (cwd: string) => Promise<string | null>;
 };
 
-export const realDeps = (exec: Exec): RunDeps => ({
+export const realDeps = (exec: Exec, fences: string = paths().fences): RunDeps => ({
   exec,
+  guard: realGuard(fences),
+  pushAfter: (cwd) => pushAfterRun(exec, fences, cwd),
   herdrUp: () => herdrRunning(exec),
   claude: async (run, how) => {
     if (how.mode === "herdr") return await runInHerdr({ ...run, ref: how.ref }, exec);
@@ -62,18 +87,24 @@ export function composePrompt(
   sessionId: string | null,
   followUp?: string,
 ): string {
-  return [
-    run.prompt.trim(),
-    "",
-    `Summons ${summons.id}: ${summons.kind}, ${summons.target.ref} (${summons.target.url}).`,
-    ...(followUp
-      ? [
-          `This follows up your earlier run on ${summons.target.ref}, ${followUp}: you are in its session and worktree, so what you did and said there is yours to build on.`,
-        ]
-      : []),
-    ...(sessionId ? [`Session ${sessionId}.`] : []),
-  ].join("\n");
+  // Cleaned whole: the app's ref and URL reach the terminal in herdr too.
+  return plainText(
+    [
+      run.prompt.trim(),
+      "",
+      `Summons ${summons.id}: ${summons.kind}, ${summons.target.ref} (${summons.target.url}).`,
+      ...(followUp
+        ? [
+            `This follows up your earlier run on ${summons.target.ref}, ${followUp}: you are in its session and worktree, so what you did and said there is yours to build on.`,
+          ]
+        : []),
+      ...(sessionId ? [`Session ${sessionId}.`] : []),
+    ].join("\n"),
+  );
 }
+
+/** Well inside the day an app waits before it fails a claim it hears nothing of. */
+export const HEARTBEAT_MS = 4 * 60 * 60_000;
 
 // One run per branch at a time: two would share a worktree, and each would
 // commit over the other's work. A second waits for the first.
@@ -88,6 +119,14 @@ export async function oneAtATime<T>(key: string, work: () => Promise<T>): Promis
   } finally {
     if (branches.get(key) === mine) branches.delete(key);
   }
+}
+
+/**
+ * The name of a pairing's room: its domain, not the name the app gives
+ * itself, which another domain could give too (the 2026-12-03 review, C1).
+ */
+export function roomName(app: Pick<PairedApp, "domain">): string {
+  return app.domain.replace(/[^A-Za-z0-9.-]/g, "_");
 }
 
 /** A room for runs without a repository: the app's own folder, never outside `rooms`. */
@@ -121,8 +160,10 @@ async function runOne(
     paths: Paths;
     deps: RunDeps;
     onStart: (s: Started) => void;
-    /** Tells the app the run started (`wake:started`); false when it can't hear it. */
+    /** Tells the app the run started (`wake:started`), and again while it goes; false when it can't hear it. */
     report?: (run: RunReport) => Promise<boolean>;
+    /** How often a run going on says so again; every four hours when absent. */
+    heartbeatMs?: number;
     /** Each step of the run, for the listener's log. */
     onEvent?: (line: string) => void;
     /** Aborted when its owner stops the run (`wakectl stop`). */
@@ -135,6 +176,8 @@ async function runOne(
   if (o.signal?.aborted) return { id: summons.id, outcome: "failed", reason: STOPPED };
   let cwd: string;
   let defaultBranch: string | undefined;
+  let clone = "";
+  const tool = toolOf(app) ?? "claude";
 
   if (summons.repo && summons.branch) {
     if (!repoApproved(o.config, app.domain, summons.repo)) {
@@ -144,8 +187,8 @@ async function runOne(
         reason: `This machine hasn't approved ${summons.repo.toLowerCase()} for ${app.domain}. To let runs work there: ${approveLine(app.domain, summons.repo)}`,
       };
     }
-    const clone = await findClone(o.deps.exec, summons.repo, o.config.roots);
-    if (!clone) {
+    const found = await findClone(o.deps.exec, summons.repo, o.config.roots);
+    if (!found) {
       return {
         id: summons.id,
         outcome: "failed",
@@ -153,30 +196,57 @@ async function runOne(
         reason: `No clone of ${summons.repo} in the folders Wake looks in (wakectl status).`,
       };
     }
+    clone = found;
+    await checkClone(o.deps.exec, clone, o.paths.clones);
     const prepared = await prepareWorktree(o.deps.exec, {
       clone,
       branch: summons.branch,
-      root: worktreeRoot(toolOf(app) ?? "claude", clone),
+      root: worktreeRoot(tool, clone),
       ours: async (path) => isMade(await madeWorktrees(o.paths.made), path),
+      madeBranch: async (branch) =>
+        (await (o.deps.madeBranches ?? (() => madeBranches(o.paths.branches)))()).includes(
+          `${clone}#${branch}`,
+        ),
     });
     cwd = prepared.cwd;
     await rememberWorktree(o.paths.made, cwd);
+    if (prepared.created) await rememberBranch(o.paths.branches, clone, summons.branch);
     await installDependencies(o.deps.exec, cwd, (line) => o.onEvent?.(line));
     defaultBranch = prepared.defaultBranch;
   } else {
     // No repository: an empty folder per app, with the app's tools only.
-    cwd = roomOf(o.paths.rooms, app.app);
+    cwd = roomOf(o.paths.rooms, roomName(app));
     await mkdir(cwd, { recursive: true });
   }
 
-  // The listener only connects a pairing with a tool, so this is never the fallback.
-  const tool = toolOf(app) ?? "claude";
+  if (tool === "codex" && defaultBranch && (await codexSettingsIn(cwd))) {
+    return {
+      id: summons.id,
+      outcome: "failed",
+      reason:
+        "The branch has its own .codex settings, which Codex would load, so Wake won't run Codex on it.",
+    };
+  }
+  const guarded: Guarded = (await o.deps.guard?.({
+    tool,
+    app,
+    cwd,
+    ...(summons.repo && summons.branch && defaultBranch
+      ? { repo: { name: summons.repo, branch: summons.branch, defaultBranch, clone } }
+      : {}),
+  })) ?? { readDenials: [], writeDenials: [], mcpRefused: false };
+  if (guarded.mcpRefused) {
+    o.onEvent?.(
+      `the MCP server ${app.mcpServer ?? app.app} points at ${guarded.elsewhere ?? "another app"}, not ${app.domain}: this run may not use it`,
+    );
+  }
   // A follow-up on the same ask continues the run that answered the last one
   // (the owner's call, 2026-10-25): its session, in its worktree, and in
   // herdr its tab while that is open. Only when there is none to continue
   // does a new session start, so follow-ups don't pile up as new agents.
   const earlier = lastRunOn(await readHistory(o.paths.history), {
     app: app.app,
+    domain: app.domain,
     ref: summons.target.ref,
     tool,
     cwd,
@@ -195,39 +265,60 @@ async function runOne(
     o.onEvent?.("herdr is not running, so this run is headless");
   }
   o.onStart({ sessionId: ours ? sessionId : "", cwd, tool, name, herdr });
-  const acknowledged =
-    (await o.report?.({ name, tool, ...(ours ? { session: sessionId } : {}) })) ?? false;
+  let said: RunReport = { name, tool, ...(ours ? { session: sessionId } : {}) };
+  const acknowledged = (await o.report?.(said)) ?? false;
+  // The app fails a claim it hears nothing of for a day (wake/v1, "A summons's
+  // life"), so a long run says it is still going every few hours.
+  const beat = o.report
+    ? setInterval(() => void o.report?.(said).catch(() => false), o.heartbeatMs ?? HEARTBEAT_MS)
+    : undefined;
+  beat?.unref?.();
   const model = o.config.models[tool];
   // Codex doesn't say which model it began on, so the log says what was asked for.
   if (model) o.onEvent?.(`model: ${describeModel(tool, model)}`);
-  const result = await o.deps.claude(
-    {
-      cwd,
-      sessionId,
-      ...(earlier ? { resume: true } : {}),
-      tool,
-      acknowledged,
-      onSession: (id) => {
-        o.onStart({ sessionId: id, cwd, tool, name, herdr });
-        void o.report?.({ name, tool, session: id });
+  let result: ClaudeResult;
+  try {
+    result = await o.deps.claude(
+      {
+        cwd,
+        sessionId,
+        ...(earlier ? { resume: true } : {}),
+        tool,
+        acknowledged,
+        onSession: (id) => {
+          o.onStart({ sessionId: id, cwd, tool, name, herdr });
+          said = { name, tool, session: id };
+          void o.report?.(said);
+        },
+        prompt: composePrompt(run, summons, ours ? sessionId : null, earlier ? name : undefined),
+        mcpServer: app.mcpServer ?? app.app,
+        ...(guarded.mcpRefused ? { mcpRefused: true } : {}),
+        ...(guarded.readDenials.length > 0 ? { readDenials: guarded.readDenials } : {}),
+        ...(guarded.writeDenials.length > 0 ? { writeDenials: guarded.writeDenials } : {}),
+        ...(guarded.signIn ? { signIn: guarded.signIn } : {}),
+        defaultBranch,
+        ...(summons.branch ? { branch: summons.branch } : {}),
+        extraAllowedTools: o.config.extraAllowedTools,
+        timeoutMs: o.config.runTimeoutMinutes * 60_000,
+        name: runTitle(summons.target.ref, name),
+        runName: name,
+        permissionMode: o.config.permissionMode,
+        ...(model ? { model } : {}),
+        trustFolder: o.config.trustCodexWorktrees,
+        ...(o.onEvent ? { onEvent: o.onEvent } : {}),
+        ...(o.signal ? { signal: o.signal } : {}),
+        ...(o.onWaiting ? { onWaiting: o.onWaiting } : {}),
       },
-      prompt: composePrompt(run, summons, ours ? sessionId : null, earlier ? name : undefined),
-      mcpServer: app.mcpServer ?? app.app,
-      defaultBranch,
-      ...(summons.branch ? { branch: summons.branch } : {}),
-      extraAllowedTools: o.config.extraAllowedTools,
-      timeoutMs: o.config.runTimeoutMinutes * 60_000,
-      name: runTitle(summons.target.ref, name),
-      runName: name,
-      permissionMode: o.config.permissionMode,
-      ...(model ? { model } : {}),
-      trustFolder: o.config.trustCodexWorktrees,
-      ...(o.onEvent ? { onEvent: o.onEvent } : {}),
-      ...(o.signal ? { signal: o.signal } : {}),
-      ...(o.onWaiting ? { onWaiting: o.onWaiting } : {}),
-    },
-    { mode: herdr ? "herdr" : "headless", ref: summons.target.ref, tool },
-  );
+      { mode: herdr ? "herdr" : "headless", ref: summons.target.ref, tool },
+    );
+  } finally {
+    clearInterval(beat);
+  }
+  // Codex has no network in its sandbox, so Wake pushes what it committed (runners/codex.ts).
+  if (tool === "codex" && defaultBranch && !o.signal?.aborted) {
+    const pushed = await o.deps.pushAfter?.(cwd);
+    if (pushed) o.onEvent?.(pushed);
+  }
   if (result.ok) return { id: summons.id, outcome: "done" };
   // A tool ended by `wakectl stop` exits like a failure; the app hears why.
   const reason = o.signal?.aborted ? STOPPED : result.reason;

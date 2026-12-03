@@ -47,3 +47,21 @@ test("a failed install is said, and the run goes on", async () => {
   expect(await installDependencies(exec, cwd, (line) => said.push(line))).toBe(false);
   expect(said[0]).toContain("bun install failed: error: lockfile had changes");
 });
+
+test("with no bun installed, nothing is spawned and the run goes on (the 2026-12-03 review, C10)", async () => {
+  const cwd = join(root, "no-bun");
+  await mkdir(cwd, { recursive: true });
+  await writeFile(join(cwd, "bun.lock"), "{}");
+  const { calls, exec } = recorder();
+  const said: string[] = [];
+  expect(
+    await installDependencies(
+      exec,
+      cwd,
+      (line) => said.push(line),
+      () => null,
+    ),
+  ).toBe(false);
+  expect(calls).toEqual([]);
+  expect(said[0]).toContain("bun isn't installed");
+});

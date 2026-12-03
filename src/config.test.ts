@@ -19,6 +19,10 @@ test("Wake's files are the person's alone, an older install's included", async (
     paused: join(home, "paused"),
     worktrees: join(home, "worktrees"),
     made: join(home, "worktrees.json"),
+    branches: join(home, "branches.json"),
+    fences: join(home, "fences"),
+    clones: join(home, "clones.json"),
+    daily: join(home, "daily.json"),
     asked: join(home, "asked-repos.json"),
     history: join(home, "runs.json"),
     stops: join(home, "stop"),
@@ -60,4 +64,13 @@ test("approved repositories load in lower case, and nothing malformed survives",
     if (saved === undefined) delete process.env.WAKE_HOME;
     else process.env.WAKE_HOME = saved;
   }
+});
+
+// The PR 68 review: under $WAKE_HOME the run tools found no record, because
+// the listener wrote them in $WAKE_HOME and the tools read the fixed folder.
+test("the run tools' records stay where the run tools read them, $WAKE_HOME or not", async () => {
+  const { paths } = await import("./config");
+  const { fenceDir } = await import("./run-fence");
+  expect(paths({ WAKE_HOME: "/tmp/w" }, "darwin").fences).toBe(fenceDir("darwin"));
+  expect(paths({}, "linux").fences).toBe(fenceDir("linux"));
 });

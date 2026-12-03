@@ -2,6 +2,7 @@
 // most `maxRuns` at once, none while paused. Each claim races every other
 // place of the same agent (the pattern's third principle); a lost race is
 // not an error, it is someone else's run.
+import { readFileSync, writeFileSync } from "node:fs";
 import type { Claim, Outcome, Run, RunReport, Summons } from "./contract";
 import { reasonFor } from "./errors";
 import { messageOf } from "./log";
@@ -29,7 +30,19 @@ export type SchedulerOptions = {
   retryMs?: number;
   /** Waits between tries to report an outcome. */
   finishBackoffMs?: number[];
+  /** Runs one app may start in a day; unlimited when absent. */
+  perAppPerDay?: () => number;
+  /**
+   * Where the day's count is kept, so a restart or an update doesn't reset
+   * it (the PR 68 review, C8): read once, written at each change.
+   */
+  ledger?: { load: () => Record<string, number[]>; save: (day: Record<string, number[]>) => void };
 };
+
+const DAY_MS = 24 * 60 * 60_000;
+
+/** The app a place is for: its domain, whichever of its agents. */
+const appOf = (domain: string): string => domain.split("/")[0] ?? domain;
 
 const keyOf = (domain: string, id: string): string => `${domain}\u0000${id}`;
 
@@ -40,9 +53,24 @@ export class Scheduler {
   private readonly passed = new Set<string>();
   private readonly retryAt = new Map<string, number>();
   private running = 0;
+  /** When each app's runs of the last day were claimed (the 2026-12-03 review, C8). */
+  private readonly started = new Map<string, number[]>();
+  private readonly capped = new Set<string>();
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(private readonly o: SchedulerOptions) {}
+  constructor(private readonly o: SchedulerOptions) {
+    for (const [app, times] of Object.entries(o.ledger?.load() ?? {})) {
+      if (Array.isArray(times))
+        this.started.set(
+          app,
+          times.filter((at) => typeof at === "number"),
+        );
+    }
+  }
+
+  private keepDay(): void {
+    this.o.ledger?.save(Object.fromEntries(this.started));
+  }
 
   get active(): number {
     return this.running;
@@ -82,18 +110,31 @@ export class Scheduler {
       const key = keyOf(place.domain, summons.id);
       if (this.busy.has(key) || this.passed.has(key)) continue;
       if ((this.retryAt.get(key) ?? 0) > now) continue;
+      if (this.atDailyCap(place.domain, now)) continue;
       this.busy.add(key);
       this.running += 1;
-      void this.take(place, summons, key);
+      // Counted as it is tried, so a burst can't slip past; given back if the claim isn't won.
+      const day = this.started.get(appOf(place.domain)) ?? [];
+      day.push(now);
+      this.started.set(appOf(place.domain), day);
+      this.keepDay();
+      void this.take(place, summons, key, now);
     }
   }
 
-  private async take(place: Place, summons: Summons, key: string): Promise<void> {
+  private async take(place: Place, summons: Summons, key: string, at: number): Promise<void> {
+    const giveBack = (): void => {
+      const day = this.started.get(appOf(place.domain)) ?? [];
+      const i = day.indexOf(at);
+      if (i !== -1) day.splice(i, 1);
+      this.keepDay();
+    };
     try {
       let claim: Claim;
       try {
         claim = await place.claim(summons.id);
       } catch (error) {
+        giveBack();
         this.later(key);
         this.o.note(
           `Could not claim ${summons.target.ref} on ${place.domain}: ${messageOf(error)}`,
@@ -101,6 +142,7 @@ export class Scheduler {
         return;
       }
       if (!claim.claimed) {
+        giveBack();
         this.passed.add(key);
         return;
       }
@@ -118,6 +160,28 @@ export class Scheduler {
       this.busy.delete(key);
       this.pump();
     }
+  }
+
+  /**
+   * Whether the app has started as many runs as a day allows: an app the
+   * person paired can't spend all of their agent's quota, nor fill the disk
+   * with worktrees.
+   */
+  private atDailyCap(domain: string, now: number): boolean {
+    const most = this.o.perAppPerDay?.();
+    if (most === undefined) return false;
+    const app = appOf(domain);
+    const recent = (this.started.get(app) ?? []).filter((at) => at > now - DAY_MS);
+    this.started.set(app, recent);
+    if (recent.length < most) {
+      this.capped.delete(app);
+      return false;
+    }
+    if (!this.capped.has(app)) {
+      this.capped.add(app);
+      this.o.note(`${app} has started ${most} runs in a day, its most; it waits (wakectl limits).`);
+    }
+    return true;
   }
 
   private later(key: string): void {
@@ -150,4 +214,32 @@ export class Scheduler {
       }
     }
   }
+}
+
+/** The day's count in a file of Wake's own, written whole each time. */
+export function dailyLedger(
+  file: string,
+  note: (line: string) => void = () => {},
+): NonNullable<SchedulerOptions["ledger"]> {
+  let failing = false;
+  return {
+    load: () => {
+      try {
+        const raw: unknown = JSON.parse(readFileSync(file, "utf8"));
+        return typeof raw === "object" && raw !== null ? (raw as Record<string, number[]>) : {};
+      } catch {
+        return {};
+      }
+    },
+    save: (day) => {
+      try {
+        writeFileSync(file, JSON.stringify(day), { mode: 0o600 });
+        failing = false;
+      } catch (error) {
+        // Said once until it works again: a restart would forget today's count (the PR 68 review).
+        if (!failing) note(`Could not keep the day's run count in ${file}: ${messageOf(error)}`);
+        failing = true;
+      }
+    },
+  };
 }

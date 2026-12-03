@@ -15,6 +15,63 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
   tells it every four hours that a run is still going.
 - **Wake for GitHub: a run nobody hears from for a day, or an ask nobody takes in a week, ends.**
   The bridge sweeps every 15 minutes, as wake-server 0.6 asks, and says why on the issue.
+- **A Codex run has no network and keeps git's folder read-only.** It leaves its changes in the
+  worktree for you to commit; a commit already on its branch Wake pushes when it ends. A branch
+  that ships its own `.codex` settings gets no Codex run.
+- **A run reads nothing in your home but its worktree, its clone's git folder and toolchains.**
+  Before, only a list of known secret folders was hidden from its shell.
+- **Runs no longer load your own Claude Code permissions, sandbox or hooks.** Your allow rules and
+  sandbox settings widened every run; a run keeps how Claude Code signs in, your environment and
+  your plugins.
+- **Rooms and follow-ups belong to the domain an app was paired from.** A room is now
+  `rooms/<domain>`, and a run from before the update isn't continued, so each app starts one
+  fresh room and session after you update.
+
+### Added
+
+- **Each app starts at most 30 runs a day.** An app you paired can no longer spend all of your
+  agent's quota or fill the disk with worktrees, and a restart doesn't reset the count.
+  `wakectl limits per-app 50` changes it.
+- **`wakectl push`, `wakectl fetch` and `wakectl gh` are what a run pushes and uses gh with.** They
+  work only inside a run's worktree, for its own repository and branch, with git hooks off.
+- **`wakectl repos trust-clone <folder>` accepts a clone's git settings as they are.** Wake runs no
+  git in a clone whose settings that can run a command (`core.sshCommand`, a remote's
+  `uploadpack`, `core.fsmonitor` and the like) changed since it first saw it, until you look.
+
+### Security
+
+- **Nothing a branch ships runs when `wakectl` starts in its worktree.** Bun loaded the
+  worktree's `bunfig.toml` and `.env`; `wakectl` and the compiled binaries now load neither.
+- **A run's shell can't write its clone's git settings, hooks or default branch.** A Codex run
+  could write the clone's whole `.git` folder, which Wake's own git and yours obey.
+- **Each shell line of a Claude Code run that starts a run tool is checked first.** A `$(…)`, a
+  redirection, a pipe or a `VAR=value` beside `wakectl` ran outside the sandbox with it.
+- **Wake runs git in a run's worktree only through the git folders its clone vouches for.** A
+  run that pointed its worktree's `.git` at a folder of its own had Wake's push and tidy obey
+  that folder's settings.
+- **The check on each shell line blocks when it can't run.** It used to let a line by.
+- **An app can't take another app's name.** Pairing refuses a name another domain is paired
+  under, and a run is denied an MCP server of its app's name that points at another host, or
+  that is a program on this machine.
+- **Raw `git push`, `git fetch` and `gh` no longer run outside the sandbox.** A pattern let
+  through `git fetch --upload-pack`, a pre-push hook, and `gh pr comment -R other/repo
+  --body-file ~/.aws/credentials`.
+- **A run never lands on a branch that is yours.** On macOS `Main` was `main`; now a branch that
+  differs from another only in case, or a local branch Wake didn't make that tracks nothing on
+  origin, is refused, as are `refs/…` and `HEAD`.
+- **The prompt reaches the terminal without control characters.** In herdr, an escape or the end
+  of a bracketed paste in a prompt could become keys typed.
+- **A Codex worktree is trusted only for its run.** The trust Wake adds is taken out when the
+  turn ends, so settings written there don't load next time.
+
+### Fixed
+
+- **`wakectl check` says when an app's rate limit stopped it.** A 429 reads as "rate-limited,
+  run it again in a few minutes", not as a wrong answer.
+- **A run longer than a day keeps its claim.** Wake tells the app again every four hours that a
+  run is still going, so an app that fails a claim it hears nothing of for a day doesn't end it.
+- **A summons on a Bun repository no longer fails when `bun` isn't installed.** The single
+  binary carries its own Bun; Wake now skips the install and says so.
 
 ## 0.6.0 — 2026-10-25
 

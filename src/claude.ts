@@ -16,6 +16,14 @@ export type ClaudeRun = {
   resume?: boolean;
   prompt: string;
   mcpServer: string;
+  /** An MCP server of that name points at another app: the run is denied it (run.ts, mcp-owner.ts). */
+  mcpRefused?: boolean;
+  /** What the run's shell may not read in the home (read-fence.ts). */
+  readDenials?: string[];
+  /** What the run's shell may never write in its clone's git folder (run-guard.ts). */
+  writeDenials?: string[];
+  /** How the person's Claude Code signs in, from their own settings (claude-user.ts). */
+  signIn?: Record<string, unknown>;
   /** The default branch when the run has a repository; absent for a room. */
   defaultBranch?: string;
   /** The run's own branch, the one it may push (fence.ts). */
@@ -85,15 +93,27 @@ export function rules(
   ];
   if (o.defaultBranch && knowsId) {
     lines.push(
-      // --setting-sources user leaves the project's memory out with its settings.
+      // No project setting source leaves the project's memory out with its settings.
       "Wake doesn't load this repository's CLAUDE.md or .claude/rules for you: read them first, if it has them, and work by them.",
       // The first GitHub run (2026-10-11) chained `gh issue view 1; ls`, which ran sandboxed and couldn't read gh's sign-in.
-      "Shell commands run in a sandbox: they write only in this worktree and reach only GitHub and npm. git push, git fetch and gh run outside it, but only as a command of their own: chained with others (`gh issue view 1; ls`), the whole line runs inside the sandbox, where gh can't read its sign-in. Run each git push, git fetch and gh command on its own.",
+      "Shell commands run in a sandbox: they write only in this worktree, read nothing else in your person's home but the toolchains, and reach only GitHub and npm.",
     );
   }
   if (o.defaultBranch && o.tool === "cursor") {
     lines.push(
-      "Shell commands run in a sandbox with no network that writes only in this worktree. git push for your branch, git fetch, and gh's issue and pull request commands run outside it, each only as a command of its own, never chained with others.",
+      "Shell commands run in a sandbox with no network that writes only in this worktree.",
+    );
+  }
+  if (o.defaultBranch && o.tool === "codex") {
+    lines.push(
+      // The 2026-12-03 review (C2): Codex runs have no network and can't run a command outside their sandbox.
+      "Your sandbox has no network and Codex keeps git's folder read-only, so git commit, git push and gh don't work here. Leave your changes in this worktree and say in your final comment what you changed and that it is ready to commit; anything already committed on this branch, Wake pushes when you finish.",
+    );
+  }
+  if (o.defaultBranch && (o.tool ?? "claude") !== "codex") {
+    lines.push(
+      // The 2026-12-03 review (C3): raw git and gh outside the sandbox reached past the run's repository.
+      `Plain git push, git fetch and gh don't work here. Use Wake's run tools, each as a command of its own, never chained with others: \`wakectl push\` pushes your branch, \`wakectl fetch\` fetches origin, and \`wakectl gh <pr view|pr list|pr checks|pr diff|issue view|run view|run list|pr create|pr comment|pr edit|issue comment> …\` runs gh for this repository only, taking a number, never -R or a URL. A body goes in with --body '<text>' (single quotes), or --body-file and a file you wrote in the worktree's top folder, named plainly (reply.md). Nothing else may share the line: no here-document, $(…), backquotes, pipes, redirections, env or VAR=value; Wake refuses such a line, and Claude Code keeps it in the sandbox, where the run tools can't work. \`wakectl read <comment url>\` reads one comment.`,
     );
   }
   if (o.defaultBranch) {
@@ -123,9 +143,10 @@ export function claudeArgs(o: ClaudeRun): string[] {
     "--append-system-prompt",
     rules(o),
     // Wake's permissions and sandbox, and none of the branch's settings or
-    // hooks: the branch is the app's to name (fence.ts).
+    // hooks (the branch is the app's to name), nor the person's own, which
+    // would widen them (fence.ts, claude-user.ts).
     "--setting-sources",
-    "user",
+    "",
     "--settings",
     JSON.stringify(claudeSettings(o)),
   ];

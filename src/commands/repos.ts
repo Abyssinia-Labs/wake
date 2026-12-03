@@ -1,8 +1,11 @@
 // `wakectl repos`: which repositories each app may run in on this machine.
 // An app names the repository in each summons; without this, any clone in
 // the folders Wake looks in would do (the security pass, 2026-10-08).
-import { type Config, domainKey, loadConfig, saveConfig } from "../config";
+import { resolve } from "node:path";
+import { trustClone } from "../clone-guard";
+import { type Config, domainKey, loadConfig, paths, saveConfig } from "../config";
 import { isRepo } from "../contract";
+import { exec } from "../exec";
 import { say } from "../log";
 import { bold, cyan, dim, mark } from "../ui";
 
@@ -45,8 +48,17 @@ export async function repos(
 ): Promise<void> {
   const config = await loadConfig();
   if (action === undefined) return say(reposLines(config).join("\n"));
+  if (action === "trust-clone" && repo) {
+    const folder = resolve(repo);
+    const accepted = await trustClone(exec, folder, paths().clones);
+    return say(
+      `${mark.ok()} Wake runs git in ${bold(folder)} with its settings as they are${accepted.length ? `: ${accepted.join(", ")}` : ""}`,
+    );
+  }
   if ((action !== "allow" && action !== "remove") || !repo) {
-    throw new Error("usage: wakectl repos [allow|remove <owner/name>] [--app <domain>]");
+    throw new Error(
+      "usage: wakectl repos [allow|remove <owner/name>] [--app <domain>] | repos trust-clone <folder>",
+    );
   }
   if (!isRepo(repo)) throw new Error(`${repo} isn't owner/name, as on GitHub.`);
   const domain = domainOf(config, app);

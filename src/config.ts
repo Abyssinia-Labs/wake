@@ -1,10 +1,12 @@
 // Where Wake keeps things, and what it remembers between runs. Place keys
 // are not here: they live in the Keychain (secrets.ts).
+
 import { chmod, mkdir, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { type Agent, type AgentTool, isRepo, type Transport } from "./contract";
 import { type Models, readModels } from "./models";
+import { fenceDir } from "./run-fence";
 
 export type PairedApp = {
   /** As the person typed it to `wakectl pair`, and the Keychain's name for its key. */
@@ -28,6 +30,8 @@ export type Config = {
   roots: string[];
   maxRuns: number;
   runTimeoutMinutes: number;
+  /** Runs one app may start in a day (the 2026-12-03 review, C8). */
+  runsPerAppPerDay: number;
   /** Tools a run may use beyond Wake's list, in Claude Code's syntax. */
   extraAllowedTools: string[];
   /** Headless `claude -p`, or a tab in herdr to watch (falls back to headless). */
@@ -68,6 +72,14 @@ export type Paths = {
   worktrees: string;
   /** The list of worktrees Wake made (made.ts). */
   made: string;
+  /** The local branches Wake made (made.ts), so a run never takes over one of the person's. */
+  branches: string;
+  /** What each run's tools may reach (run-fence.ts). */
+  fences: string;
+  /** Each clone's git settings that can run a command, as Wake first saw them (clone-guard.ts). */
+  clones: string;
+  /** When each app's runs of the last day started, kept across restarts (scheduler.ts). */
+  daily: string;
   /** The repositories each app has named in a summons (asked.ts). */
   asked: string;
   /** The runs this machine made, by name, for `wakectl open` (history.ts). */
@@ -104,6 +116,11 @@ export function paths(env: NodeJS.ProcessEnv = process.env, platform = process.p
     paused: join(home, "paused"),
     worktrees: join(home, "worktrees"),
     made: join(home, "worktrees.json"),
+    branches: join(home, "branches.json"),
+    // Always here, $WAKE_HOME or not: the run tools read only here (run-fence.ts).
+    fences: fenceDir(platform),
+    clones: join(home, "clones.json"),
+    daily: join(home, "daily.json"),
     asked: join(home, "asked-repos.json"),
     history: join(home, "runs.json"),
     stops: join(home, "stop"),
@@ -118,6 +135,7 @@ export function defaults(): Config {
     roots: [join(homedir(), "Projects")],
     maxRuns: 2,
     runTimeoutMinutes: 120,
+    runsPerAppPerDay: 30,
     extraAllowedTools: [],
     run: "headless",
     permissionMode: "acceptEdits",
@@ -174,6 +192,7 @@ export async function loadConfig(): Promise<Config> {
     roots: strings(v.roots) ?? base.roots,
     maxRuns: positive(v.maxRuns) ?? base.maxRuns,
     runTimeoutMinutes: positive(v.runTimeoutMinutes) ?? base.runTimeoutMinutes,
+    runsPerAppPerDay: positive(v.runsPerAppPerDay) ?? base.runsPerAppPerDay,
     extraAllowedTools: strings(v.extraAllowedTools) ?? base.extraAllowedTools,
     run: RUN_MODES.find((mode) => mode === v.run) ?? base.run,
     trustCodexWorktrees: v.trustCodexWorktrees === true,

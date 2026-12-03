@@ -128,6 +128,7 @@ describe("each tool's own place", () => {
       clone,
       branch: "gat-72-gone",
       root: join(dir, "cursor-root"),
+      madeBranch: async () => true,
     });
     expect(fresh.cwd).toBe(join(dir, "cursor-root", "gat-72-gone"));
     expect(await git(exec, ["rev-parse", "--abbrev-ref", "HEAD"], fresh.cwd)).toBe("gat-72-gone");
@@ -182,5 +183,65 @@ describe("each tool's own place", () => {
     delete process.env.CODEX_HOME;
     expect(worktreeRoot("codex", "/p/gatherd", "/h")).toBe("/h/.codex/worktrees/wake/gatherd");
     if (saved !== undefined) process.env.CODEX_HOME = saved;
+  });
+});
+
+// The 2026-12-03 review (C5): a branch the app names must never land a run
+// on the person's own work.
+describe("the branch is the run's own", () => {
+  test("never the default branch, whatever its case", async () => {
+    await expect(
+      prepareWorktree(exec, { clone, branch: "Main", root: join(dir, "wt-case") }),
+    ).rejects.toThrow("default branch");
+    // Nor a branch that differs from another only in case: on macOS both are one file.
+    await git(exec, ["branch", "gat-80-case", "main"], clone);
+    await expect(
+      prepareWorktree(exec, {
+        clone,
+        branch: "GAT-80-case",
+        root: join(dir, "wt-case"),
+        madeBranch: async () => true,
+      }),
+    ).rejects.toThrow("only in case");
+  });
+
+  test("never a local branch Wake didn't make that doesn't track origin", async () => {
+    await git(exec, ["branch", "release-mine", "main"], clone);
+    await expect(
+      prepareWorktree(exec, { clone, branch: "release-mine", root: join(dir, "wt-81") }),
+    ).rejects.toThrow("didn't make");
+    // One Wake made is carried on.
+    const ours = await prepareWorktree(exec, {
+      clone,
+      branch: "release-mine",
+      root: join(dir, "wt-81"),
+      madeBranch: async (branch) => branch === "release-mine",
+    });
+    expect(await git(exec, ["rev-parse", "--abbrev-ref", "HEAD"], ours.cwd)).toBe("release-mine");
+  });
+
+  // The PR 68 review (C5): tracking origin isn't enough when it has commits origin lacks.
+  test("never a branch of the person's that has commits origin doesn't", async () => {
+    await git(exec, ["push", "--quiet", "origin", "main:gat-83-theirs"], clone);
+    await git(exec, ["fetch", "--quiet", "origin"], clone);
+    await git(exec, ["branch", "--track", "gat-83-theirs", "origin/gat-83-theirs"], clone);
+    const theirs = join(dir, "theirs-83");
+    await git(exec, ["worktree", "add", "--quiet", theirs, "gat-83-theirs"], clone);
+    await Bun.write(join(theirs, "mine.txt"), "unpushed\n");
+    await git(exec, ["add", "mine.txt"], theirs);
+    await git(exec, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "mine"], theirs);
+    await git(exec, ["worktree", "remove", "--force", theirs], clone);
+    await expect(
+      prepareWorktree(exec, { clone, branch: "gat-83-theirs", root: join(dir, "wt-83") }),
+    ).rejects.toThrow("didn't make");
+  });
+
+  test("a new branch says Wake made it", async () => {
+    const made = await prepareWorktree(exec, {
+      clone,
+      branch: "gat-82-new",
+      root: join(dir, "wt-82"),
+    });
+    expect(made.created).toBe(true);
   });
 });

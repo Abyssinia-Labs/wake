@@ -5,12 +5,15 @@
 // remote and in no merged pull request. One a run is in stays, one a herdr
 // tab still shows, and one a follow-up may still continue (run.ts).
 import { stat } from "node:fs/promises";
-import { dirname } from "node:path";
+import { checkClone } from "./clone-guard";
 import { untrustCodexFolder } from "./codex-trust";
 import type { Paths } from "./config";
 import { type Exec, git, gitOk } from "./exec";
 import type { RunRecord } from "./history";
+import { messageOf } from "./log";
 import { forgetWorktree, madeWorktrees } from "./made";
+import { findFence } from "./run-fence";
+import { cloneOf, type GitDirs, gitDirsOf, pointersHold } from "./worktree-pointers";
 
 /** A merged branch's worktree goes a day after its last run; a pushed one, a week. */
 export const MERGED_HOURS = 24;
@@ -27,6 +30,10 @@ export type TidyDeps = {
   now: number;
   /** Whether a run's herdr tab is still open, its session on screen. */
   herdrOpen: (run: RunRecord) => Promise<boolean>;
+  /** Each clone's git settings that can run a command, as Wake first saw them (clone-guard.ts). */
+  clones?: string;
+  /** The runs' records, which say each worktree's git folders (run-fence.ts). */
+  fences?: string;
 };
 
 /** The latest run in a folder, and when it last did anything. */
@@ -37,11 +44,13 @@ function lastIn(history: readonly RunRecord[], path: string): RunRecord | undefi
 /** Is everything the worktree holds in its repository's default branch, or in a merged pull request? */
 async function merged(
   run: Exec,
+  inTree: (args: string[]) => string[],
   path: string,
+  repo: string,
   branch: string,
   base: string | null,
 ): Promise<"ancestor" | "pull" | null> {
-  if (base && (await gitOk(run, ["merge-base", "--is-ancestor", "HEAD", base], path)))
+  if (base && (await gitOk(run, inTree(["merge-base", "--is-ancestor", "HEAD", base]), path)))
     return "ancestor";
   // A squash merge leaves the branch's commits out of the default branch: ask
   // GitHub whether a merged pull request had exactly this head.
@@ -59,11 +68,12 @@ async function merged(
       "--limit",
       "1",
     ],
-    { cwd: path },
+    // From the clone, whose settings are checked, never the worktree's .git.
+    { cwd: repo },
   );
   if (pulls.code !== 0) return null;
   try {
-    const head = await git(run, ["rev-parse", "HEAD"], path);
+    const head = await git(run, inTree(["rev-parse", "HEAD"]), path);
     const list: unknown = JSON.parse(pulls.stdout);
     return Array.isArray(list) &&
       list.some(
@@ -77,6 +87,41 @@ async function merged(
   }
 }
 
+const SAFE = [
+  "-c",
+  "core.hooksPath=/dev/null",
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  "protocol.ext.allow=never",
+];
+
+/**
+ * The worktree's git folders, as its clone knows them, once the clone's
+ * settings are checked; or why tidy leaves it. The clone is the fence
+ * record's, or the folder a Claude Code worktree sits in.
+ */
+async function trustedDirs(path: string, deps: TidyDeps): Promise<GitDirs | string> {
+  try {
+    const record = deps.fences ? await findFence(deps.fences, path) : null;
+    let dirs: GitDirs;
+    if (record) {
+      await pointersHold(record);
+      dirs = record;
+    } else {
+      const clone = path.match(/^(.+)\/\.claude\/worktrees\/[^/]+$/)?.[1];
+      if (!clone) return "Wake has no record of its clone";
+      dirs = await gitDirsOf(clone, path);
+    }
+    if (deps.clones) {
+      await checkClone(deps.exec, cloneOf(dirs.commonDir), deps.clones, dirs.gitDir);
+    }
+    return dirs;
+  } catch (error) {
+    return messageOf(error);
+  }
+}
+
 /** What becomes of one worktree, and why. */
 async function judge(
   path: string,
@@ -85,19 +130,38 @@ async function judge(
   deps: TidyDeps,
   fetched: Map<string, string | null>,
   idleDays: number,
-): Promise<{ remove: boolean; why: string; branch?: string; repo?: string; force?: boolean }> {
+): Promise<{
+  remove: boolean;
+  why: string;
+  branch?: string;
+  repo?: string;
+  commonDir?: string;
+  force?: boolean;
+}> {
   if (inUse.has(path)) return { remove: false, why: "a run is in it" };
   const run = deps.exec;
   const last = lastIn(history, path);
   if (last?.herdr && (await deps.herdrOpen(last)))
     return { remove: false, why: "its herdr tab is open" };
-  if ((await git(run, ["status", "--porcelain"], path)) !== "") {
+  // Outside every sandbox, so only in git folders the clone vouches for, in
+  // a clone whose settings are as Wake first saw them (the PR 68 review).
+  const dirs = await trustedDirs(path, deps);
+  if (typeof dirs === "string") return { remove: false, why: dirs };
+  // Every git call names the vouched folders, so a .git swapped after the
+  // check is never followed (the PR 68 review, round 3).
+  const inTree = (args: string[]): string[] => [
+    ...SAFE,
+    "--git-dir",
+    dirs.gitDir,
+    "--work-tree",
+    path,
+    ...args,
+  ];
+  if ((await git(run, inTree(["status", "--porcelain"]), path)) !== "") {
     return { remove: false, why: "it has uncommitted changes" };
   }
-  const branch = await git(run, ["rev-parse", "--abbrev-ref", "HEAD"], path);
-  const repo = dirname(
-    await git(run, ["rev-parse", "--path-format=absolute", "--git-common-dir"], path),
-  );
+  const branch = await git(run, inTree(["rev-parse", "--abbrev-ref", "HEAD"]), path);
+  const repo = cloneOf(dirs.commonDir);
   // Once a tidy per clone: what the remote has now, without asking for a password.
   if (!fetched.has(repo)) {
     await run(
@@ -105,6 +169,9 @@ async function judge(
         "/usr/bin/env",
         "GIT_TERMINAL_PROMPT=0",
         "git",
+        ...SAFE,
+        "--git-dir",
+        dirs.commonDir,
         "-c",
         "http.lowSpeedLimit=1000",
         "-c",
@@ -116,26 +183,40 @@ async function judge(
       ],
       { cwd: repo },
     );
-    const head = await run(["git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], {
-      cwd: repo,
-    });
+    const head = await run(
+      ["git", "--git-dir", dirs.commonDir, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+      { cwd: repo },
+    );
     fetched.set(repo, head.code === 0 ? head.stdout.trim() : null);
   }
   const lastAt = last ? (last.finishedAt ?? last.startedAt) : (await stat(path)).mtimeMs;
   const idle = deps.now - lastAt;
-  const landed = await merged(run, path, branch, fetched.get(repo) ?? null);
+  const landed = await merged(run, inTree, path, repo, branch, fetched.get(repo) ?? null);
   if (landed) {
     if (idle < MERGED_HOURS * HOUR)
       return { remove: false, why: "merged, and a follow-up may still come" };
-    return { remove: true, why: "its branch is merged", branch, repo, force: landed === "pull" };
+    return {
+      remove: true,
+      why: "its branch is merged",
+      branch,
+      repo,
+      commonDir: dirs.commonDir,
+      force: landed === "pull",
+    };
   }
   const unpushed = Number(
-    await git(run, ["rev-list", "--count", "HEAD", "--not", "--remotes"], path),
+    await git(run, inTree(["rev-list", "--count", "HEAD", "--not", "--remotes"]), path),
   );
   if (unpushed > 0)
     return { remove: false, why: `${unpushed} commit${unpushed === 1 ? "" : "s"} on no remote` };
   if (idle < idleDays * 24 * HOUR) return { remove: false, why: "used in the last week" };
-  return { remove: true, why: `pushed, and untouched for ${idleDays} days`, branch, repo };
+  return {
+    remove: true,
+    why: `pushed, and untouched for ${idleDays} days`,
+    branch,
+    repo,
+    commonDir: dirs.commonDir,
+  };
 }
 
 /**
@@ -159,20 +240,24 @@ export async function tidyWorktrees(
     }
     try {
       const verdict = await judge(path, o.history, o.inUse, deps, fetched, o.idleDays ?? IDLE_DAYS);
-      if (!verdict.remove || !verdict.repo) {
+      if (!verdict.remove || !verdict.repo || !verdict.commonDir) {
         if (!/^(a run is in it|used in the last week|merged, and)/.test(verdict.why)) {
           tidied.kept.push({ path, why: verdict.why });
         }
         continue;
       }
-      await git(deps.exec, ["worktree", "remove", path], verdict.repo);
+      const inClone = [...SAFE, "--git-dir", verdict.commonDir];
+      await git(deps.exec, [...inClone, "worktree", "remove", path], verdict.repo);
       await forgetWorktree(o.paths.made, path);
       await untrustCodexFolder(path);
       // A squash-merged branch is in its pull request, not in an ancestor: -D, as GitHub has it.
       if (verdict.branch && verdict.branch !== "HEAD") {
-        await deps.exec(["git", "branch", verdict.force ? "-D" : "-d", verdict.branch], {
-          cwd: verdict.repo,
-        });
+        await deps.exec(
+          ["git", ...inClone, "branch", verdict.force ? "-D" : "-d", verdict.branch],
+          {
+            cwd: verdict.repo,
+          },
+        );
       }
       tidied.removed.push({ path, why: verdict.why });
     } catch (error) {

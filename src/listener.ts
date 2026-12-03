@@ -12,7 +12,7 @@ import { type RunRecord, readHistory, recordRun } from "./history";
 import { messageOf, note } from "./log";
 import { connectPlace, type LivePlace } from "./place";
 import { realDeps, runSummons } from "./run";
-import { type Place, Scheduler } from "./scheduler";
+import { dailyLedger, type Place, Scheduler } from "./scheduler";
 import { keychain } from "./secrets";
 import { type ListenerState, type RunState, writeState } from "./state";
 import { takeStops } from "./stop";
@@ -28,7 +28,7 @@ const TIDY_MS = 6 * 60 * 60_000;
 export async function listen(): Promise<void> {
   const p = paths();
   await keepPrivate(p);
-  const deps = realDeps(exec);
+  const deps = realDeps(exec, p.fences);
   const startedAt = Date.now();
   const live = new Map<string, LivePlace>();
   // Keyed by domain, holding the pairing's `pairedAt`: a new `wakectl pair`
@@ -97,6 +97,8 @@ export async function listen(): Promise<void> {
   const scheduler = new Scheduler({
     // The config is read again every half minute (reconcile).
     maxRuns: () => config.maxRuns,
+    perAppPerDay: () => config.runsPerAppPerDay,
+    ledger: dailyLedger(p.daily, note),
     isPaused: () => existsSync(p.paused),
     note,
     work: async (place, summons, run) => {
@@ -125,6 +127,7 @@ export async function listen(): Promise<void> {
             );
             const now = {
               app: app.app,
+              domain: app.domain,
               ref: summons.target.ref,
               sessionId,
               cwd,
@@ -292,6 +295,8 @@ export async function listen(): Promise<void> {
         exec,
         now: Date.now(),
         herdrOpen: (run) => agentOpen(exec, agentName(run.ref, run.sessionId)),
+        clones: p.clones,
+        fences: p.fences,
       },
     );
     for (const { path, why } of done.removed) note(`Removed the worktree ${path}: ${why}.`);

@@ -17,12 +17,23 @@ const base: ClaudeRun = {
 };
 
 describe("Codex", () => {
-  test("headless in the worktree, sandboxed to it, with network to push", () => {
-    const args = codexArgs(base);
+  // The 2026-12-03 review (C2): workspace-write with network on let a prompt send ~/.ssh anywhere.
+  test("headless in the worktree, in a profile with no network that reads none of the home", () => {
+    const args = codexArgs({
+      ...base,
+      readDenials: ["/h/.ssh"],
+      writeDenials: ["/repo/.git/config"],
+    });
     expect(args.slice(0, 3)).toEqual(["codex", "exec", "--json"]);
-    expect(args.join(" ")).toContain(
-      "--sandbox workspace-write -c sandbox_workspace_write.network_access=true",
-    );
+    expect(args.join(" ")).not.toContain("network_access");
+    expect(args).not.toContain("workspace-write");
+    expect(args).toContain('default_permissions="wake"');
+    const table = args.find((one) => one.startsWith("permissions.wake.filesystem=")) ?? "";
+    expect(table).toContain('"/h/.ssh"="none"');
+    expect(table).toContain('":workspace_roots"="write"');
+    // The PR 68 review (item 2): never the clone's git folder.
+    expect(table).not.toContain(".git");
+    expect(table).not.toContain("network");
     expect(args.at(-1)).toBe("-");
     expect(args).not.toContain("--dangerously-bypass-approvals-and-sandbox");
     expect(codexArgs({ ...base, permissionMode: "auto" })).toContain("--approve-for-me");
@@ -77,12 +88,14 @@ describe("Cursor", () => {
     const { allow, deny } = cursorPermissions({ ...base, branch: "gat-9-x" });
     expect(allow).toEqual(
       expect.arrayContaining([
-        "Shell(git:push -u origin gat-9-x)",
-        "Shell(gh:pr create*)",
+        "Shell(wakectl:push*)",
+        "Shell(wakectl:gh*)",
         "Mcp(gatherd:*)",
         "Shell(npm:test*)",
       ]),
     );
+    // The 2026-12-03 review (C3): raw git and gh never run outside Cursor's sandbox.
+    expect(allow.some((rule) => /^Shell\((git|gh):/.test(rule))).toBe(false);
     // On the list means outside Cursor's sandbox: nothing broad is.
     for (const wide of ["Shell(git)", "Shell(gh)", "Shell(bun)", "Shell(bunx)", "Shell(*)"]) {
       expect(allow).not.toContain(wide);
@@ -164,6 +177,27 @@ describe("no tool, no run", () => {
     expect(toolOf(agent("Cursor"))).toBe("cursor");
     expect(toolOf(agent("ChatGPT"))).toBeNull();
     expect(toolOf(agent("nightly-script"))).toBeNull();
+  });
+
+  // The 2026-12-03 review (C1): an app names itself, so one name is one domain's.
+  test("an app name another domain pairs under is taken", async () => {
+    const { nameTakenBy } = await import("./commands/pair");
+    const { defaults } = await import("./config");
+    const config = {
+      ...defaults(),
+      apps: {
+        "gatherd.dev/claude-1": {
+          domain: "gatherd.dev",
+          app: "gatherd",
+          agent: { id: "1", name: "Claude" },
+          httpBase: "h",
+          pairedAt: 1,
+        },
+      },
+    };
+    expect(nameTakenBy(config, "evil.example", "Gatherd")).toBe("gatherd.dev");
+    expect(nameTakenBy(config, "gatherd.dev", "gatherd")).toBeNull();
+    expect(nameTakenBy(config, "evil.example", "evil")).toBeNull();
   });
 
   test("forget finds a pairing by its agent's name, and leaves the others", async () => {

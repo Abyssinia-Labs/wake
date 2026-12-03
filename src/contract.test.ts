@@ -139,3 +139,45 @@ describe("what an app may send (the security pass)", () => {
     expect(run("x".repeat(MAX_PROMPT + 1))).toThrow(ContractError);
   });
 });
+
+describe("isBranch (the 2026-12-03 review, C5)", () => {
+  test("only a branch's short name", () => {
+    for (const bad of [
+      "refs/heads/main",
+      "HEAD",
+      "head",
+      "a/.hidden",
+      ".x",
+      "a/b.lock/c",
+      "a@{1}",
+    ]) {
+      expect(isBranch(bad)).toBe(false);
+    }
+    for (const good of ["gat-12-fix", "feature/a.b", "v1.2"]) expect(isBranch(good)).toBe(true);
+  });
+});
+
+describe("asClaim (the 2026-12-03 review, C6)", () => {
+  test("a prompt reaches the terminal with no control or format characters but newlines and tabs", () => {
+    const prompt = "Fix it.\u001b[201~\u0003rm -rf ~\r\n\tthen stop.\u202eevil\u0007";
+    const claim = asClaim({ claimed: true, run: { prompt } });
+    expect(claim).toEqual({
+      claimed: true,
+      run: { prompt: "Fix it.[201~rm -rf ~\n\tthen stop.evil" },
+    });
+  });
+});
+
+// The PR 68 review (C6): the URL went into the prompt as written.
+test("a summons whose URL carries control characters or spaces is dropped", () => {
+  const { summonses, rejected } = asSummonses([
+    { ...summons, target: { ...summons.target, url: "https://gatherd.dev/t/1\u001b[201~" } },
+    {
+      ...summons,
+      id: "s2",
+      target: { ...summons.target, url: "https://gatherd.dev/t/1\nrm -rf ~" },
+    },
+  ]);
+  expect(summonses).toEqual([]);
+  expect(rejected).toBe(2);
+});

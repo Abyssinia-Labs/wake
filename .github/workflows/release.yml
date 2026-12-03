@@ -126,7 +126,7 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
           FILE: ${{ matrix.file }}
-        run: bun build --compile --minify --target="$TARGET" src/cli.ts --outfile "$FILE"
+        run: bun build --compile --no-compile-autoload-bunfig --no-compile-autoload-dotenv --minify --target="$TARGET" src/cli.ts --outfile "$FILE"
       - name: It says the tag's version, where this runner can run it
         if: matrix.runs
         env:

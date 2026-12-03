@@ -11,6 +11,8 @@ export type RunRecord = {
   /** The summons's id, which tells two runs that happen to share a name apart. */
   summons: string;
   app: string;
+  /** The domain the app was paired from: follow-ups are its own (the 2026-12-03 review, C1). Absent in an older record. */
+  domain?: string;
   ref: string;
   tool: AgentTool;
   /** Empty until a tool that picks its own has said it. */
@@ -41,6 +43,7 @@ function isRecord(v: unknown): v is RunRecord {
     typeof r.startedAt === "number" &&
     // A record kept before runs had them has neither.
     (r.url === undefined || typeof r.url === "string") &&
+    (r.domain === undefined || typeof r.domain === "string") &&
     (r.herdr === undefined || typeof r.herdr === "boolean")
   );
 }
@@ -70,10 +73,14 @@ export const FOLLOW_UP_DAYS = 14;
  * The run a follow-up continues (the owner's call, 2026-10-25): the latest
  * one of the same app, ask and tool, in the same folder, finished, with its
  * session known, and recent enough that the tool still keeps the session.
+ * Of the same domain, too: an app's name is its own to declare, so another
+ * domain could take it and resume a session that isn't its own. A record
+ * kept before records had a domain continues nothing: after the update the
+ * next follow-up starts a new session once (the PR 68 review).
  */
 export function lastRunOn(
   all: readonly RunRecord[],
-  o: { app: string; ref: string; tool: AgentTool; cwd: string; now: number },
+  o: { app: string; domain: string; ref: string; tool: AgentTool; cwd: string; now: number },
 ): RunRecord | undefined {
   const since = o.now - FOLLOW_UP_DAYS * 24 * 60 * 60_000;
   return [...all]
@@ -81,6 +88,7 @@ export function lastRunOn(
     .find(
       (one) =>
         one.app === o.app &&
+        one.domain === o.domain &&
         one.ref === o.ref &&
         one.tool === o.tool &&
         one.cwd === o.cwd &&

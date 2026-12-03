@@ -171,6 +171,34 @@ describe("a question before the agent is ready", () => {
   });
 });
 
+// The 2026-12-03 review (C7): a trust left in Codex's config outlived the run.
+test("a Codex worktree trusted for a run is untrusted when its turn ends", async () => {
+  const home = await mkdtemp(join(tmpdir(), "wake-codex-home-"));
+  const saved = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = home;
+  try {
+    const config = join(home, "config.toml");
+    let during = "";
+    const exec: Exec = async (cmd) => {
+      if (cmd[2] === "prompt") during = await Bun.file(config).text();
+      const out =
+        cmd[1] === "workspace" && cmd[2] === "list"
+          ? { result: { workspaces: [{ workspace_id: "w2", label: "Wake" }] } }
+          : cmd[1] === "tab"
+            ? { result: { root_pane: { pane_id: "w2:p5" } } }
+            : { result: {} };
+      return { code: 0, stdout: JSON.stringify(out), stderr: "" };
+    };
+    const run = { ...base, tool: "codex" as const, trustFolder: true, ref: "GAT-38" };
+    expect(await runInHerdr(run, exec)).toEqual({ ok: true });
+    expect(during).toContain(`[projects."${base.cwd}"]`);
+    expect(await Bun.file(config).text()).not.toContain(base.cwd);
+  } finally {
+    if (saved === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = saved;
+  }
+});
+
 describe("a start herdr timed out on", () => {
   const started = (wait: { code: number; stdout: string }): { exec: Exec; calls: string[][] } => {
     const calls: string[][] = [];

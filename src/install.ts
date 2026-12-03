@@ -23,9 +23,16 @@ export async function installDependencies(
   run: Exec,
   cwd: string,
   say: (line: string) => void,
+  which: (program: string) => string | null = Bun.which,
 ): Promise<boolean> {
   if (!(await has(cwd, "bun.lock")) && !(await has(cwd, "bun.lockb"))) return false;
   if (await has(cwd, "node_modules")) return false;
+  // Wake's single binary carries its own Bun, so `bun` may not be installed:
+  // spawning it then threw and failed the run (the 2026-12-03 review, C10).
+  if (!which("bun")) {
+    say("bun isn't installed, so dependencies weren't installed; the agent will have to");
+    return false;
+  }
   const result = await run(["bun", "install", "--frozen-lockfile", "--ignore-scripts"], { cwd });
   if (result.code === 0) {
     say("installed dependencies (bun install --frozen-lockfile --ignore-scripts)");

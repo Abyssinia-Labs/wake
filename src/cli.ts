@@ -1,9 +1,14 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --config=/dev/null --no-env-file
 // wakectl: pair Wake with an app, run the listener, and look after it.
+// Bun is told to load no bunfig.toml and no .env from where it starts: a
+// run's agent starts Wake's run tools from its worktree, outside its
+// sandbox, and the branch could ship either to run code there (the PR 68
+// review). The compiled binary is built with the same two switched off.
 import { parseArgs } from "node:util";
 import pkg from "../package.json";
 import { check } from "./commands/check";
 import { doctor, setup } from "./commands/doctor";
+import { hook } from "./commands/hook";
 import { JSON_COMMANDS, printJson, takesJson } from "./commands/json";
 import { limits } from "./commands/limits";
 import { model } from "./commands/model";
@@ -13,6 +18,7 @@ import { prune } from "./commands/prune";
 import { read } from "./commands/read";
 import { repos } from "./commands/repos";
 import { roots } from "./commands/roots";
+import { fetch, gh, push } from "./commands/run-tools";
 import { install, logs, pause, resume, uninstall } from "./commands/service";
 import { allow, mode, permissions, trust } from "./commands/settings";
 import { status } from "./commands/status";
@@ -31,6 +37,8 @@ class Usage extends Error {
 }
 
 async function main(argv: string[]): Promise<void> {
+  // gh's own flags (--json, --title) are its, not wakectl's: run-tools.ts reads them.
+  if (argv[0] === "gh") return gh(argv.slice(1));
   const { positionals, values } = parseArgs({
     args: argv,
     allowPositionals: true,
@@ -89,6 +97,12 @@ async function main(argv: string[]): Promise<void> {
       return logs(values.follow);
     case "read":
       return read(rest[0]);
+    case "hook":
+      return hook(rest[0]);
+    case "push":
+      return push();
+    case "fetch":
+      return fetch();
     case "stop": {
       const [name] = rest;
       if (!name) throw new Usage("stop <name>");

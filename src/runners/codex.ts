@@ -1,8 +1,12 @@
 // A run in Codex (`codex exec`), for an agent Codex paired (GAT-68). Codex
-// has no command deny-list, so its fence is its sandbox: workspace-write, the
-// worktree and nothing outside it, with network on so it can push its branch
-// and open a pull request. The rules ride at the head of the prompt, read
-// from stdin, since Codex takes no appended system prompt on the command line.
+// has no command deny-list, so its fence is its sandbox, set as a permission
+// profile (`codexFence`): it writes only in the worktree and its clone's git
+// folder, reads nothing in the home but those and the toolchains, and has no
+// network (the 2026-12-03 review, C2: with network on and the whole disk
+// readable, a prompt could send ~/.ssh anywhere). Codex can't run one
+// command outside its sandbox as Claude Code and Cursor can, so Wake pushes
+// the branch after the run (run.ts). The rules ride at the head of the
+// prompt, read from stdin: Codex takes no appended system prompt.
 import { type ClaudeResult, type ClaudeRun, rules, type Spawn, spawnClaude } from "../claude";
 import { modelArgs } from "../models";
 
@@ -10,20 +14,50 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
+/** A TOML string, as Codex's `-c` reads one: JSON's escapes are TOML's. */
+function tomlString(v: string): string {
+  return JSON.stringify(v);
+}
+
+/**
+ * The run's sandbox as Codex configuration: a permission profile, `wake`,
+ * that reads the disk but not what read-fence.ts denies in the home, writes
+ * the worktree and the temporary folders only (never the clone's git folder,
+ * whose config Wake's own git obeys: the PR 68 review), and has
+ * no network, and the MCP server of the app's name switched off when it
+ * points at another app (mcp-owner.ts).
+ */
+export function codexFence(o: ClaudeRun): string[] {
+  const entries: [string, string][] = [
+    [":root", "read"],
+    ...(o.readDenials ?? []).map((path): [string, string] => [path, "none"]),
+    [":workspace_roots", "write"],
+    [":tmpdir", "write"],
+  ];
+  const table = entries.map(([path, access]) => `${tomlString(path)}=${tomlString(access)}`);
+  const off =
+    o.mcpRefused && /^[A-Za-z0-9_-]+$/.test(o.mcpServer)
+      ? ["-c", `mcp_servers.${o.mcpServer}.enabled=false`]
+      : [];
+  return [
+    "-c",
+    'default_permissions="wake"',
+    "-c",
+    `permissions.wake.filesystem={${table.join(",")}}`,
+    ...off,
+  ];
+}
+
 export function codexArgs(o: ClaudeRun): string[] {
-  // A follow-up continues the thread. `exec resume` takes no --cd or
-  // --sandbox, so the run's folder is where it is spawned, and the sandbox
-  // is set as configuration.
+  // A follow-up continues the thread. `exec resume` takes no --cd, so the
+  // run's folder is where it is spawned.
   if (o.resume) {
     return [
       "codex",
       "exec",
       "resume",
       "--json",
-      "-c",
-      'sandbox_mode="workspace-write"',
-      "-c",
-      "sandbox_workspace_write.network_access=true",
+      ...codexFence(o),
       "--skip-git-repo-check",
       ...modelArgs("codex", o.model),
       o.sessionId,
@@ -36,10 +70,7 @@ export function codexArgs(o: ClaudeRun): string[] {
     "--json",
     "--cd",
     o.cwd,
-    "--sandbox",
-    "workspace-write",
-    "-c",
-    "sandbox_workspace_write.network_access=true",
+    ...codexFence(o),
     // A room is not a git repository, and that is fine for it.
     "--skip-git-repo-check",
     // auto: Codex's own review decides; the others never ask, exec has no one to ask.

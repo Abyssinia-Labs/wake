@@ -96,7 +96,9 @@ const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])$/;
 
 /** https, or http only for a dev server on this machine; anything else is refused. */
 export function isAppUrl(v: unknown, schemes = ["https:"]): v is string {
-  if (typeof v !== "string" || v.length > 2048) return false;
+  // The URL is checked parsed but used as written, in a prompt pasted into a
+  // terminal: no control, format or space characters (the PR 68 review, C6).
+  if (typeof v !== "string" || v.length > 2048 || /[\p{Cc}\p{Cf}\s]/u.test(v)) return false;
   try {
     const url = new URL(v);
     if (url.username || url.password) return false;
@@ -126,7 +128,12 @@ export function isBranch(v: unknown): v is string {
     !v.includes("..") &&
     !v.includes("//") &&
     !v.endsWith("/") &&
-    !v.endsWith(".lock")
+    // A branch's short name only: `refs/heads/x` and `HEAD` name something
+    // else to git, and a component git refuses (`.x`, `x.lock`) is refused
+    // here too (the 2026-12-03 review, C5; git check-ref-format's rules).
+    !/^refs\//i.test(v) &&
+    v.toUpperCase() !== "HEAD" &&
+    v.split("/").every((part) => !part.startsWith(".") && !part.endsWith(".lock"))
   );
 }
 
@@ -210,6 +217,16 @@ export function asSummonses(v: unknown): { summonses: Summons[]; rejected: numbe
   return { summonses, rejected: v.length - summonses.length };
 }
 
+/**
+ * The prompt with no control or format characters but newlines and tabs.
+ * It is pasted into a terminal in herdr, where an escape or the end of a
+ * bracketed paste would become keys typed (the 2026-12-03 review, C6), and
+ * a right-to-left override would show the person text other than it is.
+ */
+export function plainText(text: string): string {
+  return text.replace(/[\p{Cc}\p{Cf}]/gu, (c) => (c === "\n" || c === "\t" ? c : ""));
+}
+
 export function asClaim(v: unknown): Claim {
   if (isRecord(v) && v.claimed === false) return { claimed: false };
   if (
@@ -219,7 +236,7 @@ export function asClaim(v: unknown): Claim {
     isText(v.run.prompt) &&
     v.run.prompt.length <= MAX_PROMPT
   ) {
-    return { claimed: true, run: { prompt: v.run.prompt } };
+    return { claimed: true, run: { prompt: plainText(v.run.prompt) } };
   }
   throw new ContractError("wake:claim");
 }

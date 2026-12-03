@@ -6,6 +6,14 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
 
 ## Unreleased
 
+### Added
+
+- **`registerRoutes` takes `devices: false`.** An app that makes no watch codes leaves
+  `POST /wake/v1/watch` unmounted, so it answers 404 and `wakectl check` passes without the watch
+  calls.
+- **`handlePair`, `handleWatch` and `handleForget` are exported.** Mount only the routes you want
+  on your own router, instead of copying them off a scratch one.
+
 ## 0.4.0 — 2026-10-24
 
 ### Added

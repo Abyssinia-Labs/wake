@@ -177,6 +177,10 @@ export async function handleForget(
  *
  *   registerRoutes(http, components.wake, { app: "acme" });
  *
+ * With `devices: false`, an app that makes no watch codes leaves `watch`
+ * unmounted, and `wakectl check` sees devices aren't served (the spec's
+ * "Devices that watch": such an app serves none of it).
+ *
  * With `discovery`, it also serves `/.well-known/wake`, for an app whose
  * domain is its Convex site; any other app serves `discovery()` itself.
  */
@@ -187,6 +191,8 @@ export function registerRoutes(
     app: string;
     keyPrefix?: string;
     pathPrefix?: string;
+    /** False for an app that makes no watch codes: `watch` isn't mounted, so it is 404. */
+    devices?: boolean;
     discovery?: { convexUrl: string; httpBase: string };
   },
 ): void {
@@ -197,13 +203,16 @@ export function registerRoutes(
     method: "POST",
     handler: httpActionGeneric((ctx, req) => handlePair(ctx, req, component, o)),
   });
-  http.route({
-    path: `${prefix}/watch`,
-    method: "POST",
-    handler: httpActionGeneric(async (ctx, req) =>
-      withCors(await handleWatch(ctx, req, component, o)),
-    ),
-  });
+  const devices = o.devices !== false;
+  if (devices) {
+    http.route({
+      path: `${prefix}/watch`,
+      method: "POST",
+      handler: httpActionGeneric(async (ctx, req) =>
+        withCors(await handleWatch(ctx, req, component, o)),
+      ),
+    });
+  }
   http.route({
     path: `${prefix}/forget`,
     method: "POST",
@@ -211,7 +220,7 @@ export function registerRoutes(
       withCors(await handleForget(ctx, req, component)),
     ),
   });
-  for (const path of ["watch", "forget"]) {
+  for (const path of devices ? ["watch", "forget"] : ["forget"]) {
     http.route({
       path: `${prefix}/${path}`,
       method: "OPTIONS",

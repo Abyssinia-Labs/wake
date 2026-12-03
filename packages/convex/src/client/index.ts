@@ -17,7 +17,7 @@ import type { ComponentApi } from "../component/_generated/component.js";
 import { CODE_TTL_MS, hashSecret, newPairCode, normalizeCode } from "../component/keys.js";
 import { type ALERT_KINDS, APP } from "../component/shape.js";
 
-export { registerRoutes } from "./routes.js";
+export { handleForget, handlePair, handleWatch, registerRoutes } from "./routes.js";
 export { exposeWatchApi, type Plan, type PlanOf, type WatchedAgent } from "./watch.js";
 export type { ComponentApi };
 

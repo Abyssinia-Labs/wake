@@ -1,13 +1,13 @@
 /// <reference types="vite/client" />
 
-import type { FunctionReference } from "convex/server";
+import { type FunctionReference, httpRouter } from "convex/server";
 import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
 import { api } from "../component/_generated/api.js";
 import type { ComponentApi } from "../component/_generated/component.js";
 import { hashSecret } from "../component/keys.js";
 import schema from "../component/schema.js";
-import { handleForget, handlePair } from "./routes.js";
+import { handleForget, handlePair, registerRoutes } from "./routes.js";
 
 const modules = import.meta.glob("../component/**/*.ts");
 // The component's own references stand in for the host's `components.wake`.
@@ -102,5 +102,29 @@ describe("POST /wake/v1/forget", () => {
     expect((await forget(placeKey)).status).toBe(204);
     expect((await forget(placeKey)).status).toBe(401);
     expect((await forget()).status).toBe(401);
+  });
+});
+
+describe("registerRoutes", () => {
+  test("devices: false leaves the watch route unmounted; pair and forget stay where they were", () => {
+    const without = httpRouter();
+    registerRoutes(without, component, { app: "example", devices: false });
+    expect(without.lookup("/wake/v1/watch", "POST")).toBeNull();
+    expect(without.lookup("/wake/v1/watch", "OPTIONS")).toBeNull();
+    expect(without.lookup("/wake/v1/pair", "POST")).not.toBeNull();
+    expect(without.lookup("/wake/v1/forget", "POST")).not.toBeNull();
+    // A host that copies pair and forget off a scratch router still can.
+    const all = httpRouter();
+    registerRoutes(all, component, { app: "example", keyPrefix: "ex_" });
+    for (const path of ["/wake/v1/pair", "/wake/v1/forget", "/wake/v1/watch"]) {
+      expect(all.lookup(path, "POST")).not.toBeNull();
+    }
+  });
+
+  test("the handlers are exported for a host that mounts its own routes", async () => {
+    const index = await import("./index.js");
+    expect(typeof index.handlePair).toBe("function");
+    expect(typeof index.handleForget).toBe("function");
+    expect(typeof index.handleWatch).toBe("function");
   });
 });

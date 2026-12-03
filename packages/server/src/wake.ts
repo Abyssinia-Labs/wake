@@ -17,7 +17,7 @@ import {
   watch,
 } from "./pairing";
 import { forOwner, forScope, forSubject } from "./reads";
-import { APP } from "./shape";
+import { APP, isWebPush } from "./shape";
 import type { AlertKind, PlaceRow, Platform, WakeStore } from "./store";
 import { type SettleArgs, type SummonArgs, settle, summon } from "./summonses";
 import { releasePlace, revokeAgent, sweep } from "./upkeep";
@@ -200,9 +200,13 @@ export class Wake {
     kind: AlertKind;
     summons?: string;
   }): Promise<AlertTarget[]> {
-    return (await this.store.devicesOf(o.agent))
-      .filter((one) => one.push?.kinds.includes(o.kind))
-      .map((one) => alertTargetOf(one, o.summons));
+    return (
+      (await this.store.devicesOf(o.agent))
+        .filter((one) => one.push?.kinds.includes(o.kind))
+        // Kept before the push-host rule: `wake:push` would refuse it now.
+        .filter((one) => !one.push?.webPush || isWebPush(one.push.webPush))
+        .map((one) => alertTargetOf(one, o.summons))
+    );
   }
 
   /**

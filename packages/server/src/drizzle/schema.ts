@@ -133,6 +133,7 @@ export const wakeSummonses = pgTable(
     index("wake_summonses_scope_idx").on(t.scope),
     index("wake_summonses_subject_state_idx").on(t.subject, t.state),
     index("wake_summonses_state_updated_idx").on(t.state, t.updatedAt),
+    index("wake_summonses_state_waiting_idx").on(t.state, t.waiting, t.updatedAt),
     index("wake_summonses_place_state_idx").on(t.place, t.state),
   ],
 );
@@ -213,6 +214,7 @@ CREATE INDEX IF NOT EXISTS wake_devices_agent_live_idx ON wake_devices (agent, f
 CREATE INDEX IF NOT EXISTS wake_devices_forgotten_idx ON wake_devices (forgotten_at);
 CREATE INDEX IF NOT EXISTS wake_summonses_subject_state_idx ON wake_summonses (subject, state);
 CREATE INDEX IF NOT EXISTS wake_summonses_state_updated_idx ON wake_summonses (state, updated_at);
+CREATE INDEX IF NOT EXISTS wake_summonses_state_waiting_idx ON wake_summonses (state, waiting, updated_at);
 CREATE INDEX IF NOT EXISTS wake_summonses_place_state_idx ON wake_summonses (place, state);
 CREATE TABLE IF NOT EXISTS wake_limits (
   bucket text NOT NULL, window_start bigint NOT NULL, count integer NOT NULL,

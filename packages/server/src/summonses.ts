@@ -37,11 +37,9 @@ export async function summon(c: WakeContext, o: SummonArgs): Promise<string> {
   const now = c.now();
   for (const live of await c.store.liveAbout(o.subject, o.agent)) {
     // A claim whose machine went quiet, or an ask nobody took, blocks nothing.
+    // Unless its run spoke up since it was read: then it is joined.
     const late = overdue(live, now);
-    if (late) {
-      await end(c, live, late);
-      continue;
-    }
+    if (late && (await end(c, live, late, true))) continue;
     // The owner asking again is the yes a waiting one needed; anything else changes nothing.
     if (live.state === "asking" && o.askedBy === live.owner) {
       await c.store.moveSummons(live.id, ["asking"], {

@@ -34,7 +34,11 @@ that serves wake/v1 over HTTP. What changed in `wakectl` is in
   on its owner) fails with a reason; an ask nobody answered and an open summons nobody took in 7
   days are dropped; codes, rate-limit windows, places and devices forgotten 30 days ago, and
   summonses ended 90 days ago are deleted. Each call reads at most 100 rows of each kind, only
-  rows that are due.
+  rows that are due, and a run waiting on its owner is never read for the day's lease. A run
+  that reports while the sweep is reading it keeps its claim. Wake sends `wake:started` again
+  every few hours during a run to keep its claim.
+- **Alerts skip a Web Push endpoint off the browsers' push services.** One a device registered
+  before this release is never re-checked by `wake:push`, so `alertTargets` leaves it out.
 - **`wakeHandler(wake, { devices: false })` serves none of the watch routes.** An app that makes
   no watch codes answers 404 for them, as the spec says, and `wakectl check` sees devices aren't
   served.

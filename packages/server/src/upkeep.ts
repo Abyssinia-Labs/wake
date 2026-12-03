@@ -26,8 +26,12 @@ export async function end(
   c: WakeContext,
   row: SummonsRow,
   patch: SummonsPatch,
+  unchanged = false,
 ): Promise<SummonsRow | null> {
-  const ended = await c.store.moveSummons(row.id, [row.state], patch);
+  // For a deadline: only if nothing changed it since it was read, so a run's
+  // word that lands in between keeps its claim.
+  const at = unchanged ? row.updatedAt : undefined;
+  const ended = await c.store.moveSummons(row.id, [row.state], patch, undefined, at);
   if (!ended) return null;
   c.changes.publish(row.agent);
   if (row.state === "claimed") await tell(c.hooks?.finished, ended);
@@ -86,7 +90,7 @@ export async function sweep(c: WakeContext): Promise<{ changed: number; done: bo
     const rows = await c.store.staleSummonses(state, before, BATCH, waiting);
     for (const row of rows) {
       const patch = overdue(row, now);
-      if (patch && (await end(c, row, patch))) changed += 1;
+      if (patch && (await end(c, row, patch, true))) changed += 1;
     }
     full ||= rows.length === BATCH;
   }

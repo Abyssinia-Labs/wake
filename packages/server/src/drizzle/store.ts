@@ -4,7 +4,18 @@
 // with any Drizzle Postgres driver: node-postgres, postgres.js, Neon,
 // PGlite. Reads of summonses leave the prompt out (`listed`): only a claim
 // reads it (`promptOf`), so a list of fifty costs fifty small rows.
-import { and, asc, desc, eq, getTableColumns, gte, inArray, isNull, lt, or } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  getTableColumns,
+  gte,
+  inArray,
+  isNull,
+  lt,
+  type SQL,
+} from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { present } from "../rows";
 import type { CodeRow, PlaceRow, State, SummonsPatch, SummonsRow, WakeStore } from "../store";
@@ -119,17 +130,24 @@ export function drizzleStore<H extends PgQueryResultHKT, S extends Record<string
       return rows.map(summons);
     },
     async staleSummonses(state, before, limit, waiting) {
-      const waits =
-        waiting === undefined
-          ? undefined
-          : waiting
-            ? eq(wakeSummonses.waiting, true)
-            : or(isNull(wakeSummonses.waiting), eq(wakeSummonses.waiting, false));
-      const rows = await summonses()
-        .where(and(eq(wakeSummonses.state, state), lt(wakeSummonses.updatedAt, before), waits))
-        .orderBy(asc(wakeSummonses.updatedAt))
-        .limit(limit);
-      return rows.map(summons);
+      // Each `waiting` its own range of (state, waiting, updated_at), so a
+      // run waiting a week on its owner is never read for the day's lease.
+      // Not waiting is null (a claim made before `waiting`) or false.
+      const range = (waits: SQL | undefined) =>
+        summonses()
+          .where(and(eq(wakeSummonses.state, state), waits, lt(wakeSummonses.updatedAt, before)))
+          .orderBy(asc(wakeSummonses.updatedAt))
+          .limit(limit);
+      if (waiting === undefined) return (await range(undefined)).map(summons);
+      if (waiting) return (await range(eq(wakeSummonses.waiting, true))).map(summons);
+      const rows = [
+        ...(await range(isNull(wakeSummonses.waiting))),
+        ...(await range(eq(wakeSummonses.waiting, false))),
+      ];
+      return rows
+        .sort((a, b) => a.updatedAt - b.updatedAt)
+        .slice(0, limit)
+        .map(summons);
     },
     async latestOf(agent, limit) {
       const rows = await summonses()
@@ -152,7 +170,13 @@ export function drizzleStore<H extends PgQueryResultHKT, S extends Record<string
         .limit(limit);
       return rows.map(summons);
     },
-    async moveSummons(id, from: readonly State[], patch: SummonsPatch, placeId?: string) {
+    async moveSummons(
+      id,
+      from: readonly State[],
+      patch: SummonsPatch,
+      placeId?: string,
+      updatedAt?: number,
+    ) {
       const [row] = await db
         .update(wakeSummonses)
         .set(patch)
@@ -161,6 +185,7 @@ export function drizzleStore<H extends PgQueryResultHKT, S extends Record<string
             eq(wakeSummonses.id, id),
             inArray(wakeSummonses.state, [...from]),
             placeId === undefined ? undefined : eq(wakeSummonses.place, placeId),
+            updatedAt === undefined ? undefined : eq(wakeSummonses.updatedAt, updatedAt),
           ),
         )
         .returning(listed);

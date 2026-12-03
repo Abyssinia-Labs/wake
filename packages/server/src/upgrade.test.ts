@@ -12,6 +12,8 @@ import { ask, databaseOf, pairedKey, STORES, type StoreKind, testWake, watchKey 
 const BACK = [
   "ALTER TABLE wake_places DROP COLUMN last_claim_at",
   "ALTER TABLE wake_summonses DROP COLUMN asker_name",
+  // 0.6 indexes it; SQLite drops no column an index names.
+  "DROP INDEX IF EXISTS wake_summonses_state_waiting_idx",
   "ALTER TABLE wake_summonses DROP COLUMN waiting",
   "DROP INDEX wake_summonses_agent_at_idx",
   "DROP TABLE wake_watch_codes",
@@ -35,6 +37,7 @@ const BACK_TO_0_5 = [
     "wake_devices_forgotten_idx",
     "wake_summonses_subject_state_idx",
     "wake_summonses_state_updated_idx",
+    "wake_summonses_state_waiting_idx",
     "wake_summonses_place_state_idx",
   ].map((index) => `DROP INDEX ${index}`),
 ];

@@ -152,7 +152,7 @@ function isPushHost(host: string): boolean {
 }
 
 // https only, with no exception for this machine as a summons's URL has.
-function isWebPush(w: NonNullable<PushShape["webPush"]>): boolean {
+export function isWebPush(w: NonNullable<PushShape["webPush"]>): boolean {
   if (!BASE64URL.test(w.keys.p256dh) || !BASE64URL.test(w.keys.auth)) return false;
   if (w.endpoint.length > 2048) return false;
   try {

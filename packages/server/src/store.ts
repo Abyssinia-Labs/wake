@@ -190,14 +190,17 @@ export interface WakeStore {
   summonsesInScope(scope: string, limit: number): Promise<SummonsRow[]>;
   /**
    * Patches it only while its state is one of `from` (and, given, its place
-   * is `place`), in one statement, so two claims can't both win. Answers
-   * the row after, without its prompt, or null when nothing matched.
+   * is `place` and its `updatedAt` is `updatedAt`), in one statement, so two
+   * claims can't both win and a run's word isn't lost to a sweep that read
+   * it before. Answers the row after, without its prompt, or null when
+   * nothing matched.
    */
   moveSummons(
     id: string,
     from: readonly State[],
     patch: SummonsPatch,
     place?: string,
+    updatedAt?: number,
   ): Promise<SummonsRow | null>;
   /** A rate-limit window's count so far; 0 when it has none. */
   limitCount(bucket: string, windowStart: number): Promise<number>;

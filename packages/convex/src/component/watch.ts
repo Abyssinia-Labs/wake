@@ -100,13 +100,12 @@ export const places = query({
     const device = await deviceOf(ctx, args.key);
     const places = await ctx.db
       .query("places")
-      .withIndex("by_agent", (q) => q.eq("agent", device.agent))
+      .withIndex("by_agent_forgotten", (q) =>
+        q.eq("agent", device.agent).eq("forgottenAt", undefined),
+      )
       .order("desc")
-      .take(200);
-    return places
-      .filter((place) => place.forgottenAt === undefined)
-      .slice(0, PLACES_LIMIT)
-      .map(watchedPlaceOf);
+      .take(PLACES_LIMIT);
+    return places.map(watchedPlaceOf);
   },
 });
 

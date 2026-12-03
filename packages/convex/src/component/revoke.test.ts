@@ -111,7 +111,11 @@ describe("a revoked agent", () => {
     await t.mutation(api.wire.claim, { key, id: claimed });
     for (let i = 0; i < 120; i++) await t.mutation(api.summonses.summon, ask(`t-${i}`));
     await t.mutation(api.places.revokeAgent, { agent: "agent-1" });
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    // The batches after the first, each scheduled to run at once; nothing later.
+    for (let i = 0; i < 5; i++) {
+      vi.advanceTimersByTime(1);
+      await t.finishInProgressScheduledFunctions();
+    }
     const states = await t.run(async (ctx) =>
       (await ctx.db.query("summonses").collect()).map((row) => row.state),
     );

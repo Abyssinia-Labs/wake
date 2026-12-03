@@ -171,6 +171,7 @@ export default defineSchema({
     .index("by_agent_at", ["agent", "at"])
     .index("by_owner_state", ["owner", "state", "at"])
     .index("by_owner_updated", ["owner", "updatedAt"])
+    .index("by_place_state", ["place", "state"])
     .index("by_scope", ["scope"]),
 
   // What a winning claim hands the agent (tools to call, never the text that

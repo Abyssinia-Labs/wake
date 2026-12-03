@@ -7,6 +7,7 @@ import { answerOf, codeArgs, redeemed, spend, storeCodeIn } from "./codes.js";
 import { admit, limitArgs, rateLimited, wrongTry } from "./limits.js";
 import { isRevoked, revoke } from "./revoke.js";
 import { tool } from "./schema.js";
+import { forgetRow } from "./upkeep.js";
 
 /** A host's pair code for its agent: the hash, kept ten minutes, one use. */
 export const storeCode = mutation({
@@ -75,7 +76,7 @@ export const forgetKey = mutation({
         .withIndex("by_key_hash", (q) => q.eq("keyHash", args.keyHash))
         .unique();
       if (row && row.forgottenAt === undefined) {
-        await ctx.db.patch(row._id, { forgottenAt: now });
+        await forgetRow(ctx, table, row, now);
         return { result: "forgotten" as const };
       }
     }
@@ -94,7 +95,7 @@ export const forget = mutation({
       .withIndex("by_key_hash", (q) => q.eq("keyHash", args.keyHash))
       .unique();
     if (!place || place.forgottenAt !== undefined) return false;
-    await ctx.db.patch(place._id, { forgottenAt: Date.now() });
+    await forgetRow(ctx, "places", place, Date.now());
     return true;
   },
 });
@@ -108,25 +109,26 @@ const placeView = v.object({
   lastSeenAt: v.optional(v.number()),
 });
 
-/** The machines an agent can be started on, for the host's screens. */
+/** The machines an agent can be started on, newest paired first, for the host's screens. */
 export const list = query({
   args: { agent: v.string() },
   returns: v.array(placeView),
   handler: async (ctx, args) => {
     const places = await ctx.db
       .query("places")
-      .withIndex("by_agent", (q) => q.eq("agent", args.agent))
+      .withIndex("by_agent_forgotten", (q) =>
+        q.eq("agent", args.agent).eq("forgottenAt", undefined),
+      )
+      .order("desc")
       .take(100);
-    return places
-      .filter((place) => place.forgottenAt === undefined)
-      .map((place) => ({
-        id: place._id,
-        machine: place.machine,
-        platform: place.platform,
-        ...(place.tool === undefined ? {} : { tool: place.tool }),
-        pairedAt: place.pairedAt,
-        ...(place.lastSeenAt === undefined ? {} : { lastSeenAt: place.lastSeenAt }),
-      }));
+    return places.map((place) => ({
+      id: place._id,
+      machine: place.machine,
+      platform: place.platform,
+      ...(place.tool === undefined ? {} : { tool: place.tool }),
+      pairedAt: place.pairedAt,
+      ...(place.lastSeenAt === undefined ? {} : { lastSeenAt: place.lastSeenAt }),
+    }));
   },
 });
 
@@ -138,7 +140,7 @@ export const remove = mutation({
     const id = ctx.db.normalizeId("places", args.place);
     const place = id ? await ctx.db.get(id) : null;
     if (!place || place.agent !== args.agent || place.forgottenAt !== undefined) return false;
-    await ctx.db.patch(place._id, { forgottenAt: Date.now() });
+    await forgetRow(ctx, "places", place, Date.now());
     return true;
   },
 });

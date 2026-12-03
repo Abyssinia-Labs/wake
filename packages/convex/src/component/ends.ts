@@ -3,6 +3,8 @@
 // place for it, so every ending does the same upkeep.
 import type { Doc } from "./_generated/dataModel.js";
 import type { MutationCtx } from "./_generated/server.js";
+import { ENDED_KEEP_MS } from "./deadlines.js";
+import { dropAt } from "./upkeep.js";
 
 export type Ended = "done" | "failed" | "dropped";
 
@@ -36,4 +38,6 @@ export async function endSummons(
   });
   // A claim took its prompt already, unless it was made before 0.5.0.
   if (row.state !== "claimed" || row.prompt !== undefined) await takePrompt(ctx, row);
+  // Kept for the host's lists a while, then deleted (deadlines.ts).
+  await dropAt(ctx, "summonses", row._id, now + ENDED_KEEP_MS);
 }

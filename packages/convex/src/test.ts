@@ -9,7 +9,8 @@ import type { GenericSchema, SchemaDefinition } from "convex/server";
 import type { TestConvex } from "convex-test";
 import schema from "./component/schema.js";
 
-const modules = import.meta.glob("./component/**/*.ts");
+// Not the component's own tests, in a source checkout.
+const modules = import.meta.glob(["./component/**/*.ts", "!./component/**/*.test.ts"]);
 
 export function register<Schema extends SchemaDefinition<GenericSchema, boolean>>(
   t: TestConvex<Schema>,

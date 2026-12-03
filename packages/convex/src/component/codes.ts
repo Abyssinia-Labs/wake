@@ -3,9 +3,11 @@
 import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel.js";
 import type { MutationCtx } from "./_generated/server.js";
+import { CODE_KEEP_MS } from "./deadlines.js";
 import { rateLimited } from "./guards.js";
 import { tool } from "./schema.js";
 import { checkCodeFor } from "./shape.js";
+import { dropAt } from "./upkeep.js";
 
 /** Live codes an agent holds at most, of each kind: each is a chance for a guess to hit. */
 export const LIVE_CODES = 3;
@@ -41,7 +43,9 @@ export type Code = {
 /** Stores a code, and spends the agent's oldest live ones past `LIVE_CODES`. */
 export async function storeCodeIn(ctx: MutationCtx, table: CodeTable, code: Code): Promise<void> {
   checkCodeFor(code);
-  await ctx.db.insert(table, code);
+  const id = await ctx.db.insert(table, code);
+  // Deleted an hour after it expires, used or not.
+  await dropAt(ctx, table, id, code.expiresAt + CODE_KEEP_MS);
   const now = Date.now();
   const live = await ctx.db
     .query(table)

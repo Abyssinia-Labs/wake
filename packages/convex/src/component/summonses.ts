@@ -12,6 +12,7 @@ import {
   type QueryCtx,
   query,
 } from "./_generated/server.js";
+import { ASK_MS, deadlineOf, endingOf, OPEN_MS } from "./deadlines.js";
 import { endSummons } from "./ends.js";
 import { target } from "./schema.js";
 import { checkSummons } from "./shape.js";
@@ -81,7 +82,15 @@ export const summon = mutation({
   handler: async (ctx, args) => {
     checkSummons(args);
     const now = Date.now();
-    const [live] = await liveFor(ctx, args.subject, args.agent);
+    let [live] = await liveFor(ctx, args.subject, args.agent);
+    const deadline = live ? deadlineOf(live) : null;
+    if (live && deadline !== null && deadline <= now) {
+      // Past its wait (a claim made before leases, or one whose job is
+      // late): it ends now, so it can't block this ask.
+      const { state, reason } = endingOf(live);
+      await endSummons(ctx, live, state, reason, now);
+      live = undefined;
+    }
     if (live) {
       // Joined: nothing changes, so nothing is written (a write re-runs
       // every `wake:pending` that reads the row), unless it is the owner's
@@ -102,6 +111,8 @@ export const summon = mutation({
       ...(args.scope === undefined ? {} : { scope: args.scope }),
     });
     if (args.askedBy === args.owner) await open(ctx, id, now);
+    // One wake-up when its wait would end: an ask's week, or an open one's.
+    await ctx.scheduler.runAt(now + Math.min(ASK_MS, OPEN_MS), internal.upkeep.due, { id });
     return id;
   },
 });

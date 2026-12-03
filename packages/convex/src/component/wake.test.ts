@@ -157,7 +157,7 @@ describe("a summons's life", () => {
     const t = convexTest(schema, modules);
     await t.mutation(api.summonses.summon, ask());
     vi.advanceTimersByTime(31 * 60_000);
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    await t.finishInProgressScheduledFunctions();
     const [row] = await t.query(api.summonses.forSubject, { subject: "ticket-1" });
     expect(row).toMatchObject({ state: "open", unclaimed: true });
   });

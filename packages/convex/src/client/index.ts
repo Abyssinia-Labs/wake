@@ -200,6 +200,15 @@ export class Wake {
   async revokeAgent(ctx: RunMutation, agent: string): Promise<void> {
     await ctx.runMutation(this.component.places.revokeAgent, { agent });
   }
+
+  /**
+   * After upgrading from a release before 0.5.0, once: moves prompts off
+   * old summonses and gives old rows their deadlines and deletions. It
+   * finishes on its own through the scheduler, a page at a time.
+   */
+  async migrate(ctx: RunMutation): Promise<void> {
+    await ctx.runMutation(this.component.migrate.run, {});
+  }
 }
 
 /**

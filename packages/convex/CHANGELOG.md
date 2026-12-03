@@ -42,8 +42,29 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
   `claim` still reads it there: no migration is needed (`migrate` moves them, below).
 - **`wake:finish`'s reason loses control and format characters.** Your app shows it to people.
 
+- **Nothing waits for ever.** A claimed run with no word from its machine (claim, `wake:started`,
+  `wake:waiting`) in 24 hours fails, "No word from the machine in 24 hours." (seven days while it
+  waits on its owner). An ask nobody answers and an open summons nobody claims are dropped after
+  seven days. Each is one scheduled job for the row when it is due, not a sweep. A run that goes
+  longer than a day should call `wake:started` again now and then.
+- **Forgetting a place fails what it was running.** "The machine was forgotten.": nothing would
+  finish it, and it blocked its subject.
+- **What is done with is deleted.** Codes an hour after they expire, rate-limit windows when they
+  close, forgotten places and devices after 30 days, and summonses 90 days after they end.
+- **Lists show the newest first.** `places`, `devices`, `alertTargets` and `wake:places` read only
+  live rows, newest first, so a new device always gets alerts and a new machine always shows.
+
+### Added
+
+- **`migrate`, once after upgrading.** `wake.migrate(ctx)` moves old prompts off their rows and
+  gives rows made before this release their deadlines and deletions, a page of 100 at a time
+  through the scheduler. Everything works without it, but old claimed runs stay claimed (until the
+  subject is asked about again) and old rows are kept.
+
 ### Fixed
 
+- **`@abyssinia-labs/wake-convex/test` registers only the component's functions.** In a source
+  checkout it took the component's own tests too.
 - **A subject's live summons is never lost behind ended ones.** `summon`, `settle` and
   `forSubject` read the live states through their own indexes; before, after 200 ended summonses
   for an agent and a subject the open one went unseen, so a second ask made a second run and

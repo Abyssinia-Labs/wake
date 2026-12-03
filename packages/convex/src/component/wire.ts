@@ -4,8 +4,10 @@
 // app's name. Each finds the place by its key's hash and answers for that
 // place's agent only.
 import { ConvexError, v } from "convex/values";
+import { internal } from "./_generated/api.js";
 import type { Doc } from "./_generated/dataModel.js";
 import { type MutationCtx, mutation, type QueryCtx, query } from "./_generated/server.js";
+import { LEASE_MS } from "./deadlines.js";
 import { endSummons, takePrompt } from "./ends.js";
 import { hashSecret, KEY_SHAPE } from "./keys.js";
 import { isRevoked } from "./revoke.js";
@@ -108,6 +110,8 @@ export const claim = mutation({
       updatedAt: now,
     });
     await seen(ctx, place, now, { lastClaimAt: now });
+    // The lease: a day without a word from the run, and it fails (upkeep.ts).
+    await ctx.scheduler.runAt(now + LEASE_MS, internal.upkeep.due, { id: row._id });
     return { claimed: true as const, run: { prompt } };
   },
 });
@@ -181,6 +185,10 @@ export const waiting = mutation({
     if (!row) return null;
     const now = Date.now();
     await ctx.db.patch(row._id, { waiting: args.waiting, updatedAt: now });
+    // Done waiting, its lease is a day again: sooner than the week's wake-up.
+    if (row.waiting && !args.waiting) {
+      await ctx.scheduler.runAt(now + LEASE_MS, internal.upkeep.due, { id: row._id });
+    }
     await seen(ctx, place, now);
     return null;
   },

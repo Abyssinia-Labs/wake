@@ -114,6 +114,9 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         Name
       >;
     };
+    migrate: {
+      run: FunctionReference<"mutation", "internal", {}, null, Name>;
+    };
     places: {
       forget: FunctionReference<
         "mutation",

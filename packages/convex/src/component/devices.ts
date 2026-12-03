@@ -9,6 +9,7 @@ import { answerOf, codeArgs, redeemed, spend, storeCodeIn } from "./codes.js";
 import { admit, limitArgs, wrongTry } from "./limits.js";
 import { isRevoked } from "./revoke.js";
 import { alertKind, platform, pushRegistration } from "./schema.js";
+import { forgetRow } from "./upkeep.js";
 
 /**
  * A watch code for an agent's owner, signed in to the host: the hash, kept
@@ -62,7 +63,7 @@ export const forget = mutation({
       .withIndex("by_key_hash", (q) => q.eq("keyHash", args.keyHash))
       .unique();
     if (!device || device.forgottenAt !== undefined) return false;
-    await ctx.db.patch(device._id, { forgottenAt: Date.now() });
+    await forgetRow(ctx, "devices", device, Date.now());
     return true;
   },
 });
@@ -84,19 +85,19 @@ export const list = query({
   handler: async (ctx, args) => {
     const devices = await ctx.db
       .query("devices")
-      .withIndex("by_agent", (q) => q.eq("agent", args.agent))
+      .withIndex("by_agent_forgotten", (q) =>
+        q.eq("agent", args.agent).eq("forgottenAt", undefined),
+      )
       .order("desc")
       .take(100);
-    return devices
-      .filter((device) => device.forgottenAt === undefined)
-      .map((device) => ({
-        id: device._id,
-        name: device.name,
-        platform: device.platform,
-        madeAt: device.madeAt,
-        ...(device.lastSeenAt === undefined ? {} : { lastSeenAt: device.lastSeenAt }),
-        alerts: device.push?.kinds ?? [],
-      }));
+    return devices.map((device) => ({
+      id: device._id,
+      name: device.name,
+      platform: device.platform,
+      madeAt: device.madeAt,
+      ...(device.lastSeenAt === undefined ? {} : { lastSeenAt: device.lastSeenAt }),
+      alerts: device.push?.kinds ?? [],
+    }));
   },
 });
 
@@ -108,7 +109,7 @@ export const remove = mutation({
     const id = ctx.db.normalizeId("devices", args.device);
     const device = id ? await ctx.db.get(id) : null;
     if (!device || device.agent !== args.agent || device.forgottenAt !== undefined) return false;
-    await ctx.db.patch(device._id, { forgottenAt: Date.now() });
+    await forgetRow(ctx, "devices", device, Date.now());
     return true;
   },
 });
@@ -134,14 +135,18 @@ export const alertTargets = query({
     }),
   ),
   handler: async (ctx, args) => {
+    // Newest first, so a new device is never crowded out by old ones.
     const devices = await ctx.db
       .query("devices")
-      .withIndex("by_agent", (q) => q.eq("agent", args.agent))
+      .withIndex("by_agent_forgotten", (q) =>
+        q.eq("agent", args.agent).eq("forgottenAt", undefined),
+      )
+      .order("desc")
       .take(100);
     const out = [];
     for (const device of devices) {
       const push = device.push;
-      if (device.forgottenAt !== undefined || !push?.kinds.includes(args.kind)) continue;
+      if (!push?.kinds.includes(args.kind)) continue;
       const activity = device.activities?.find((one) => one.summons === args.summons);
       out.push({
         device: device._id,

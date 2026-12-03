@@ -7,6 +7,7 @@ import { internal } from "./_generated/api.js";
 import type { MutationCtx, QueryCtx } from "./_generated/server.js";
 import { internalMutation } from "./_generated/server.js";
 import { endSummons } from "./ends.js";
+import { forgetRow } from "./upkeep.js";
 
 /** Rows of each kind one batch changes at most. */
 const BATCH = 100;
@@ -33,7 +34,7 @@ async function retireBatch(ctx: MutationCtx, agent: string, now: number): Promis
       .query(table)
       .withIndex("by_agent_forgotten", (q) => q.eq("agent", agent).eq("forgottenAt", undefined))
       .take(BATCH);
-    for (const row of rows) await ctx.db.patch(row._id, { forgottenAt: now });
+    for (const row of rows) await forgetRow(ctx, table, row, now, REVOKED);
     more ||= rows.length === BATCH;
   }
   for (const table of ["codes", "watchCodes"] as const) {

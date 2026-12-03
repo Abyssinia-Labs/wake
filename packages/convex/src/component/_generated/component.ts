@@ -94,11 +94,8 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         {
           codeHash: string;
           ipHash?: string;
-          limit?: {
-            failuresPerIp: number;
-            perIp: number;
-          };
           keyHash: string;
+          limit?: { failuresPerIp: number; perIp: number };
           name: string;
           platform: "ios" | "darwin" | "web";
         },
@@ -128,11 +125,8 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         "internal",
         {
           ipHash?: string;
-          limit?: {
-            failuresPerIp: number;
-            perIp: number;
-          };
           keyHash: string;
+          limit?: { failuresPerIp: number; perIp: number };
         },
         | { result: "forgotten" | "unpaired" }
         | { locked: boolean; refused: "rate_limited"; retryAfter: number },
@@ -158,11 +152,8 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         {
           codeHash: string;
           ipHash?: string;
-          limit?: {
-            failuresPerIp: number;
-            perIp: number;
-          };
           keyHash: string;
+          limit?: { failuresPerIp: number; perIp: number };
           machine: string;
           platform: string;
         },

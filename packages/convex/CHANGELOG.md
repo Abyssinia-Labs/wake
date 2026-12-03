@@ -6,6 +6,18 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
 
 ## Unreleased
 
+## 0.5.0 — 2026-12-03
+
+### Changed
+
+- **Upgrading from 0.4 takes three steps.** Install 0.5.0 and deploy: Convex adds the new tables
+  and indexes, and nothing you store changes shape. Then run `wake.migrate(ctx)` once, and call
+  `revokeAgent` again for any agent you revoked under 0.4. Optional: pass `onEnded` to keep your
+  own record of a run in step, and `clientIp: trustHeader(...)` behind a proxy that writes the
+  caller's address. A host that calls `places.pair`, `devices.watch` or `wire.finish` itself
+  reads their new answers (below). Runs over a day need Wake 0.7 on the person's machine, which
+  tells the app every four hours that a run is still going.
+
 ### Security
 
 - **Pair, watch and forget are rate-limited per address, if you say which header to trust.**

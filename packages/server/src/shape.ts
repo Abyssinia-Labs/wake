@@ -30,7 +30,10 @@ export function isBranch(text: string): boolean {
     !text.includes("..") &&
     !text.includes("//") &&
     !text.endsWith("/") &&
-    !text.endsWith(".lock")
+    // Wake drops these: a ref path, HEAD, or a part git hides or locks.
+    !/^refs\//i.test(text) &&
+    text.toUpperCase() !== "HEAD" &&
+    text.split("/").every((part) => !part.startsWith(".") && !part.endsWith(".lock"))
   );
 }
 
@@ -57,6 +60,28 @@ export function checkSummons(s: SummonsShape): void {
   if (s.repo !== undefined && (!REPO.test(s.repo) || s.repo.includes(".."))) bad("repo");
   if (s.branch !== undefined && !isBranch(s.branch)) bad("branch");
   if (s.prompt.trim() === "" || s.prompt.length > MAX_PROMPT) bad("prompt");
+}
+
+const AGENT_ID = /^[A-Za-z0-9_-]{1,128}$/;
+/** What Wake sends as a machine's platform (`darwin`, `linux`). */
+export const MACHINE_PLATFORM = /^[a-z][a-z0-9_-]{0,39}$/;
+
+/**
+ * A code's agent as the pairing answer names it (the spec's `agent.id` and
+ * `agent.name`): checked when the code is made, so a code Wake would refuse
+ * to pair with is never handed out.
+ */
+export function checkCodeFor(o: { agent: string; agentName: string }): void {
+  if (!AGENT_ID.test(o.agent)) throw new WakeError("INVALID_BODY", "agent");
+  if (!LABEL.test(o.agentName)) throw new WakeError("INVALID_BODY", "agentName");
+}
+
+/** A finish's reason, shown to people: no control or format characters but lines and tabs. */
+export function cleanReason(text: string): string {
+  return text
+    .replace(/\p{Cf}/gu, "")
+    .replace(/[^\P{Cc}\n\t]/gu, " ")
+    .slice(0, 300);
 }
 
 const RUN_NAME = /^[a-z]{1,16}-[a-z]{1,16}$/;
@@ -110,14 +135,29 @@ export function isPushToken(text: string): boolean {
   return PUSH_TOKEN.test(text);
 }
 
-// The host's server posts to it, so https only, with no exception for this
-// machine as a summons's URL has.
-function isWebPush(w: NonNullable<PushShape["webPush"]>): boolean {
+/**
+ * The browsers' push services: Chrome, Edge (FCM and WNS), Firefox and
+ * Safari. The host's server posts to the endpoint, so any other host would
+ * have it send requests wherever a device said.
+ */
+export const WEB_PUSH_HOSTS = [
+  "fcm.googleapis.com",
+  "push.services.mozilla.com",
+  "push.apple.com",
+  "notify.windows.com",
+] as const;
+
+function isPushHost(host: string): boolean {
+  return WEB_PUSH_HOSTS.some((one) => host === one || host.endsWith(`.${one}`));
+}
+
+// https only, with no exception for this machine as a summons's URL has.
+export function isWebPush(w: NonNullable<PushShape["webPush"]>): boolean {
   if (!BASE64URL.test(w.keys.p256dh) || !BASE64URL.test(w.keys.auth)) return false;
   if (w.endpoint.length > 2048) return false;
   try {
     const url = new URL(w.endpoint);
-    return url.protocol === "https:" && !url.username && !url.password;
+    return url.protocol === "https:" && !url.username && !url.password && isPushHost(url.hostname);
   } catch {
     return false;
   }

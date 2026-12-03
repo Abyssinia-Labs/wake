@@ -51,7 +51,7 @@ export async function databaseOf(
 
 export async function testWake(
   kind: StoreKind,
-  o: Pick<WakeOptions, "hooks" | "plan"> = {},
+  o: Pick<WakeOptions, "hooks" | "plan" | "limits"> = {},
   store?: WakeStore,
 ): Promise<{ wake: Wake; advance: (ms: number) => void }> {
   let now = 1_800_000_000_000;

@@ -7,6 +7,7 @@ import { ConvexError, v } from "convex/values";
 import type { Doc } from "./_generated/dataModel.js";
 import { type MutationCtx, mutation, type QueryCtx, query } from "./_generated/server.js";
 import { hashSecret, KEY_SHAPE } from "./keys.js";
+import { isRevoked } from "./revoke.js";
 import { tool } from "./schema.js";
 import { ALERT_KINDS, isPush, isPushToken, pushArgs } from "./shape.js";
 import { answerAsk } from "./summonses.js";
@@ -26,6 +27,7 @@ async function deviceOf(ctx: QueryCtx | MutationCtx, key: string): Promise<Doc<"
     .withIndex("by_key_hash", (q) => q.eq("keyHash", keyHash))
     .unique();
   if (!device || device.forgottenAt !== undefined) throw new ConvexError("UNPAIRED");
+  if (await isRevoked(ctx, device.agent)) throw new ConvexError("UNPAIRED");
   return device;
 }
 
@@ -81,7 +83,11 @@ export const answer = mutation({
     const row = id ? await ctx.db.get(id) : null;
     // Answered already, not asking, or another agent's: nothing to do.
     if (row?.agent === device.agent) await answerAsk(ctx, row, args.yes);
-    await ctx.db.patch(device._id, { lastSeenAt: Date.now() });
+    // At most once a minute: `wake:runs` reads the device row.
+    const now = Date.now();
+    if (device.lastSeenAt === undefined || now - device.lastSeenAt >= 60_000) {
+      await ctx.db.patch(device._id, { lastSeenAt: now });
+    }
     return null;
   },
 });
@@ -94,13 +100,12 @@ export const places = query({
     const device = await deviceOf(ctx, args.key);
     const places = await ctx.db
       .query("places")
-      .withIndex("by_agent", (q) => q.eq("agent", device.agent))
+      .withIndex("by_agent_forgotten", (q) =>
+        q.eq("agent", device.agent).eq("forgottenAt", undefined),
+      )
       .order("desc")
-      .take(200);
-    return places
-      .filter((place) => place.forgottenAt === undefined)
-      .slice(0, PLACES_LIMIT)
-      .map(watchedPlaceOf);
+      .take(PLACES_LIMIT);
+    return places.map(watchedPlaceOf);
   },
 });
 

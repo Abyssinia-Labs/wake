@@ -1,11 +1,13 @@
 // The calls Wake makes (the spec's "The functions" and "The HTTP
 // transport"), each with the place key: wake:pending, claim, started,
 // finish and waiting. Each finds the place by its key's hash and answers
-// for that place's agent only; a key that opens nothing is UNPAIRED.
+// for that place's agent only; a key that opens nothing, or whose agent
+// was revoked, is UNPAIRED.
 import type { Changes } from "./changes";
 import { WakeError } from "./errors";
 import { hashSecret, KEY_SHAPE } from "./keys";
-import { type Inclusion, isRunReport } from "./shape";
+import type { Limits } from "./limits";
+import { cleanReason, type Inclusion, isRunReport } from "./shape";
 import type { PlaceRow, SummonsRow, Tool, WakeStore } from "./store";
 import { type PendingSummons, pendingOf } from "./views";
 
@@ -13,10 +15,19 @@ import { type PendingSummons, pendingOf } from "./views";
  * What the host hears as a run goes, to show it where it was asked (a
  * comment on a GitHub issue, say). Called after the change is kept, and
  * awaited; a hook that throws is ignored, so Wake's call still succeeds.
+ * `finished` is told of a run that ended without Wake's word too (its
+ * machine went quiet, or was forgotten).
  */
 export type WakeHooks = {
   started?: (summons: SummonsRow) => void | Promise<void>;
+  /** A claimed run ended: its place's finish, a lease, a forgotten place, a revoke. */
   finished?: (summons: SummonsRow) => void | Promise<void>;
+  /**
+   * Any summons ended, whatever ended it: a finish, `settle`, the owner's
+   * no, a deadline, a forgotten place, a revoke. Keep your own record of it
+   * (a task's "live") in step here.
+   */
+  ended?: (summons: SummonsRow) => void | Promise<void>;
 };
 
 /** What an agent's plan includes: devices that watch, and alerts sent to them. */
@@ -31,11 +42,13 @@ export type WakeContext = {
   store: WakeStore;
   changes: Changes;
   now: () => number;
+  /** The rate limits on pair, watch and forget; null for none. */
+  limits: Limits | null;
   hooks?: WakeHooks;
   plan?: PlanHook;
 };
 
-async function tell(
+export async function tell(
   hook: ((row: SummonsRow) => void | Promise<void>) | undefined,
   row: SummonsRow | null,
 ): Promise<void> {
@@ -51,12 +64,29 @@ export type RunReport = { name: string; tool: Tool; session?: string };
 
 /** Oldest first, at most this many: Wake runs two at a time. */
 const PENDING_LIMIT = 50;
+/**
+ * A place's last sight moves at most this often: `pending` reads the place
+ * row, so each write to it would send every open stream the list again.
+ */
+const SEEN_EVERY_MS = 5 * 60_000;
 
 export async function placeOf(c: WakeContext, key: string): Promise<PlaceRow> {
   if (!KEY_SHAPE.test(key)) throw new WakeError("UNPAIRED");
   const place = await c.store.placeByKeyHash(await hashSecret(key));
   if (!place || place.forgottenAt !== undefined) throw new WakeError("UNPAIRED");
+  // Revoking forgets the agent's places; this closes one a pair under way made after.
+  if (await c.store.isRevoked(place.agent)) throw new WakeError("UNPAIRED");
   return place;
+}
+
+/** The place was heard from: kept at most every five minutes, and never as a write of nothing. */
+async function seen(c: WakeContext, place: PlaceRow, now: number, claimed = false): Promise<void> {
+  const stale = place.lastSeenAt === undefined || now - place.lastSeenAt >= SEEN_EVERY_MS;
+  if (!stale && !claimed) return;
+  await c.store.patchPlace(place.id, {
+    ...(stale ? { lastSeenAt: now } : {}),
+    ...(claimed ? { lastClaimAt: now } : {}),
+  });
 }
 
 /** The place's agent's open summonses, oldest first. No text. */
@@ -79,9 +109,10 @@ export async function claim(c: WakeContext, key: string, id: string): Promise<Cl
     updatedAt: now,
   });
   if (!won) return { claimed: false };
-  await c.store.patchPlace(place.id, { lastSeenAt: now, lastClaimAt: now });
+  await seen(c, place, now, true);
   c.changes.publish(place.agent);
-  return { claimed: true, run: { prompt: won.prompt } };
+  // The prompt is read here alone: no list carries it.
+  return { claimed: true, run: { prompt: (await c.store.promptOf(id)) ?? "" } };
 }
 
 /** The agent is running, under a name; a later call fills in the session. */
@@ -96,6 +127,7 @@ export async function started(
   const row = await c.store.summonsById(id);
   if (!row || row.place !== place.id || row.state !== "claimed") return;
   const now = c.now();
+  // Its updatedAt is the claim's lease: a later `started` keeps the run alive.
   const moved = await c.store.moveSummons(
     id,
     ["claimed"],
@@ -111,7 +143,7 @@ export async function started(
     },
     place.id,
   );
-  await c.store.patchPlace(place.id, { lastSeenAt: now });
+  await seen(c, place, now);
   if (moved) c.changes.publish(place.agent);
   await tell(c.hooks?.started, moved);
 }
@@ -123,9 +155,10 @@ export async function finish(
   id: string,
   outcome: "done" | "failed",
   reason?: string,
-): Promise<void> {
+): Promise<boolean> {
   const place = await placeOf(c, key);
   const now = c.now();
+  const said = reason === undefined ? "" : cleanReason(reason).trim();
   const ended = await c.store.moveSummons(
     id,
     ["claimed"],
@@ -133,13 +166,15 @@ export async function finish(
       state: outcome,
       finishedAt: now,
       updatedAt: now,
-      ...(reason ? { reason: reason.slice(0, 300) } : {}),
+      ...(said ? { reason: said } : {}),
     },
     place.id,
   );
-  await c.store.patchPlace(place.id, { lastSeenAt: now });
+  await seen(c, place, now);
   if (ended) c.changes.publish(place.agent);
   await tell(c.hooks?.finished, ended);
+  await tell(c.hooks?.ended, ended);
+  return ended !== null;
 }
 
 /**
@@ -161,6 +196,6 @@ export async function waiting(
     { waiting: waits, updatedAt: now },
     place.id,
   );
-  await c.store.patchPlace(place.id, { lastSeenAt: now });
+  await seen(c, place, now);
   if (moved) c.changes.publish(place.agent);
 }

@@ -9,7 +9,7 @@ import { hashSecret, KEY_SHAPE } from "./keys";
 import { ALERT_KINDS, type Inclusion, isPush, isPushToken, type PushShape } from "./shape";
 import type { DeviceRow, Tool } from "./store";
 import { type WatchedPlace, type WatchedSummons, watchedOf, watchedPlaceOf } from "./watched";
-import type { Plan, WakeContext, WatchedAgent } from "./wire";
+import { type Plan, tell, type WakeContext, type WatchedAgent } from "./wire";
 
 /** Newest first, at most this many (the spec's `wake:runs`). */
 const RUNS_LIMIT = 100;
@@ -52,6 +52,7 @@ export async function answerAsk(c: WakeContext, id: string, yes: boolean): Promi
       : { state: "dropped", reason: "The owner said no.", updatedAt: now },
   );
   if (row) c.changes.publish(row.agent);
+  if (row?.state === "dropped") await tell(c.hooks?.ended, row);
 }
 
 export class WatchCalls {
@@ -62,6 +63,7 @@ export class WatchCalls {
     if (!KEY_SHAPE.test(key)) throw new WakeError("UNPAIRED");
     const device = await this.c.store.deviceByKeyHash(await hashSecret(key));
     if (!device || device.forgottenAt !== undefined) throw new WakeError("UNPAIRED");
+    if (await this.c.store.isRevoked(device.agent)) throw new WakeError("UNPAIRED");
     const now = this.c.now();
     if (device.lastSeenAt === undefined || now - device.lastSeenAt >= SEEN_EVERY_MS) {
       await this.c.store.patchDevice(device.id, { lastSeenAt: now });
@@ -79,10 +81,10 @@ export class WatchCalls {
   /** wake:runs: the agent's summonses, newest first, asking ones included. No text. */
   async runs(key: string): Promise<WatchedSummons[]> {
     const device = await this.watcherOf(key);
-    const [rows, places] = await Promise.all([
-      this.c.store.latestOf(device.agent, RUNS_LIMIT),
-      this.c.store.placesOf(device.agent),
-    ]);
+    const rows = await this.c.store.latestOf(device.agent, RUNS_LIMIT);
+    // The places these runs were on, forgotten ones too, each read once.
+    const ids = [...new Set(rows.flatMap((row) => (row.place ? [row.place] : [])))];
+    const places = await this.c.store.placesByIds(ids);
     const byId = new Map(places.map((place) => [place.id, place]));
     return rows.map((row) => watchedOf(row, this.c.app, byId));
   }
@@ -98,11 +100,8 @@ export class WatchCalls {
   /** wake:places: the agent's places that aren't forgotten, most recently paired first. */
   async places(key: string): Promise<WatchedPlace[]> {
     const device = await this.watcherOf(key);
-    return (await this.c.store.placesOf(device.agent))
-      .filter((place) => place.forgottenAt === undefined)
-      .sort((a, b) => b.pairedAt - a.pairedAt)
-      .slice(0, PLACES_LIMIT)
-      .map(watchedPlaceOf);
+    // The store answers them not forgotten, most recently paired first.
+    return (await this.c.store.placesOf(device.agent)).slice(0, PLACES_LIMIT).map(watchedPlaceOf);
   }
 
   /** wake:watching: answers on every plan, so a device can say plainly what it includes. */

@@ -1,6 +1,6 @@
 // A summons as the host reads it back: the same shape from `forSubject`
 // (where it was made) and `runs.forOwner` (what a person's agents did).
-import { v } from "convex/values";
+import { type Infer, v } from "convex/values";
 import type { Doc } from "./_generated/dataModel.js";
 import { run, state, target } from "./schema.js";
 
@@ -43,3 +43,17 @@ export function viewOf(row: Doc<"summonses">) {
     ...(row.state === "claimed" && row.waiting ? { waiting: true } : {}),
   };
 }
+
+/**
+ * What the host's `onEnded` mutation takes: the summons that ended, its
+ * subject and agent, how it ended and why. Use it as the mutation's args.
+ */
+export const endedArgs = {
+  id: v.string(),
+  subject: v.string(),
+  agent: v.string(),
+  state: v.union(v.literal("done"), v.literal("failed"), v.literal("dropped")),
+  reason: v.optional(v.string()),
+};
+const ended = v.object(endedArgs);
+export type EndedSummons = Infer<typeof ended>;

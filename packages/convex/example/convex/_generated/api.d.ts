@@ -9,6 +9,7 @@
  */
 
 import type * as http from "../http.js";
+import type * as tasks from "../tasks.js";
 import type * as wake from "../wake.js";
 
 import type {
@@ -19,6 +20,7 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   http: typeof http;
+  tasks: typeof tasks;
   wake: typeof wake;
 }>;
 

@@ -2,30 +2,56 @@
 // one when a person asks, let the owner answer one someone else made, and
 // settle the waiting ones that stop being wanted. The host decides what
 // asks (an assignment, a mention); the component keeps the rules.
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api.js";
 import type { Doc, Id } from "./_generated/dataModel.js";
-import { internalMutation, type MutationCtx, mutation, query } from "./_generated/server.js";
+import {
+  internalMutation,
+  type MutationCtx,
+  mutation,
+  type QueryCtx,
+  query,
+} from "./_generated/server.js";
+import { ASK_MS, deadlineOf, endingOf, OPEN_MS } from "./deadlines.js";
+import { endSummons } from "./ends.js";
+import { isRevoked } from "./revoke.js";
 import { target } from "./schema.js";
 import { checkSummons } from "./shape.js";
+import { scheduleDue } from "./upkeep.js";
 import { summonsView, viewOf } from "./views.js";
 
 /** The spec's "nothing has claimed it in thirty minutes". */
 export const UNCLAIMED_MS = 30 * 60_000;
 const LIVE = ["asking", "open", "claimed"] as const;
 
+/** Live summonses read about one subject at most, per state: one per agent is the rule. */
+const LIVE_SCAN = 200;
+/** Ended ones `forSubject` reads, newest first, to show each agent's last. */
+const RECENT_SCAN = 200;
+
+/** The live summonses about `subject`, one indexed read per live state, so ended ones never crowd them out. */
 async function liveFor(
-  ctx: MutationCtx,
+  ctx: QueryCtx,
   subject: string,
   agent?: string,
 ): Promise<Doc<"summonses">[]> {
-  const rows = await ctx.db
-    .query("summonses")
-    .withIndex("by_subject_agent", (q) =>
-      agent === undefined ? q.eq("subject", subject) : q.eq("subject", subject).eq("agent", agent),
-    )
-    .take(200);
-  return rows.filter((row) => (LIVE as readonly string[]).includes(row.state));
+  const out: Doc<"summonses">[] = [];
+  for (const state of LIVE) {
+    const rows =
+      agent === undefined
+        ? await ctx.db
+            .query("summonses")
+            .withIndex("by_subject_state", (q) => q.eq("subject", subject).eq("state", state))
+            .take(LIVE_SCAN)
+        : await ctx.db
+            .query("summonses")
+            .withIndex("by_subject_agent", (q) =>
+              q.eq("subject", subject).eq("agent", agent).eq("state", state),
+            )
+            .take(LIVE_SCAN);
+    out.push(...rows);
+  }
+  return out;
 }
 
 async function open(ctx: MutationCtx, id: Id<"summonses">, now: number): Promise<void> {
@@ -53,25 +79,50 @@ export const summon = mutation({
     repo: v.optional(v.string()),
     branch: v.optional(v.string()),
     prompt: v.string(),
+    /** The host's `onEnded` mutation as a function handle (the client's `onEnded` option). */
+    onEnded: v.optional(v.string()),
   },
   returns: v.string(),
   handler: async (ctx, args) => {
     checkSummons(args);
+    // Revoked for good: nothing it is asked runs, so nothing is made to wait.
+    if (await isRevoked(ctx, args.agent)) throw new ConvexError("AGENT_UNAVAILABLE");
     const now = Date.now();
-    const [live] = await liveFor(ctx, args.subject, args.agent);
+    let [live] = await liveFor(ctx, args.subject, args.agent);
+    const deadline = live ? deadlineOf(live) : null;
+    if (live && deadline !== null && deadline <= now) {
+      // Past its wait (a claim made before leases, or one whose job is
+      // late): it ends now, so it can't block this ask.
+      const { state, reason } = endingOf(live);
+      await endSummons(ctx, live, state, reason, now);
+      live = undefined;
+    }
     if (live) {
-      await ctx.db.patch(live._id, { updatedAt: now });
-      // The owner asking again is the yes a waiting one needed.
+      // Joined: nothing changes, so nothing is written (a write re-runs
+      // every `wake:pending` that reads the row), unless it is the owner's
+      // yes a waiting one needed.
       if (live.state === "asking" && args.askedBy === live.owner) await open(ctx, live._id, now);
+      // A summons made before the host gave `onEnded` takes it now, once.
+      if (args.onEnded !== undefined && live.onEnded !== args.onEnded) {
+        await ctx.db.patch(live._id, { onEnded: args.onEnded });
+      }
       return live._id;
     }
+    const { prompt, ...row } = args;
     const id = await ctx.db.insert("summonses", {
-      ...args,
+      ...row,
       state: "asking",
       at: now,
       updatedAt: now,
     });
+    await ctx.db.insert("prompts", {
+      summons: id,
+      text: prompt,
+      ...(args.scope === undefined ? {} : { scope: args.scope }),
+    });
     if (args.askedBy === args.owner) await open(ctx, id, now);
+    // One wake-up when its wait would end: an ask's week, or an open one's.
+    await scheduleDue(ctx, id, now + Math.min(ASK_MS, OPEN_MS));
     return id;
   },
 });
@@ -88,8 +139,7 @@ export async function answerAsk(
   if (row.state !== "asking") return;
   const now = Date.now();
   if (yes) await open(ctx, row._id, now);
-  else
-    await ctx.db.patch(row._id, { state: "dropped", reason: "The owner said no.", updatedAt: now });
+  else await endSummons(ctx, row, "dropped", "The owner said no.", now);
 }
 
 /** The owner's answer to a summons someone else made. The host checks it is the owner. */
@@ -123,11 +173,7 @@ export const settle = mutation({
     let ended = 0;
     for (const row of await liveFor(ctx, args.subject, args.agent)) {
       if (row.state === "claimed" || (args.kind !== undefined && row.kind !== args.kind)) continue;
-      await ctx.db.patch(row._id, {
-        state: args.state,
-        reason: args.reason.slice(0, 300),
-        updatedAt: now,
-      });
+      await endSummons(ctx, row, args.state, args.reason, now);
       ended += 1;
     }
     return ended;
@@ -139,15 +185,16 @@ export const forSubject = query({
   args: { subject: v.string() },
   returns: v.array(summonsView),
   handler: async (ctx, args) => {
-    const rows = await ctx.db
-      .query("summonses")
-      .withIndex("by_subject_agent", (q) => q.eq("subject", args.subject))
-      .take(500);
+    // An agent's live one always shows; otherwise its newest, read newest
+    // first so a tie on `updatedAt` goes to the one made later.
     const latest = new Map<string, Doc<"summonses">>();
-    for (const row of rows) {
-      const seen = latest.get(row.agent);
-      if (!seen || row.updatedAt > seen.updatedAt) latest.set(row.agent, row);
-    }
+    for (const row of await liveFor(ctx, args.subject)) latest.set(row.agent, row);
+    const recent = await ctx.db
+      .query("summonses")
+      .withIndex("by_subject_updated", (q) => q.eq("subject", args.subject))
+      .order("desc")
+      .take(RECENT_SCAN);
+    for (const row of recent) if (!latest.has(row.agent)) latest.set(row.agent, row);
     return [...latest.values()].map(viewOf);
   },
 });

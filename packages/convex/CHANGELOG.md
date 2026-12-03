@@ -6,6 +6,121 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
 
 ## Unreleased
 
+### Security
+
+- **Pair, watch and forget are rate-limited per address, if you say which header to trust.**
+  With `clientIp: trustHeader("cf-connecting-ip")` (a header your own proxy overwrites), one
+  address (an IPv6 one by its /64) gets 10 tries a minute (forget: 30), and 30 wrong codes in an
+  hour lock it out until the hour is out (forget: 60). A refused try answers
+  `429 rate_limited` with `Retry-After`, and costs one mutation that writes nothing. Off by
+  default: Convex documents no client address for an HTTP action, and a header a caller can
+  write would let it dodge its own limit or spend someone else's. Nothing counts every caller
+  together, so no attacker can shut pairing for everyone: put an edge rate limit in front of
+  `/wake/v1/*` to bound your bill. Set your own numbers with `limits`, or `limits: false`.
+- **An agent holds at most three live pair codes, and three live watch codes.** Making a fourth
+  spends the oldest, so a guess has few codes to hit.
+- **A revoked agent stays revoked.** `revokeAgent` keeps a row for it, so every place and watch key
+  of the agent opens nothing at once, however many places it had; before, a live place past its
+  500 oldest rows kept working. Pairing or watching with a code for it answers
+  `403 agent_unavailable`, as the spec says. Its waiting summonses are dropped and its running
+  ones fail, in batches through the scheduler. Revoking is permanent: use a new agent id to start
+  again.
+- **Call `revokeAgent` again for agents you revoked before upgrading.** 0.4 kept no revoked row,
+  so a new code made for such an agent would still pair. Calling it again is safe.
+
+### Changed
+
+- **`wire.finish` answers whether it ended a run.** True when it did; false, never a throw, for
+  another place's summons, one already ended, or no such summons. `exposeApi`'s `finish` still
+  answers `null`, as the spec has it; only a host calling `components.wake.wire.finish` itself
+  sees the boolean.
+- **`summon` refuses a revoked agent.** It throws `AGENT_UNAVAILABLE`, rather than make a summons
+  nothing will ever claim.
+- **`summon` refuses a branch Wake would drop.** One that starts with `refs/`, is `HEAD`, or has a
+  part that starts with a dot or ends in `.lock` is `INVALID_SUMMONS: branch`, instead of a
+  summons no machine ever takes.
+- **`places.pair` and `devices.watch` answer a refusal instead of throwing `CODE_INVALID`.** They
+  answer `{ refused: "code_invalid" }` (or `"agent_unavailable"`, `"rate_limited"`), so the try
+  stays counted. Only a host that called them directly, rather than through `registerRoutes`,
+  needs to change. Forget is one mutation, `places.forgetKey`.
+- **Pairing refuses a platform Wake wouldn't send.** `machine.platform` must match
+  `^[a-z][a-z0-9_-]{0,39}$`, as `wake:places` answers it, or pairing answers `400 invalid_body`.
+- **`issueCode` and `issueWatchCode` refuse an agent Wake can't pair with.** An agent id outside
+  `^[A-Za-z0-9_-]{1,128}$`, or a name over 64 characters or with control characters, throws
+  `INVALID_CODE` before a code is made, instead of a code that pairs a place Wake then refuses.
+
+- **A summons's prompt is kept in its own table.** `wake:pending`, `wake:runs`, `forOwner` and
+  `forSubject` read summons rows reactively, and a 64 KiB prompt on each could push `forOwner`
+  past Convex's 16 MB read limit. Only a winning `wake:claim` reads the prompt now, and it is
+  deleted once claimed or ended. Summonses made before this release keep theirs on the row
+  until you run `migrate` once (below): `claim` still reads it there, but until then `forOwner`
+  can still pass the limit on old rows.
+- **Alerts skip a Web Push endpoint off the browsers' push services.** One a device registered
+  before this release is never re-checked by `wake:push`, so `alertTargets` leaves it out.
+- **`wake:finish`'s reason loses control and format characters.** Your app shows it to people.
+- **`wake:push` takes a Web Push endpoint only on a browser's push service.** Google's, Mozilla's,
+  Apple's or Microsoft's (`WEB_PUSH_HOSTS`): your server posts to it, so a device can't point it
+  at an address inside your network.
+
+- **Nothing waits for ever.** A claimed run with no word from its machine (claim, `wake:started`,
+  `wake:waiting`) in 24 hours fails, "No word from the machine in 24 hours." (seven days while it
+  waits on its owner). Wake sends `wake:started` again every few hours during a run to keep its
+  claim. An ask nobody answers and an open summons nobody claims are dropped after seven days.
+  Each summons has one scheduled job at a time (`dueAt`), not a sweep.
+- **Forgetting a place fails what it was running.** "The machine was forgotten.": nothing would
+  finish it, and it blocked its subject.
+- **What is done with is deleted.** Codes an hour after they expire, rate-limit windows when they
+  close, forgotten places and devices after 30 days, and summonses 90 days after they end.
+- **Lists show the newest first.** `places`, `devices`, `alertTargets` and `wake:places` read only
+  live rows, newest first, so a new device always gets alerts and a new machine always shows.
+
+### Added
+
+- **`onEnded` tells you when a summons ends.** Pass `onEnded: internal.tasks.onWakeEnded` to
+  `new Wake(...)`: your mutation, with `endedArgs`, runs in the same transaction whenever a
+  summons ends, whatever ended it (a run's finish, `settle`, the owner's no, a deadline, a
+  forgotten place, a revoked agent), so your own record of it (a task's "live") moves with it.
+  If it throws, the end stands, the failure is logged with why, and it is tried again a minute
+  on, doubling, five times at most. Summonses made before you pass it take it the next time they
+  are asked about.
+- **`registerRoutes` takes `devices: false`.** An app that makes no watch codes leaves
+  `POST /wake/v1/watch` unmounted, so it answers 404 and `wakectl check` passes without the watch
+  calls.
+- **`handlePair`, `handleWatch` and `handleForget` are exported.** Mount only the routes you want
+  on your own router, instead of copying them off a scratch one.
+- **`migrate`: run it once after upgrading from 0.4.** `wake.migrate(ctx)` moves old prompts off
+  their rows, so `forOwner` stays under Convex's read limit, and gives rows made before this
+  release their deadlines and deletions, a page of 100 at a time through the scheduler. It
+  deletes at once what is already past keeping: summonses that ended over 90 days ago, places
+  and devices forgotten over 30 days ago, and expired codes. It runs once, and touches only rows
+  made before it started; a call while it runs or after it is done answers false, and a call
+  after a step died resumes it at that step. Until it runs, old claims stay claimed
+  until their subject is asked about again, and old prompts stay on their rows.
+
+### Removed
+
+- **`registerRoutes` takes no `pathPrefix`.** Wake and `wakectl check` look for the routes under
+  `/wake/v1` on your `httpBase`, so any other prefix left Wake unable to pair. The routes are
+  always there now; an old `pathPrefix` is ignored.
+
+### Fixed
+
+- **`forOwner` reads by state, so dropped summonses never hide what ran.** It read the owner's 500
+  newest and filtered in code, so 500 newer dropped ones, or another scope's, left a person's
+  runs list empty. It now reads at most `limit` rows a state through an index by owner, scope and
+  state.
+- **`@abyssinia-labs/wake-convex/test` registers only the component's functions.** In a source
+  checkout it took the component's own tests too.
+- **A subject's live summons is never lost behind ended ones.** `summon`, `settle` and
+  `forSubject` read the live states through their own indexes; before, after 200 ended summonses
+  for an agent and a subject the open one went unseen, so a second ask made a second run and
+  `settle` missed it. `forSubject` shows an agent's live summons over an ended one changed in the
+  same millisecond.
+- **Asking again about a live summons writes nothing.** Every `wake:pending` reading it used to
+  re-run. A place's `lastSeenAt` moves at most every five minutes and a device's every minute,
+  for the same reason.
+- **Discovery's `httpBase` loses a trailing slash.** Wake's routes were `//wake/v1/pair`.
+
 ## 0.4.0 — 2026-10-24
 
 ### Added

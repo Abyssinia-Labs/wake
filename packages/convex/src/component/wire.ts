@@ -6,12 +6,32 @@
 import { ConvexError, v } from "convex/values";
 import type { Doc } from "./_generated/dataModel.js";
 import { type MutationCtx, mutation, type QueryCtx, query } from "./_generated/server.js";
+import { LEASE_MS } from "./deadlines.js";
+import { endSummons, takePrompt } from "./ends.js";
 import { hashSecret, KEY_SHAPE } from "./keys.js";
+import { isRevoked } from "./revoke.js";
 import { target, tool } from "./schema.js";
-import { isRunReport } from "./shape.js";
+import { cleanReason, isRunReport } from "./shape.js";
+import { scheduleDue } from "./upkeep.js";
 
 /** Oldest first, at most this many: Wake runs two at a time. */
 const PENDING_LIMIT = 50;
+/**
+ * A place's last sight moves at most this often. `wake:pending` reads the
+ * place row, so every write to it re-runs the subscription for nothing.
+ */
+const SEEN_EVERY_MS = 5 * 60_000;
+
+async function seen(
+  ctx: MutationCtx,
+  place: Doc<"places">,
+  now: number,
+  also: { lastClaimAt?: number } = {},
+): Promise<void> {
+  const stale = place.lastSeenAt === undefined || now - place.lastSeenAt >= SEEN_EVERY_MS;
+  if (!stale && also.lastClaimAt === undefined) return;
+  await ctx.db.patch(place._id, { ...(stale ? { lastSeenAt: now } : {}), ...also });
+}
 
 async function placeOf(ctx: QueryCtx | MutationCtx, key: string): Promise<Doc<"places">> {
   if (!KEY_SHAPE.test(key)) throw new ConvexError("UNPAIRED");
@@ -21,6 +41,8 @@ async function placeOf(ctx: QueryCtx | MutationCtx, key: string): Promise<Doc<"p
     .withIndex("by_key_hash", (q) => q.eq("keyHash", keyHash))
     .unique();
   if (!place || place.forgottenAt !== undefined) throw new ConvexError("UNPAIRED");
+  // Revoked: one indexed read, whether or not revoking has reached this place yet.
+  if (await isRevoked(ctx, place.agent)) throw new ConvexError("UNPAIRED");
   return place;
 }
 
@@ -80,14 +102,16 @@ export const claim = mutation({
     if (!row || row.agent !== place.agent || row.state !== "open")
       return { claimed: false as const };
     const now = Date.now();
-    await ctx.db.patch(row._id, {
+    const prompt = await takePrompt(ctx, row);
+    // The lease: a day without a word from the run, and it fails (upkeep.ts).
+    await scheduleDue(ctx, row._id, now + LEASE_MS, {
       state: "claimed",
       place: place._id,
       claimedAt: now,
       updatedAt: now,
     });
-    await ctx.db.patch(place._id, { lastSeenAt: now, lastClaimAt: now });
-    return { claimed: true as const, run: { prompt: row.prompt } };
+    await seen(ctx, place, now, { lastClaimAt: now });
+    return { claimed: true as const, run: { prompt } };
   },
 });
 
@@ -118,12 +142,17 @@ export const started = mutation({
       },
       updatedAt: now,
     });
-    await ctx.db.patch(place._id, { lastSeenAt: now });
+    await seen(ctx, place, now);
     return null;
   },
 });
 
-/** wake:finish: what became of a run this place claimed. */
+/**
+ * wake:finish: what became of a run this place claimed. True when it ended
+ * one; false, never a throw, for another place's summons, one already
+ * ended, or an id that is no summons. (`exposeApi`'s `finish` answers null,
+ * as the spec has it.) A key that opens nothing still throws UNPAIRED.
+ */
 export const finish = mutation({
   args: {
     key: v.string(),
@@ -131,21 +160,18 @@ export const finish = mutation({
     outcome: v.union(v.literal("done"), v.literal("failed")),
     reason: v.optional(v.string()),
   },
-  returns: v.null(),
+  returns: v.boolean(),
   handler: async (ctx, args) => {
     const place = await placeOf(ctx, args.key);
     // Another place's run, or one already finished: nothing of this place's to end.
     const row = await claimedBy(ctx, place, args.id);
-    if (!row) return null;
+    if (!row) return false;
     const now = Date.now();
-    await ctx.db.patch(row._id, {
-      state: args.outcome,
-      finishedAt: now,
-      updatedAt: now,
-      ...(args.reason ? { reason: args.reason.slice(0, 300) } : {}),
-    });
-    await ctx.db.patch(place._id, { lastSeenAt: now });
-    return null;
+    // People read the reason in the host, so control characters go.
+    const reason = args.reason === undefined ? undefined : cleanReason(args.reason);
+    await endSummons(ctx, row, args.outcome, reason, now);
+    await seen(ctx, place, now);
+    return true;
   },
 });
 
@@ -162,8 +188,11 @@ export const waiting = mutation({
     const row = await claimedBy(ctx, place, args.id);
     if (!row) return null;
     const now = Date.now();
-    await ctx.db.patch(row._id, { waiting: args.waiting, updatedAt: now });
-    await ctx.db.patch(place._id, { lastSeenAt: now });
+    const patch = { waiting: args.waiting, updatedAt: now };
+    // Done waiting, its lease is a day again: sooner than the week's wake-up.
+    if (row.waiting && !args.waiting) await scheduleDue(ctx, row._id, now + LEASE_MS, patch);
+    else await ctx.db.patch(row._id, patch);
+    await seen(ctx, place, now);
     return null;
   },
 });

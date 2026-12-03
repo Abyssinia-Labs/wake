@@ -197,7 +197,7 @@ export async function prepareWorktree(
     // but a branch of the person's own (a release, unpushed work) is theirs.
     if (!(await madeBranch(o.branch)) && !(await tracksOrigin(run, o.clone, o.branch))) {
       throw new Shareable(
-        `${o.branch} is a local branch Wake didn't make and it tracks no branch on origin, so Wake won't work on it.`,
+        `${o.branch} is a local branch Wake didn't make, with work origin doesn't have or no branch on origin, so Wake won't work on it.`,
       );
     }
     await git(run, [...NO_HOOKS, "worktree", "add", "--quiet", cwd, o.branch], o.clone);
@@ -255,12 +255,22 @@ async function sameCaseOnly(run: Exec, clone: string, branch: string): Promise<v
   }
 }
 
-/** Whether the local branch tracks the origin branch of the same name. */
+/**
+ * Whether the local branch is origin's, as it is there: it tracks the origin
+ * branch of the same name and has no commit origin lacks. A branch of the
+ * person's with unpushed work on it is theirs (the PR 68 review, C5).
+ */
 async function tracksOrigin(run: Exec, clone: string, branch: string): Promise<boolean> {
   const upstream = await git(
     run,
     ["for-each-ref", "--format=%(upstream:short)", `refs/heads/${branch}`],
     clone,
   );
-  return upstream === `origin/${branch}`;
+  if (upstream !== `origin/${branch}`) return false;
+  const ahead = await git(
+    run,
+    ["rev-list", "--count", `origin/${branch}..refs/heads/${branch}`],
+    clone,
+  );
+  return ahead === "0";
 }

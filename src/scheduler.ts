@@ -2,6 +2,7 @@
 // most `maxRuns` at once, none while paused. Each claim races every other
 // place of the same agent (the pattern's third principle); a lost race is
 // not an error, it is someone else's run.
+import { readFileSync, writeFileSync } from "node:fs";
 import type { Claim, Outcome, Run, RunReport, Summons } from "./contract";
 import { reasonFor } from "./errors";
 import { messageOf } from "./log";
@@ -31,6 +32,11 @@ export type SchedulerOptions = {
   finishBackoffMs?: number[];
   /** Runs one app may start in a day; unlimited when absent. */
   perAppPerDay?: () => number;
+  /**
+   * Where the day's count is kept, so a restart or an update doesn't reset
+   * it (the PR 68 review, C8): read once, written at each change.
+   */
+  ledger?: { load: () => Record<string, number[]>; save: (day: Record<string, number[]>) => void };
 };
 
 const DAY_MS = 24 * 60 * 60_000;
@@ -52,7 +58,19 @@ export class Scheduler {
   private readonly capped = new Set<string>();
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(private readonly o: SchedulerOptions) {}
+  constructor(private readonly o: SchedulerOptions) {
+    for (const [app, times] of Object.entries(o.ledger?.load() ?? {})) {
+      if (Array.isArray(times))
+        this.started.set(
+          app,
+          times.filter((at) => typeof at === "number"),
+        );
+    }
+  }
+
+  private keepDay(): void {
+    this.o.ledger?.save(Object.fromEntries(this.started));
+  }
 
   get active(): number {
     return this.running;
@@ -99,6 +117,7 @@ export class Scheduler {
       const day = this.started.get(appOf(place.domain)) ?? [];
       day.push(now);
       this.started.set(appOf(place.domain), day);
+      this.keepDay();
       void this.take(place, summons, key, now);
     }
   }
@@ -108,6 +127,7 @@ export class Scheduler {
       const day = this.started.get(appOf(place.domain)) ?? [];
       const i = day.indexOf(at);
       if (i !== -1) day.splice(i, 1);
+      this.keepDay();
     };
     try {
       let claim: Claim;
@@ -194,4 +214,25 @@ export class Scheduler {
       }
     }
   }
+}
+
+/** The day's count in a file of Wake's own, written whole each time. */
+export function dailyLedger(file: string): NonNullable<SchedulerOptions["ledger"]> {
+  return {
+    load: () => {
+      try {
+        const raw: unknown = JSON.parse(readFileSync(file, "utf8"));
+        return typeof raw === "object" && raw !== null ? (raw as Record<string, number[]>) : {};
+      } catch {
+        return {};
+      }
+    },
+    save: (day) => {
+      try {
+        writeFileSync(file, JSON.stringify(day), { mode: 0o600 });
+      } catch {
+        // A count not kept only means a restart forgets it, as before.
+      }
+    },
+  };
 }

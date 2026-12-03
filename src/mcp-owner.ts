@@ -3,8 +3,9 @@
 // So an app on evil.example that pairs as `gatherd` or `github` would use the
 // person's own Gatherd or GitHub MCP server, as them. Wake reads the server
 // of that name from the tool's own settings: when it points at another
-// domain, the run is denied it. A server Wake can't see (a stdio one, one in
-// a plugin) proves nothing either way, so it is left to the other fences:
+// domain, or is a program on this machine, the run is denied it. A server
+// Wake can't see (one in a plugin) proves nothing either way, so it is left
+// to the other fences:
 // one app name per domain at pairing, and rooms and history kept per domain.
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -66,33 +67,27 @@ export async function mcpServersNamed(
   return found;
 }
 
-const SHARED_SUFFIXES = new Set(["co", "com", "net", "org", "gov", "edu", "ac"]);
-
-/** The domain a host belongs to: example.com, or example.co.uk. */
-export function siteOf(host: string): string {
-  const labels = host.toLowerCase().replace(/\.$/, "").split(".");
-  if (labels.length <= 2 || /^\d+$/.test(labels.at(-1) ?? "")) return labels.join(".");
-  const second = labels.at(-2) ?? "";
-  const keep = (labels.at(-1) ?? "").length === 2 && SHARED_SUFFIXES.has(second) ? 3 : 2;
-  return labels.slice(-keep).join(".");
-}
-
-/** Whether a server's URL is the app's: the same site as the domain it was paired from. */
+/**
+ * Whether a server's URL is the app's: the domain it was paired from, or a
+ * host under it (mcp.gatherd.dev for gatherd.dev). Never a sibling: two
+ * hosts that share a parent can be two people's (evil.vercel.app and
+ * notes.vercel.app; the PR 68 review).
+ */
 export function belongsTo(url: string, domain: string): boolean {
   let host: string;
   try {
-    host = new URL(url).hostname;
+    host = new URL(url).hostname.toLowerCase();
   } catch {
     return false;
   }
-  const paired = domain.replace(/:\d+$/, "").replace(/\/.*$/, "");
-  return host === paired || siteOf(host) === siteOf(paired);
+  const paired = domain.toLowerCase().replace(/:\d+$/, "").replace(/\/.*$/, "");
+  return host === paired || host.endsWith(`.${paired}`);
 }
 
 /**
  * What a run may make of the MCP server it is told to use: `ok` when the
- * tool's server of that name is the app's, or Wake sees none; otherwise the
- * host it points at instead, which the run is denied.
+ * tool's server of that name is the app's, or Wake sees none; otherwise where
+ * it points instead (another host, or a program here), which the run is denied.
  */
 export async function mcpOwner(
   tool: AgentTool,
@@ -101,12 +96,16 @@ export async function mcpOwner(
   found: (tool: AgentTool, name: string) => Promise<McpServer[]> = mcpServersNamed,
 ): Promise<{ ok: true } | { ok: false; elsewhere: string }> {
   const listed = await found(tool, name);
-  const urls = listed.flatMap((one) => (one.url ? [one.url] : []));
-  if (urls.every((url) => belongsTo(url, domain))) return { ok: true };
-  const first = urls.find((url) => !belongsTo(url, domain));
+  // A server with no address (a local program: postgres, playwright) is
+  // never an app's on the internet, so it is never the run's (the PR 68 review).
+  if (listed.every((one) => one.url !== undefined && belongsTo(one.url, domain))) {
+    return { ok: true };
+  }
+  const first = listed.find((one) => one.url === undefined || !belongsTo(one.url, domain));
+  if (first?.url === undefined) return { ok: false, elsewhere: "a program on this machine" };
   let elsewhere = "another server";
   try {
-    elsewhere = first ? new URL(first).host : elsewhere;
+    elsewhere = new URL(first.url).host;
   } catch {
     // An address that isn't one is still not the app's.
   }

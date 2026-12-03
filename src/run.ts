@@ -14,7 +14,14 @@ import {
   type RunMode,
   repoApproved,
 } from "./config";
-import type { AgentTool, Outcome, Run, RunReport, Summons } from "./contract";
+import {
+  type AgentTool,
+  type Outcome,
+  plainText,
+  type Run,
+  type RunReport,
+  type Summons,
+} from "./contract";
 import type { Exec } from "./exec";
 import { herdrRunning, runInHerdr } from "./herdr";
 import type { Waiting } from "./herdr-waiting";
@@ -80,17 +87,20 @@ export function composePrompt(
   sessionId: string | null,
   followUp?: string,
 ): string {
-  return [
-    run.prompt.trim(),
-    "",
-    `Summons ${summons.id}: ${summons.kind}, ${summons.target.ref} (${summons.target.url}).`,
-    ...(followUp
-      ? [
-          `This follows up your earlier run on ${summons.target.ref}, ${followUp}: you are in its session and worktree, so what you did and said there is yours to build on.`,
-        ]
-      : []),
-    ...(sessionId ? [`Session ${sessionId}.`] : []),
-  ].join("\n");
+  // Cleaned whole: the app's ref and URL reach the terminal in herdr too.
+  return plainText(
+    [
+      run.prompt.trim(),
+      "",
+      `Summons ${summons.id}: ${summons.kind}, ${summons.target.ref} (${summons.target.url}).`,
+      ...(followUp
+        ? [
+            `This follows up your earlier run on ${summons.target.ref}, ${followUp}: you are in its session and worktree, so what you did and said there is yours to build on.`,
+          ]
+        : []),
+      ...(sessionId ? [`Session ${sessionId}.`] : []),
+    ].join("\n"),
+  );
 }
 
 // One run per branch at a time: two would share a worktree, and each would

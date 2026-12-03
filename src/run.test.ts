@@ -22,6 +22,7 @@ const p: Paths = {
   branches: join(home, "branches.json"),
   fences: join(home, "fences"),
   clones: join(home, "clones.json"),
+  daily: join(home, "daily.json"),
   asked: join(home, "asked-repos.json"),
   history: join(home, "runs.json"),
   stops: join(home, "stop"),

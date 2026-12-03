@@ -167,3 +167,17 @@ describe("asClaim (the 2026-12-03 review, C6)", () => {
     });
   });
 });
+
+// The PR 68 review (C6): the URL went into the prompt as written.
+test("a summons whose URL carries control characters or spaces is dropped", () => {
+  const { summonses, rejected } = asSummonses([
+    { ...summons, target: { ...summons.target, url: "https://gatherd.dev/t/1\u001b[201~" } },
+    {
+      ...summons,
+      id: "s2",
+      target: { ...summons.target, url: "https://gatherd.dev/t/1\nrm -rf ~" },
+    },
+  ]);
+  expect(summonses).toEqual([]);
+  expect(rejected).toBe(2);
+});

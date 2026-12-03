@@ -4,7 +4,7 @@
 // tools read to push, fetch and use gh for its repository alone.
 import { readdir, realpath } from "node:fs/promises";
 import { userInfo } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { readSignIn } from "./claude-user";
 import type { PairedApp } from "./config";
 import type { AgentTool } from "./contract";
@@ -63,7 +63,13 @@ async function linkedTools(home: string): Promise<string[]> {
   const found: string[] = [];
   for (const name of names) {
     const target = await real(join(bin, name));
-    if (target !== join(bin, name)) found.push(dirname(target));
+    if (target === join(bin, name)) continue;
+    // The tool's whole install, not just the folder its file is in: a pipx
+    // or uv tool's venv, a Codex release (the PR 68 review). Never a folder
+    // right under the home, which would keep all of ~/.something.
+    const install = dirname(dirname(target));
+    const depth = relative(home, install).split("/").length;
+    found.push(install.startsWith(`${home}/`) && depth >= 2 ? install : dirname(target));
   }
   return found;
 }

@@ -96,7 +96,9 @@ const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])$/;
 
 /** https, or http only for a dev server on this machine; anything else is refused. */
 export function isAppUrl(v: unknown, schemes = ["https:"]): v is string {
-  if (typeof v !== "string" || v.length > 2048) return false;
+  // The URL is checked parsed but used as written, in a prompt pasted into a
+  // terminal: no control, format or space characters (the PR 68 review, C6).
+  if (typeof v !== "string" || v.length > 2048 || /[\p{Cc}\p{Cf}\s]/u.test(v)) return false;
   try {
     const url = new URL(v);
     if (url.username || url.password) return false;

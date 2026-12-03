@@ -12,7 +12,7 @@ import { type RunRecord, readHistory, recordRun } from "./history";
 import { messageOf, note } from "./log";
 import { connectPlace, type LivePlace } from "./place";
 import { realDeps, runSummons } from "./run";
-import { type Place, Scheduler } from "./scheduler";
+import { dailyLedger, type Place, Scheduler } from "./scheduler";
 import { keychain } from "./secrets";
 import { type ListenerState, type RunState, writeState } from "./state";
 import { takeStops } from "./stop";
@@ -98,6 +98,7 @@ export async function listen(): Promise<void> {
     // The config is read again every half minute (reconcile).
     maxRuns: () => config.maxRuns,
     perAppPerDay: () => config.runsPerAppPerDay,
+    ledger: dailyLedger(p.daily),
     isPaused: () => existsSync(p.paused),
     note,
     work: async (place, summons, run) => {

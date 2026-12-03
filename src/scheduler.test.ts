@@ -169,3 +169,27 @@ test("an app past its runs for the day waits, and the others don't", async () =>
   await settle();
   expect(busy.claims).toEqual(["b1", "b2", "b3"]);
 });
+
+// The PR 68 review (C8): the count lived in memory, so a restart reset it.
+test("the day's count outlives a restart", async () => {
+  let kept: Record<string, number[]> = {};
+  const ledger = {
+    load: () => kept,
+    save: (day: Record<string, number[]>) => {
+      kept = { ...day };
+    },
+  };
+  const work = async (_p: Place, summons: Summons): Promise<Outcome> => ({
+    id: summons.id,
+    outcome: "done",
+  });
+  const first = scheduler({ now: () => 0, perAppPerDay: () => 1, ledger, work });
+  const place = fakePlace("busy.example/claude-1", () => won);
+  first.offer(place, [s("b1", 1)]);
+  await settle();
+  const again = scheduler({ now: () => 1, perAppPerDay: () => 1, ledger, work });
+  const later = fakePlace("busy.example/claude-1", () => won);
+  again.offer(later, [s("b2", 2)]);
+  await settle();
+  expect(later.claims).toEqual([]);
+});

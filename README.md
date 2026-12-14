@@ -161,6 +161,12 @@ session (`claude --resume`, `codex exec resume`, `cursor-agent --resume`).
 A new session starts only when there is none to continue, or the last one
 finished more than 14 days ago.
 
+**Check tool access before a headless run.** Codex cannot ask you to approve a
+tool while Wake runs it in the background. Allow only the tools needed for
+your task. If an MCP tool call fails, Wake reports a failed run even when
+Codex exits successfully, unless Codex retries that tool successfully on
+the same server.
+
 **Worktrees are tidied.** The listener removes the run worktrees it made
 once they are finished with: a day after their branch is merged (squash
 merges included, through `gh`), or a week after their last run once

@@ -123,6 +123,9 @@ export function describeCodexEvent(line: string): string | null {
 export async function runCodex(o: ClaudeRun, spawn: Spawn = spawnClaude): Promise<ClaudeResult> {
   let failure: string | null = null;
   let finished = false;
+  // Codex can finish a turn (and exit zero) after a refused MCP call.
+  // Only a successful retry on the same server and tool resolves it.
+  const blocked = new Set<string>();
   const env = runEnv(o.bin);
   const done = await spawn(codexArgs(o), {
     cwd: o.cwd,
@@ -137,6 +140,21 @@ export async function runCodex(o: ClaudeRun, spawn: Spawn = spawnClaude): Promis
           if (event.type === "thread.started" && typeof event.thread_id === "string") {
             o.onSession?.(event.thread_id);
           }
+          if (event.type === "item.completed" && isRecord(event.item)) {
+            const call = event.item;
+            if (call.type === "mcp_tool_call") {
+              const key = JSON.stringify([call.server, call.tool]);
+              const result = isRecord(call.result) ? call.result : {};
+              if (
+                call.status === "failed" ||
+                call.error != null ||
+                result.isError === true ||
+                result.is_error === true
+              )
+                blocked.add(key);
+              else if (call.status === "completed" && call.server && call.tool) blocked.delete(key);
+            }
+          }
           if (event.type === "turn.completed") finished = true;
           if (event.type === "turn.failed") {
             const error = isRecord(event.error) ? event.error.message : undefined;
@@ -147,7 +165,7 @@ export async function runCodex(o: ClaudeRun, spawn: Spawn = spawnClaude): Promis
         // Not a JSON line: Codex said something else on stdout; nothing to read.
       }
       const said = describeCodexEvent(line);
-      if (said) o.onEvent?.(said);
+      if (said && !(said === "finished" && blocked.size)) o.onEvent?.(said);
     },
   });
   if (done.timedOut) {
@@ -155,5 +173,10 @@ export async function runCodex(o: ClaudeRun, spawn: Spawn = spawnClaude): Promis
   }
   if (failure) return { ok: false, reason: String(failure).slice(0, 300) };
   if (done.code !== 0 || !finished) return { ok: false, reason: `codex exited ${done.code}.` };
+  if (blocked.size)
+    return {
+      ok: false,
+      reason: "A Codex tool call failed. Check the connection and tool approvals before retrying.",
+    };
   return { ok: true };
 }

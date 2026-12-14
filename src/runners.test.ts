@@ -74,6 +74,48 @@ describe("Codex", () => {
     expect(sessions).toEqual(["01a1-thread"]);
   });
 
+  const runTools = (calls: Record<string, unknown>[]) =>
+    runCodex(base, async (_, o) => {
+      for (const call of calls) {
+        o.onLine(
+          JSON.stringify({
+            type: "item.completed",
+            item: {
+              type: "mcp_tool_call",
+              server: "gatherd",
+              tool: "addcomment",
+              status: "completed",
+              ...call,
+            },
+          }),
+        );
+      }
+      o.onLine(JSON.stringify({ type: "turn.completed" }));
+      return { code: 0, timedOut: false };
+    });
+
+  test("blocked MCP writes fail even after a successful turn and unrelated calls", async () => {
+    for (const failure of [
+      { status: "failed" },
+      { error: { message: "private detail" } },
+      { result: { isError: true } },
+      { result: { is_error: true } },
+    ]) {
+      const result = await runTools([failure, { tool: "getticket" }, { server: "other" }]);
+      expect(result).toMatchObject({ ok: false, reason: expect.stringContaining("approvals") });
+      expect(JSON.stringify(result)).not.toContain("private detail");
+    }
+  });
+
+  test("Codex can recover by retrying the failed tool", async () => {
+    expect(await runTools([{ status: "failed" }, { result: { isError: false } }])).toEqual({
+      ok: true,
+    });
+    expect(
+      await runTools([{ status: "failed" }, { tool: "read", status: "failed" }, {}]),
+    ).toMatchObject({ ok: false });
+  });
+
   test("a failed turn is a failed run, with Codex's reason", async () => {
     const spawn: Spawn = async (_args, o) => {
       o.onLine(JSON.stringify({ type: "turn.failed", error: { message: "usage limit reached" } }));

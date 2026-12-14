@@ -88,8 +88,18 @@ jobs:
           GIT_AUTHOR_EMAIL: ci@example.com
           GIT_COMMITTER_NAME: ci
           GIT_COMMITTER_EMAIL: ci@example.com
-      # Apple silicon starts nothing unsigned: built on a Mac, the binary has the linker's ad hoc signature.
-      - name: A single binary builds and runs
+      # A successful local launch alone missed the invalid 0.7.1 signature.
+      - name: Check the signed standalone Apple silicon release after copying
         run: |
-          bun run build
-          ./dist/wakectl --version
+          bun run build bun-darwin-arm64 wakectl-darwin-arm64
+          lipo -verify_arch arm64 wakectl-darwin-arm64
+          mkdir -p dist
+          cp wakectl-darwin-arm64 dist/wakectl
+          codesign --verify --strict --verbose=2 dist/wakectl
+          test "$(./dist/wakectl --version)" = "$(bun -p 'require("./package.json").version')"
+          ./dist/wakectl help > /dev/null
+      - name: Verify the Intel release signature too
+        run: |
+          bun run build bun-darwin-x64 dist/wakectl-darwin-x64
+          lipo -verify_arch x86_64 dist/wakectl-darwin-x64
+          codesign --verify --strict --verbose=2 dist/wakectl-darwin-x64

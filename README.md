@@ -47,6 +47,12 @@ macOS and Linux (`wakectl-darwin-arm64`, `-darwin-x64`, `-linux-x64`,
 `wakectl install` starts the listener from that file, and `wakectl update`
 says when a newer one is out, since whatever put it there updates it.
 
+The standalone Mac builds use ad hoc signing. You can check a download
+before installing it with `codesign --verify --strict --verbose=2 wakectl-darwin-arm64`
+and `shasum -a 256 --check wakectl-darwin-arm64.sha256` in the directory
+containing both files. For Intel Macs, substitute `x64` for `arm64`.
+These builds have no Developer ID signature or Apple notarization.
+
 `wake` is the same command, shorter to type (`wake status`, `wake logs -f`).
 `wakectl update` installs the newest version from npm, restarts the
 listener onto it, and lists what changed since yours. Every release's notes

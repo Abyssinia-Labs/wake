@@ -8,6 +8,8 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
 
 ## Unreleased
 
+## 0.7.1 — 2026-12-14
+
 ### Fixed
 
 - **Wake reports failed Codex tool calls even when the turn finishes.** A successful retry of the same tool on the same server clears the failure.

@@ -94,13 +94,8 @@ jobs:
           bun scripts/changelog.ts release "$GITHUB_REF_NAME" > notes.md
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "wakectl ${GITHUB_REF_NAME#v}" --notes-file notes.md
 
-  # wakectl as one file, for someone who'd rather not install Bun and for an
-  # app that carries it, each beside its SHA-256. The Mac builds are made on
-  # a Mac, so they have the linker's ad hoc signature: Apple silicon starts
-  # nothing unsigned. Bun appends the bundle after the linker has signed, so
-  # `codesign --verify` calls the signature modified though the binary runs;
-  # an app that carries one signs it again as its own. The Intel build runs
-  # under Rosetta with a warning that it lacks AVX, which Intel Macs have.
+  # Checksums cover the final bytes. The shared build signs and verifies
+  # both Mac targets before a release can attach either executable.
   binaries:
     needs: github-release
     strategy:
@@ -126,7 +121,7 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
           FILE: ${{ matrix.file }}
-        run: bun build --compile --no-compile-autoload-bunfig --no-compile-autoload-dotenv --minify --target="$TARGET" src/cli.ts --outfile "$FILE"
+        run: bun run build "$TARGET" "$FILE"
       - name: It says the tag's version, where this runner can run it
         if: matrix.runs
         env:

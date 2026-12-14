@@ -92,7 +92,7 @@ jobs:
       - name: Check the signed standalone Apple silicon release after copying
         run: |
           bun run build bun-darwin-arm64 wakectl-darwin-arm64
-          lipo -verify_arch arm64 wakectl-darwin-arm64
+          lipo wakectl-darwin-arm64 -verify_arch arm64
           mkdir -p dist
           cp wakectl-darwin-arm64 dist/wakectl
           codesign --verify --strict --verbose=2 dist/wakectl
@@ -101,5 +101,5 @@ jobs:
       - name: Verify the Intel release signature too
         run: |
           bun run build bun-darwin-x64 dist/wakectl-darwin-x64
-          lipo -verify_arch x86_64 dist/wakectl-darwin-x64
+          lipo dist/wakectl-darwin-x64 -verify_arch x86_64
           codesign --verify --strict --verbose=2 dist/wakectl-darwin-x64

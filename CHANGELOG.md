@@ -8,6 +8,8 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
 
 ## Unreleased
 
+## 0.7.2 — 2026-12-14
+
 ### Fixed
 
 - **The standalone Mac download starts on Apple silicon.** Wake signs and checks both Mac executables after bundling, before computing their download checksums.

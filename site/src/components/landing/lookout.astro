@@ -1,0 +1,88 @@
+---
+import { ArrowRight, AudioLines, Check, Pause, Play, RotateCcw } from "lucide-react";
+import { issue, pullRequest, run } from "./wake-demo-data";
+---
+
+<div class="lookout" data-step="review">
+  <div class="valley" aria-hidden="true"></div>
+  <div class="run-strip">
+    <button type="button" disabled aria-label="Replay demo">
+      <Play className="play" fill="currentColor" />
+      <Pause className="pause" fill="currentColor" />
+      <RotateCcw className="replay" />
+      <Check className="done" />
+    </button>
+    <div class="run-name"><small>Demo run</small>{run.name}</div>
+    <div class="issue">
+      <small>01 &nbsp; Issue #{issue.number}</small>{issue.title}
+    </div>
+    <ArrowRight className="step-arrow" aria-hidden="true" />
+    <div class="tests">
+      <AudioLines aria-hidden="true" />
+      <div><small>02 &nbsp; On your Mac</small>{run.tool} runs tests</div>
+    </div>
+    <ArrowRight className="step-arrow" aria-hidden="true" />
+    <div class="review">
+      <small>03 &nbsp; <span>Next</span><b>Review</b></small>
+      <span>Open a pull request</span><b>PR #{pullRequest.number} is ready</b>
+    </div>
+    <div class="phone-step">
+      <small>Demo &nbsp;/&nbsp; <span>{issue.repo}</span><b>{run.name}</b></small>
+      <span class="issue">Label issue #{issue.number} with wake</span>
+      <span class="tests">{run.tool} runs tests</span>
+      <span class="review">PR #{pullRequest.number} is ready for review</span>
+    </div>
+  </div>
+</div>
+<script>
+  const scene = document.querySelector<HTMLElement>(".lookout");
+  const button = scene?.querySelector("button");
+  const sky = scene?.querySelector(".valley");
+  if (scene && button && sky) {
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+    const duration = 9500;
+    const startWork = 2300;
+    const timeline = sky.animate(
+      reduced.matches ? [] : [
+        {filter: "brightness(1)"},
+        {filter: "brightness(1)", offset: startWork / duration},
+        {filter: "brightness(1.12)", offset: 0.32},
+        {filter: "brightness(1)", offset: 0.5},
+      ],
+      {duration},
+    );
+    timeline.pause();
+    button.disabled = false;
+
+    let stepTimer: number | undefined;
+    function update(): void {
+      if (!scene || !button) return;
+      const time = Number(timeline.currentTime);
+      const playing = timeline.playState === "running";
+      const step = time >= duration ? "review" : time >= startWork ? "tests" : "issue";
+      scene.dataset.step = step;
+      scene.toggleAttribute("data-playing", playing);
+      button.setAttribute("aria-label", step === "review" ? "Replay demo" : playing ? "Pause demo" : "Play demo");
+      clearTimeout(stepTimer);
+      if (playing && time < startWork) stepTimer = window.setTimeout(update, startWork - time + 50);
+    }
+    const finish = (): void => {
+      timeline.finish();
+      update();
+    };
+    timeline.onfinish = update;
+    button.addEventListener("click", () => {
+      if (timeline.playState === "running") timeline.pause();
+      else timeline.play();
+      update();
+    });
+    reduced.addEventListener("change", () => {
+      if (reduced.matches) finish();
+    });
+    if (reduced.matches) finish();
+    else {
+      timeline.play();
+      update();
+    }
+  }
+</script>

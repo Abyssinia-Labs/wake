@@ -1,0 +1,184 @@
+/* The skyline takes the width of the hero, with a tighter crop below the
+   actions on phones. Text and controls are all live HTML. */
+.valley {
+  position: absolute;
+  inset: 0;
+  background: url("/lookout-night.svg") center top / 100% 100% no-repeat;
+  z-index: -1;
+  max-width: 98rem;
+  margin: auto;
+}
+:root[data-theme="light"] .valley {
+  background-image: url("/lookout-dawn.svg");
+}
+@media (min-width: 50rem) and (prefers-reduced-motion: no-preference) {
+  .lookout[data-playing][data-step="tests"] .valley::after {
+    content: "";
+    position: absolute;
+    left: 81.44%;
+    top: 18.67%;
+    width: 2%;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    border: 1px solid #fff3d6;
+    animation: wake-signal 1.3s ease-out both;
+  }
+}
+@keyframes wake-signal {
+  from {
+    transform: translate(-50%, -50%);
+    opacity: 1;
+  }
+  to {
+    transform: translate(-50%, -50%) scale(3.5);
+    opacity: 0;
+  }
+}
+@media (min-width: 98rem) {
+  .valley {
+    mask-image: linear-gradient(to right, transparent, black 6%, black 94%, transparent);
+  }
+}
+.run-strip {
+  border-top: 1px solid color-mix(in srgb, var(--wk-ink) 25%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  width: var(--measure);
+  padding: clamp(1.8rem, 3.25vw, 2.7rem) 0 clamp(3rem, 6vw, 4.875rem);
+  margin: 0 auto;
+  line-height: 1.3;
+  font-weight: 520;
+  font-size: clamp(1rem, 1.44vw, 1.1875rem);
+  letter-spacing: -0.016em;
+}
+.run-strip small {
+  display: block;
+  color: var(--wk-a);
+  margin-bottom: 0.4rem;
+  font:
+    0.8125rem / 1.3 "B612 Mono",
+    monospace;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.run-strip button {
+  border-radius: 50%;
+  background: var(--wk-a-soft);
+  border: 0;
+  width: 2.875rem;
+  height: 2.875rem;
+  flex-shrink: 0;
+  color: var(--wk-a);
+  display: grid;
+  place-items: center;
+}
+.run-strip button:hover {
+  background: color-mix(in srgb, var(--wk-a-soft) 80%, var(--wk-a));
+}
+.run-strip .phone-step > span,
+.run-strip button svg,
+.run-strip .phone-step,
+.run-strip b,
+.lookout[data-step="review"] .review span,
+.lookout:not([data-step="issue"]) .phone-step small span {
+  display: none;
+}
+.run-strip .run-name {
+  flex: 0 0 14%;
+  font-size: 1.1em;
+  font-weight: 640;
+}
+.run-strip .tests {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+.run-strip .tests svg {
+  width: 2rem;
+  height: 2rem;
+}
+.run-strip .step-arrow {
+  color: #799884;
+  opacity: 0.85;
+}
+.lookout[data-step="tests"] .tests svg,
+.lookout[data-step="tests"] .tests small,
+.lookout[data-step="issue"] .issue small {
+  color: var(--sunrise);
+}
+.lookout:not([data-step="review"]) .review,
+.lookout[data-step="issue"] .tests {
+  color: var(--wk-ink2);
+}
+.lookout[data-step="review"] .review b,
+.lookout:not([data-step="issue"]) .phone-step small b {
+  display: inline;
+  font-weight: inherit;
+}
+.lookout[data-playing] .pause,
+.lookout:not([data-playing], [data-step="review"]) .play,
+.lookout[data-step="review"] .replay {
+  display: block;
+  width: 1.2rem;
+  height: 1.2rem;
+}
+@media (max-width: 62rem) {
+  .run-strip .step-arrow,
+  .run-strip .tests svg {
+    display: none;
+  }
+}
+@media (max-width: 50rem) {
+  .valley {
+    position: relative;
+    inset: auto;
+    height: min(119.2vw, 36rem);
+    margin-top: min(-2rem, -10vw);
+    background-position: 93% top;
+    background-size: auto 120%;
+    mask-image: linear-gradient(transparent, rgb(0 0 0 / 7%) 7%, black 31%, black 86%, transparent);
+  }
+  .run-strip {
+    padding: 1.625rem 0;
+    justify-content: flex-start;
+    font-weight: 620;
+    font-size: min(4.6vw, 1.125rem);
+  }
+  .run-strip small {
+    font-size: 0.6875rem;
+  }
+  .run-strip > :is(.issue, .tests, .review, .run-name) {
+    display: none;
+  }
+  .run-strip .phone-step,
+  .lookout[data-step="issue"] .phone-step .issue,
+  .lookout[data-step="tests"] .phone-step .tests,
+  .lookout[data-step="review"] .phone-step .review {
+    display: block;
+  }
+  .run-strip button {
+    width: 2.625rem;
+    height: 2.625rem;
+  }
+  .lookout[data-step="review"] .replay {
+    position: absolute;
+    right: 0;
+  }
+  .lookout[data-step="review"] button .done {
+    display: block;
+    width: 1.5rem;
+  }
+  .lookout[data-step="review"] button {
+    cursor: pointer;
+  }
+  .run-strip {
+    position: relative;
+  }
+  .run-strip button::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+  }
+}

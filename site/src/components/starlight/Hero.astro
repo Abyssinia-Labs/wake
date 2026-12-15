@@ -1,26 +1,20 @@
 ---
-// The landing hero: the burrow at night, the full width of the page
-// (burrow-hero.tsx draws it in whichever theme is on). In the night sky,
-// what's new, the headline and the tagline, then "who you are": a door for
-// each kind of visitor, with its lead and buttons. Under the ground, the
-// open door's points and install line. The doors are radio buttons and
-// burrow-hero.css shows the open one's parts, so they need no script, and
-// the install lines stay plain Expressive Code blocks.
 import { Code } from "@astrojs/starlight/components";
 import { ArrowRight, Check } from "lucide-react";
-import { BurrowHero } from "@/components/landing/burrow-hero";
 import { HeroBadges } from "@/components/site/hero-badges";
 import { MacDownload } from "@/components/site/mac-download";
 import { buttonVariants } from "@/components/ui/button";
 import { latest, wakeLog } from "@/lib/changelog";
 import { macBuild } from "@/lib/mac";
 import { cn } from "@/lib/utils";
+import Lookout from "../landing/lookout.astro";
 
 // Starlight's PAGE_TITLE_ID: the skip link's target.
 const PAGE_TITLE_ID = "_top";
 
 const { data } = Astro.locals.starlightRoute.entry;
 const { title = data.title, tagline } = data.hero ?? {};
+const [heading, emphasis] = title.split(", ");
 const doors = data.heroDoors ?? [];
 const installs: Record<string, string> = {
   product:
@@ -38,52 +32,46 @@ const news = {
 ---
 
 <div class="hero-doors not-content">
-  <section class="burrow-hero" aria-labelledby={PAGE_TITLE_ID}>
-    <BurrowHero client:load />
+  <section class="lookout-hero" aria-labelledby={PAGE_TITLE_ID}>
     <div class="bh-sky">
-      <div class="bh-copy" data-copy>
-        <HeroBadges news={news} />
-        <h1 id={PAGE_TITLE_ID} data-page-title class="wake-headline" set:html={title} />
-        {tagline && <p class="m-0 max-w-[40rem] text-lg leading-relaxed text-foreground" set:html={tagline} />}
-        <fieldset class="bh-who">
-          <legend class="sr-only">Who you are</legend>
-          {
-            doors.map(({ id, label }, index) => (
-              <label>
-                <input type="radio" name="hero-door" value={id} checked={index === 0} />
-                <span>{label}</span>
-              </label>
+      <div class="bh-copy">
+        <h1 id={PAGE_TITLE_ID} data-page-title class="wake-headline">
+          {heading}{emphasis && <>, <span>{emphasis}</span></>}
+        </h1>
+        {tagline && <p class="hero-intro">{tagline}</p>}
+        <div class="hero-actions">
+          {doors.map(({actions}) => (
+            actions.filter(({variant}) => variant === "primary").map(({text,link}) => (
+              <a href={link}>{text}<ArrowRight aria-hidden="true" size={21} /></a>
             ))
-          }
-        </fieldset>
-        {
-          doors.map(({ id, lead, actions }) => (
-            <div data-door={id} class="flex flex-col gap-4">
-              <p class="font-display m-0 text-2xl leading-tight font-semibold text-foreground">{lead}</p>
-              <div class="flex flex-wrap items-center gap-3">
-                {actions.map(({ text, link, variant }) => (
-                  <a
-                    href={link}
-                    class={cn(
-                      buttonVariants({ variant: variant === "primary" ? "default" : "outline", size: "lg" }),
-                      // Starlight runs without preflight, so a link keeps the browser's
-                      // blue unless a class gives it ink; only the primary one has its own.
-                      variant !== "primary" && "text-foreground",
-                      "no-underline",
-                    )}
-                  >
-                    {text}
-                    {variant === "primary" && <ArrowRight />}
-                  </a>
-                ))}
-              </div>
-            </div>
-          ))
-        }
+          ))}
+        </div>
       </div>
     </div>
-    <div class="bh-ground" data-ground></div>
+    <Lookout />
   </section>
+  <div class="hero-setup flex flex-col gap-6">
+    <HeroBadges news={news} />
+    <div class="flex flex-wrap items-center gap-5">
+      <fieldset class="bh-who">
+        <legend class="sr-only">Who you are</legend>
+        {doors.map(({ id, label }, index) => (
+          <label>
+            <input type="radio" name="hero-door" value={id} checked={index === 0} />
+            <span>{label}</span>
+          </label>
+        ))}
+      </fieldset>
+      {doors.map(({id,lead,actions}) => (
+        <div data-door={id} class="flex flex-wrap items-center gap-4">
+          <p class="font-display m-0 text-2xl leading-tight font-semibold text-foreground">{lead}</p>
+          {actions.filter(({variant}) => variant === "secondary").map(({link,text})=>(
+            <a href={link} class={cn(buttonVariants({variant:"outline"}), "text-foreground no-underline")}>{text}</a>
+          ))}
+        </div>
+      ))}
+    </div>
+  </div>
   {
     doors.map(({ id, points }) => (
       <div data-door={id} class="bh-below">

@@ -1,1 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges" role="img" aria-label="wakectl"><title>wakectl</title><style>path{fill:#1f2a1a}@media (prefers-color-scheme:dark){path{fill:#9fe8c8}}</style><path d="M1 1h1v1h-1zM14 1h1v1h-1zM1 2h2v1h-2zM13 2h2v1h-2zM1 3h14v1h-14zM1 4h1v1h-1zM14 4h1v1h-1zM1 5h1v1h-1zM3 5h2v1h-2zM11 5h2v1h-2zM14 5h1v1h-1zM1 6h1v1h-1zM3 6h2v1h-2zM7 6h2v1h-2zM11 6h2v1h-2zM14 6h1v1h-1zM1 7h1v1h-1zM7 7h2v1h-2zM14 7h1v1h-1zM1 8h3v1h-3zM12 8h3v1h-3zM1 9h14v1h-14zM1 10h2v1h-2zM4 10h8v1h-8zM13 10h2v1h-2zM1 11h2v1h-2zM4 11h8v1h-8zM13 11h2v1h-2zM1 12h14v1h-14zM2 13h12v1h-12zM4 14h2v1h-2zM10 14h2v1h-2z"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200"><title>Wake</title>
+<g transform="translate(0 0) scale(1)">
+<rect x="0" y="0" width="200" height="200" rx="49" fill="#0f241c"/>
+<g transform="translate(28 30) scale(1.44)">
+<path d="M3 9 Q1 2 8 5 Q20 9 30 16 Q50 10 70 16 Q80 9 92 5 Q99 2 97 9 C91 31 96 49 87 67 Q79 84 54 93 Q50 95 46 93 Q21 84 13 67 C4 49 9 31 3 9Z" fill="#f47a3e" />
+<path d="M8 41 C12 70 35 70 50 86 C65 70 88 70 92 41 C94 64 83 83 54 93 Q50 95 46 93 C17 83 6 64 8 41Z" fill="#d9612a" />
+<path d="M50 39 C66 20 89 28 87 49 C85 68 65 77 53 83 Q50 85 47 83 C35 77 15 68 13 49 C11 28 34 20 50 39Z" fill="#fff3d6" />
+<path d="M23 46 Q32 59 41 46 M59 46 Q68 59 77 46" fill="none" stroke="#0b2522" stroke-width="5.6" stroke-linecap="round"/>
+<path d="M43 59 Q50 56 57 59 Q59 60 57 62 L52 69 Q50 72 48 69 L43 62 Q41 60 43 59Z" fill="#e76226" />
+</g>
+</g>
+</svg>

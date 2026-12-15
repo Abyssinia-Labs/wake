@@ -9,7 +9,9 @@ replies, claims the work, writes code and opens a pull request, inside a
 sandbox and on its own branch.
 
 Status: early, and in daily use, on macOS and Linux. Docs, and the apps
-that support Wake, are at [wakectl.dev](https://wakectl.dev).
+that support Wake, are at [wakectl.dev](https://wakectl.dev). Watch the
+homepage demo take an issue through tests to a pull request. Use the sun
+or moon in the header to choose Light, Dark or System.
 
 ## How it works
 

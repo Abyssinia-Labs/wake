@@ -1,0 +1,159 @@
+/* First light, the approved Wake owl canvas. The illustration and copy
+   meet on a 1320 × 900 stage, with a 1160-wide live text area. */
+:root {
+  --sunrise: #ff9b63;
+  --intro: #d4e4d7;
+  --measure: min(87.88vw, 72.5rem);
+}
+:root[data-theme="light"] {
+  --sunrise: #ae451a;
+  --intro: #304e43;
+}
+h1,
+h2,
+h3,
+.wk-name {
+  font-family: var(--wk-font-display);
+}
+.wk-name {
+  line-height: 1;
+  color: inherit;
+  font-size: 1.875rem;
+  font-weight: 720;
+  letter-spacing: -0.05em;
+}
+.hero-setup {
+  padding-top: 3rem;
+}
+.hero-intro {
+  margin: 0;
+  max-width: 40rem;
+  font-size: 1.25rem;
+  line-height: 1.45;
+}
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.875rem;
+}
+.hero-actions a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  padding: 0.75rem 1.125rem;
+  min-height: 3.5rem;
+  min-width: 9.5rem;
+  border-radius: var(--radius);
+  color: #fff3d6;
+  background: #112e27;
+  border: 1px solid #668576;
+  text-decoration: none;
+  font-weight: 600;
+  font-size: 1.0625rem;
+  letter-spacing: -0.015em;
+}
+.hero-actions a:first-child {
+  min-width: 15.125rem;
+  background: #ff914e;
+  border: 0;
+  color: #112820;
+}
+.hero-actions a:hover {
+  filter: brightness(1.1);
+}
+.hero-actions a:not(:first-child) svg {
+  display: none;
+}
+
+:root[data-has-hero] {
+  .main-frame,
+  .content-panel {
+    padding-top: 0;
+  }
+  main {
+    padding-block-start: 0;
+  }
+  .lookout-hero {
+    background: var(--wk-paper);
+    margin-top: 0;
+    color: var(--wk-ink);
+    display: flex;
+    flex-direction: column;
+    min-height: clamp(44rem, 68.18vw, 56.25rem);
+    padding-top: 5.25rem;
+    overflow: hidden;
+  }
+  .bh-sky {
+    width: var(--measure);
+    margin: auto;
+    padding: 4rem 0 3rem;
+  }
+  .bh-copy {
+    gap: 0;
+    max-width: 51%;
+    margin: 0;
+  }
+  .wake-headline {
+    margin: 0;
+    font-size: clamp(3.75rem, 7.88vw, 6.5rem);
+    line-height: 0.92;
+    letter-spacing: -0.056em;
+    font-weight: 720;
+    color: var(--wk-ink);
+    margin-left: -0.04em;
+  }
+  .wake-headline span {
+    color: var(--sunrise);
+    display: block;
+  }
+  .hero-intro {
+    color: var(--intro);
+    font-size: clamp(1.125rem, 1.67vw, 1.375rem);
+    margin: clamp(1.75rem, 3vw, 2.5rem) 0;
+    max-width: min(21.6em, 95%);
+    letter-spacing: -0.016em;
+    line-height: 1.42;
+  }
+  @media (max-width: 62rem) {
+    .hero-actions a {
+      min-width: 0;
+      padding-inline: 1rem;
+      font-size: 1rem;
+      gap: 0.5rem;
+    }
+  }
+  @media (max-width: 50rem) {
+    --measure: min(87.7vw, 35rem);
+    .lookout-hero {
+      padding-top: 4.19rem;
+      min-height: 0;
+    }
+    .bh-copy {
+      max-width: none;
+    }
+    .bh-sky {
+      padding: 1.75rem 0 0;
+      margin-bottom: 0;
+    }
+    .wake-headline {
+      font-size: min(15.1vw, 5.25rem);
+    }
+    .hero-intro {
+      margin: 1rem 0 clamp(1.5rem, 8vw, 2rem);
+      font-size: clamp(1rem, 4.23vw, 1.2rem);
+      max-width: 100%;
+      line-height: 1.34;
+    }
+    .hero-actions {
+      gap: min(3vw, 0.75rem);
+    }
+    .hero-actions a {
+      min-height: 3.0625rem;
+      padding-inline: 0.5rem;
+      flex-grow: 1;
+      border-radius: 10px;
+      font-size: clamp(0.84375rem, 3.85vw, 1rem);
+    }
+  }
+}

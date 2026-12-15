@@ -1,16 +1,15 @@
-// wakectl.dev: what Wake is, how to use it, and how an app serves wake/v1.
-// Static, served by a Cloudflare Worker (wrangler.jsonc). The chrome is
-// shadcn/ui on Tailwind (React, rendered to HTML at build; the one island
-// is the server-half tabs on the landing page), in Wake's three themes
-// (themes.css), Burrow unless a visitor picks another.
-
+// The generated version file and every page must share a single build id.
+import { execFileSync } from "node:child_process";
 import { satteri } from "@astrojs/markdown-satteri";
 import react from "@astrojs/react";
 import starlight from "@astrojs/starlight";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "astro/config";
-import { wakeThemeScript } from "./src/lib/wake-theme.ts";
 import { shadcnMarkdown } from "./src/markdown/shadcn.ts";
+
+const build = process.argv.includes("build")
+  ? `${execFileSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8" }).trim()}-${Date.now()}`
+  : "dev";
 
 export default defineConfig({
   site: "https://wakectl.dev",
@@ -19,14 +18,14 @@ export default defineConfig({
       title: "wakectl",
       description:
         "Wake starts your coding agent (Claude Code, Codex, Cursor) on your Mac when someone hands it work in an app.",
-      // Tailwind first (it declares the cascade layers), then the themes'
-      // tokens and what each draws, then Starlight's chrome and content
-      // restyled to shadcn's measures.
+      // Tailwind declares the cascade layers before the site's tokens and layout.
       customCss: [
         "./src/styles/global.css",
         "./src/styles/themes.css",
-        "./src/styles/looks.css",
-        "./src/styles/burrow-hero.css",
+        "./src/styles/hero.css",
+        "./src/styles/first-light.css",
+        "./src/styles/lookout.css",
+        "./src/styles/splash-header.css",
         "./src/styles/chrome.css",
         "./src/styles/content.css",
         "./src/styles/demo.css",
@@ -42,16 +41,7 @@ export default defineConfig({
         TableOfContents: "./src/components/starlight/TableOfContents.astro",
         MobileMenuFooter: "./src/components/starlight/MobileMenuFooter.astro",
       },
-      // The chosen theme, set before the page paints so nothing flashes, as
-      // Starlight sets light or dark (wake-theme-picker.tsx keeps it). Then
-      // the owl as pictures, for what can't follow an SVG's light and dark:
-      // search results, old browsers, a Home Screen. The favicons are the
-      // owl in Burrow's daylight ink ringed in its paper, so they read on a
-      // light or a dark page; the touch icon is the device (the logo's A).
-      // A browser that takes SVG keeps the theme's favicon, as the .ico
-      // names its sizes.
       head: [
-        { tag: "script", content: wakeThemeScript },
         { tag: "link", attrs: { rel: "icon", href: "/favicon.ico", sizes: "16x16 32x32 48x48" } },
         ...[48, 96, 192].map((size) => ({
           tag: "link",
@@ -111,5 +101,5 @@ export default defineConfig({
   ],
   // Markdown tables and asides take shadcn's Table and Alert recipes.
   markdown: { processor: satteri({ hastPlugins: [shadcnMarkdown()] }) },
-  vite: { plugins: [tailwindcss()] },
+  vite: { plugins: [tailwindcss()], define: { __BUILD_ID__: JSON.stringify(build) } },
 });

@@ -1,57 +1,20 @@
-/*
- * The landing hero (Hero.astro): the burrow at night, the full width of the
- * page, the words in its sky and the ground under them, drawn on a canvas
- * behind both (burrow-hero.tsx) in whichever theme is on. Then the open
- * door's points and install line, back in the page's column.
- */
 @layer components {
-  /* The page's column, wherever the hero has its own width. */
   .hero-doors {
     --bh-column: min(70rem, 100%);
   }
-
-  /* Out of the content column to the screen's edges, and up under the header. */
-  .burrow-hero {
+  .lookout-hero {
     position: relative;
     isolation: isolate;
     width: 100vw;
     margin-inline: calc(50% - 50vw);
-    margin-top: calc(-1 * var(--sl-content-pad-y, 1.5rem) - 1rem);
   }
-  .content-panel:has(.burrow-hero) {
+  .content-panel:has(.lookout-hero) {
     overflow-x: clip;
-  }
-  .bh-canvas {
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    display: block;
-    width: 100%;
-    height: 100%;
-    cursor: crosshair;
-  }
-  .bh-sky {
-    padding: 2.5rem var(--sl-nav-pad-x, 1.5rem) 6rem;
-    pointer-events: none;
   }
   .bh-copy {
     display: flex;
     flex-direction: column;
-    gap: 1.5rem;
-    max-width: 52rem;
-    margin-inline: max(0px, calc((100% - 70rem) / 2));
-    pointer-events: auto;
   }
-  .bh-ground {
-    height: 18rem;
-    pointer-events: none;
-  }
-  .bh-play {
-    position: absolute;
-    right: var(--sl-nav-pad-x, 1.5rem);
-    bottom: 0.75rem;
-  }
-
   /* Who you are: two radio buttons that look like the theme's tabs. */
   .bh-who {
     display: inline-flex;
@@ -105,15 +68,6 @@
     .bh-below {
       grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
       gap: 3rem;
-    }
-  }
-  @media (max-width: 40rem) {
-    .bh-sky {
-      padding-top: 2rem;
-      padding-bottom: 5rem;
-    }
-    .bh-ground {
-      height: 17rem;
     }
   }
 }

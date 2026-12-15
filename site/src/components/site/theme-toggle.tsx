@@ -9,36 +9,47 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
-type Theme = "auto" | "light" | "dark";
+import { type Appearance, appearance, palette } from "@/lib/appearance";
 
 /** Starlight's own key and values ('' for auto), so its provider applies the choice on load. */
 const KEY = "starlight-theme";
-const parse = (value: unknown): Theme => (value === "light" || value === "dark" ? value : "auto");
-const system = (): "light" | "dark" =>
-  matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
-const apply = (theme: Theme): void => {
-  document.documentElement.dataset.theme = theme === "auto" ? system() : theme;
-};
+const CHANGE = "wake-appearance";
+let current: Appearance | undefined;
 
 /** Light or dark: shadcn's mode toggle, a ghost icon button opening a dropdown menu. */
 export function ThemeToggle(): React.JSX.Element {
-  const [theme, setTheme] = useState<Theme>("auto");
+  const [theme, setTheme] = useState<Appearance>("auto");
 
   useEffect(() => {
-    setTheme(parse(localStorage.getItem(KEY)));
+    try {
+      current ??= appearance(localStorage.getItem(KEY));
+    } catch {
+      current = "auto";
+    }
     const query = matchMedia("(prefers-color-scheme: light)");
     const follow = (): void => {
-      if (parse(localStorage.getItem(KEY)) === "auto") apply("auto");
+      const choice = current ?? "auto";
+      setTheme(choice);
+      document.documentElement.dataset.theme = palette(choice, query.matches);
     };
+    follow();
+    // The mobile menu and desktop header are separate React islands.
+    window.addEventListener(CHANGE, follow);
     query.addEventListener("change", follow);
-    return () => query.removeEventListener("change", follow);
+    return () => {
+      window.removeEventListener(CHANGE, follow);
+      query.removeEventListener("change", follow);
+    };
   }, []);
 
   const pick = (value: string): void => {
-    const next = parse(value);
-    setTheme(next);
-    localStorage.setItem(KEY, next === "auto" ? "" : next);
-    apply(next);
+    current = appearance(value);
+    window.dispatchEvent(new Event(CHANGE));
+    try {
+      localStorage.setItem(KEY, current === "auto" ? "" : current);
+    } catch {
+      // Site storage may be disabled. Keep the selection for this page.
+    }
   };
 
   return (

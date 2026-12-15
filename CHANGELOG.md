@@ -8,6 +8,13 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
 
 ## Unreleased
 
+### Changed
+
+- **A new owl and an illustrated demo on wakectl.dev.** First light follows a
+  run from issue to pull request. Choose Light for sunrise, Dark for night
+  or System to follow your device. An open tab offers to refresh when a new
+  build arrives.
+
 ## 0.7.2 — 2026-12-14
 
 ### Fixed

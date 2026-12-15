@@ -1,16 +1,14 @@
 ---
 import SocialIcons from "@astrojs/starlight/components/SocialIcons.astro";
+import { ArrowUpRight, Menu, X } from "lucide-react";
 import { Logo } from "@/components/site/mark";
 import { ThemeToggle } from "@/components/site/theme-toggle";
-import { WakeThemePicker } from "@/components/site/wake-theme-picker";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-// The site header: brand, the five site links, Starlight's search, GitHub,
-// light or dark, Wake's theme beside it, and a Get started button. Starlight's own pieces keep
-// their scripts; chrome.css dresses them.
 import Search from "./Search.astro";
 
 const { siteTitleHref } = Astro.locals.starlightRoute;
+const splash = Boolean(Astro.locals.starlightRoute.entry.data.hero);
 const path = Astro.url.pathname;
 const links = [
   { label: "Docs", href: "/start/getting-started/", under: ["/start/", "/reference/"] },
@@ -28,7 +26,13 @@ const isCurrent = (under: string[]): boolean => under.some((prefix) => path.star
   <a href={siteTitleHref} class="brand">
     <Logo />
   </a>
-  <nav aria-label="Site" class="site-nav">
+  {splash && (
+    <button type="button" class="menu-toggle" aria-label="Navigation" aria-expanded="false" aria-controls="home-links">
+      <Menu aria-hidden="true" size={28} />
+      <X aria-hidden="true" size={28} />
+    </button>
+  )}
+  <nav id="home-links" aria-label="Site" class="site-nav">
     {
       links.map(({ label, href, under, wide }) => (
         <a
@@ -45,9 +49,27 @@ const isCurrent = (under: string[]): boolean => under.some((prefix) => path.star
     <Search />
   </div>
   <div class="right print:hidden">
-    <SocialIcons />
+    {!splash && <SocialIcons />}
     <ThemeToggle client:load />
-    <WakeThemePicker client:load />
-    <a href="/start/getting-started/" class={cn(buttonVariants({ size: "sm" }), "no-underline")}>Get started</a>
+    <a href="/start/getting-started/" class={cn(buttonVariants({ size: "sm" }), "no-underline")}>Get started{splash && <ArrowUpRight aria-hidden="true" />}</a>
   </div>
 </div>
+
+<script>
+  const menu = document.querySelector<HTMLButtonElement>(".menu-toggle");
+  if (menu) {
+    const close = (): void => menu.setAttribute("aria-expanded", "false");
+    menu.addEventListener("click", () => {
+      menu.setAttribute("aria-expanded", String(menu.getAttribute("aria-expanded") !== "true"));
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && menu.getAttribute("aria-expanded") === "true" && !document.querySelector("dialog[open]")) {
+        close();
+        menu.focus();
+      }
+    });
+    document.addEventListener("click", (event) => {
+      if (event.target instanceof Element && !event.target.closest(".site-header")) close();
+    });
+  }
+</script>

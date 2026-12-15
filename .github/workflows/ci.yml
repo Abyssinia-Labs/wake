@@ -67,6 +67,7 @@ jobs:
       - run: bun run --cwd apps/github typecheck
       - run: bun run --cwd apps/github test
       # wakectl.dev: the site builds, with the spec copied in from docs/spec.
+      - run: bun run --cwd site test
       - run: bun run --cwd site build
 
   # Most people run Wake on a Mac, so the tests run there too. Not a

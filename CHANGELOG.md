@@ -8,6 +8,11 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
 
 ## Unreleased
 
+### Security
+
+- **`wakectl` runs on Convex 1.52.0.** It ran on 1.45.0, whose `ws` can be made to exhaust memory
+  with pings, and whose CLI has two advisories (GHSA-qw8j-4xj7-6f28, GHSA-9mw5-7p28-rvv4).
+
 ## 0.7.2 — 2026-12-14
 
 ### Fixed

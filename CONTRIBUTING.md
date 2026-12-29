@@ -81,3 +81,25 @@ version, and prints what to do next: open its pull request, and once it
 merges, push the tag from `main`. The release workflow refuses a tag whose
 notes are missing, publishes to npm once a maintainer approves the `npm`
 environment, and posts the notes as a GitHub release.
+
+### The Mac that tests it
+
+GitHub's Linux builds both Mac executables, and nobody downloads them before
+a Mac has run them. That Mac is one of ours: latem runs `release-mac.yml` on
+it from the same tag. It builds them again, tests them, and posts their sha256
+on the commit, which has to be that of the files GitHub built
+(`mac-binaries.yml`). With no answer in ten minutes, GitHub's Mac tests them.
+
+To rehearse it, with nothing published: `gh workflow run mac-binaries.yml`,
+and start `release-mac.yml` on `main` in latem.
+
+A Mac is set up for it once:
+
+```sh
+latem repo add Abyssinia-Labs/wake --allowed-refs 'main,refs/tags/v*'
+latem vars set --repo wake LATEM true
+```
+
+Then turn on `release-mac.yml`, and only that one, for the repository in latem.
+Give `--allowed-refs` as it is here: without it the machine also takes pull
+requests, and in a public repository those are anyone's code.

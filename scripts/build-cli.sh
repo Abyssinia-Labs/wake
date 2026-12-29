@@ -20,17 +20,18 @@ case "$#" in
   *) echo "Usage: bun run build [target output]" >&2; exit 1 ;;
 esac
 
-if [ "$platform" = Darwin ] && [ "$(uname -s)" != Darwin ]; then
-  echo "Build macOS executables on a Mac so the finished file can be signed." >&2
-  exit 1
-fi
-
+# One commit has to give one file, wherever it is built: a release is built on
+# Linux and tested on a Mac that built it again (.github/workflows/release-mac.yml).
+# Bun writes this folder's path into the bundle for a dependency that reads
+# __dirname on a branch Wake never takes, so it gets a fixed one.
 bun build --compile --no-compile-autoload-bunfig --no-compile-autoload-dotenv \
-  --minify "$@" src/cli.ts --outfile "$output"
+  --define '__dirname="/wake"' --minify "$@" src/cli.ts --outfile "$output"
 
 if [ "$platform" = Darwin ]; then
   # Bun appends the bundle after linking. The original ad hoc signature
   # no longer covers the final executable, even on Macs where it launches.
-  codesign --force --sign - --identifier dev.wakectl.cli "$output"
-  codesign --verify --strict --verbose=2 "$output"
+  bun scripts/sign-mac.ts "$output" dev.wakectl.cli
+  if [ "$(uname -s)" = Darwin ]; then
+    codesign --verify --strict --verbose=2 "$output"
+  fi
 fi

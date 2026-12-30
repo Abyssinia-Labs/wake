@@ -5,6 +5,7 @@
 // Each claim races every other place of the same agent (the pattern's third
 // principle); a lost race is not an error, it is someone else's run.
 import type { Claim, Outcome, Run, RunReport, Summons } from "./contract";
+import type { Proof, Taken } from "./contract-prove";
 import { type Ledger, memoryLedger } from "./daily-ledger";
 import { reasonFor } from "./errors";
 import { messageOf } from "./log";
@@ -17,6 +18,8 @@ export type Place = {
   started(id: string, run: RunReport): Promise<boolean>;
   /** `wake:waiting`, with no word of the question; false when the app doesn't serve it. */
   waiting(id: string, waiting: boolean): Promise<boolean>;
+  /** `wake:prove`; null when the app doesn't serve it or couldn't be reached. */
+  prove(id: string, proof: Proof): Promise<Taken | null>;
 };
 
 export type Work = (place: Place, summons: Summons, run: Run) => Promise<Outcome>;

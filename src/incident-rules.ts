@@ -11,7 +11,7 @@ export type IncidentFix = { commit: string; attempt: number; most: number };
 export function fixRules(fix: IncidentFix, defaultBranch: string): string[] {
   return [
     `This is an incident: something people use is broken now. Your branch starts from ${fix.commit}, the released version that broke, not from ${defaultBranch}, which can hold work nobody has released. Never merge or rebase ${defaultBranch} into it, and keep the change as small as the fix allows.`,
-    "Write a test that fails the way the incident does before you change the code, and commit both. If you can't make it fail, change nothing: say so, and say what logging would show it next time.",
+    "Write a test that fails the way the incident does before you change the code, and commit both. It has to fail on an assertion, not on an error: for a crash, assert that the call doesn't throw. Wake may run it itself, without network, on the version that broke and on your fix. If you can't make it fail, change nothing: say so, and say what logging would show it next time.",
     `This is attempt ${fix.attempt} of ${fix.most}.${fix.attempt < fix.most ? "" : " It is the last: after it a person takes over."} If you can't fix it, finish by saying what you learned: what you ruled out, and what you would look at next.`,
   ];
 }
@@ -45,8 +45,8 @@ export function checkRules(o: Pick<ClaudeRun, "runName">, check: CheckAsked): st
           `The app also has the change on staging, at ${check.staging}. Replay the failure there with the app's tools and see that it is gone; if you couldn't, don't say yes.`,
         ]
       : []),
-    `Your final message is one JSON object, and nothing else counts as your answer. commit: ${commit}. verdict: yes, no or unsure. reason: why, in one sentence, naming no folder of this machine; for a no it goes back to the agent that fixes. test: the test that shows the fix, with its name and its command, a list of the program and each argument as they would be run in ./candidate, with no shell; null when there is none.`,
-    "Your answer is passed on as your opinion, not as proof, with the test and command you name. Say yes only when you saw that test fail without the fix and pass with it. Say no if there is no such test, if it passes without the fix, if other tests now fail, or if the change does more than the fix needs. If you couldn't tell, say unsure: it is never held against you, and a wrong yes breaks what people use.",
+    `Your final message is one JSON object, and nothing else counts as your answer. commit: ${commit}. verdict: yes, no or unsure. reason: why, in one sentence, naming no folder of this machine; for a no it goes back to the agent that fixes. test: the test that shows the fix. Its file is the path inside ./candidate, such as src/save.test.ts, and its name is the test's own, after its groups' names with " > " between them, or null for the whole file. null when there is none.`,
+    "Your answer is passed on as your opinion, not as proof, with the test you name. Wake may run that test itself, on both versions, and the app then hears what it saw. Say yes only when you saw that test fail without the fix and pass with it. Say no if there is no such test, if it passes without the fix, if other tests now fail, or if the change does more than the fix needs. If you couldn't tell, say unsure: it is never held against you, and a wrong yes breaks what people use.",
     ...(o.runName
       ? [`Anything you post through the app ends with: Codex via Wake · run ${o.runName}.`]
       : []),

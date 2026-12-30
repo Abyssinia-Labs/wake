@@ -15,6 +15,7 @@ import { limits } from "./commands/limits";
 import { model } from "./commands/model";
 import { open } from "./commands/open";
 import { forget, pair } from "./commands/pair";
+import { proofs } from "./commands/proofs";
 import { prune } from "./commands/prune";
 import { read } from "./commands/read";
 import { repos } from "./commands/repos";
@@ -49,6 +50,8 @@ async function main(argv: string[]): Promise<void> {
       tool: { type: "string" },
       app: { type: "string" },
       effort: { type: "string" },
+      test: { type: "string" },
+      in: { type: "string" },
       days: { type: "string", default: "7" },
       json: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
@@ -127,6 +130,8 @@ async function main(argv: string[]): Promise<void> {
       return repos(rest[0], rest[1], values.app);
     case "incidents":
       return incidents(rest[0], rest[1], values.app);
+    case "proofs":
+      return proofs(rest[0], rest[1], values);
     case "roots":
       return roots(rest[0], rest[1]);
     case "limits":

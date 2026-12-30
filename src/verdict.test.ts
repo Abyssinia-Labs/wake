@@ -6,22 +6,26 @@ import { describe, expect, test } from "bun:test";
 import { ANSWER_SCHEMA, type Answer, answerLine, answerReason, readAnswer } from "./verdict";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
-const command = ["bun", "test", "src/save.test.ts"];
+const file = "src/save.test.ts";
 const yes = {
   commit: SHA,
   verdict: "yes",
   reason: "Saving works.",
-  test: { name: "saves twice", command },
+  test: { file, name: "saves twice" },
 };
 const read = (answer: unknown): Answer | null =>
   readAnswer(typeof answer === "string" ? answer : JSON.stringify(answer), SHA);
 
 describe("a yes", () => {
-  test("names its commit, its reason, its test and the command, as a list", () => {
+  test("names its commit, its reason, and its test, a file and a name", () => {
     expect(read(yes)).toEqual({
       pass: true,
       why: "Saving works.",
-      test: { name: "saves twice", command },
+      test: { file, name: "saves twice" },
+    });
+    expect(read({ ...yes, test: { file: `./${file}`, name: null } })?.test).toEqual({
+      file,
+      name: null,
     });
   });
 
@@ -46,7 +50,7 @@ describe("a yes", () => {
     for (const first of ['"verdict":"no"', '"verd\\u0069ct" : "no"', '"reason":"It is broken."']) {
       expect(read(whole.replace("{", `{${first},`))).toBeNull();
     }
-    expect(read(whole.replace('"test":{', '"test":{"command":["true"],'))).toBeNull();
+    expect(read(whole.replace('"test":{', '"test":{"file":"x.test.ts",'))).toBeNull();
     // Words that only look like a field are the reason's own.
     const quoted = { ...yes, reason: 'It had {"verdict":"no","verdict":"yes"} in it.' };
     expect(read(quoted)?.pass).toBe(true);
@@ -62,10 +66,15 @@ describe("a yes", () => {
       { ...yes, reason: " " },
       { ...yes, note: "but I didn't run it" },
       { ...yes, test: null },
-      { ...yes, test: { name: "", command } },
-      { ...yes, test: { name: "saves twice", command: command.join(" ") } },
-      { ...yes, test: { name: "saves twice", command: [] } },
-      { ...yes, test: { name: "saves twice", command: ["bun", 1] } },
+      { ...yes, test: { file, name: "" } },
+      { ...yes, test: { file, name: 1 } },
+      { ...yes, test: { file } },
+      { ...yes, test: { file: "", name: null } },
+      { ...yes, test: { file: "../other/save.test.ts", name: null } },
+      { ...yes, test: { file: "/etc/passwd", name: null } },
+      { ...yes, test: { file: "--config=evil.ts", name: null } },
+      // How to run it is the machine's owner's to say, never the agent's.
+      { ...yes, test: { file, name: null, command: ["bun", "test", file] } },
       bare,
     ]) {
       expect(read(answer)).toBeNull();
@@ -84,16 +93,19 @@ test("the app hears that it rests on no evidence, on one short line without this
   const answer = read({
     ...yes,
     reason: "Fixed in /home/ada/check-1/candidate/src/save.ts.\nno: really",
-    test: { name: "saves twice", command: [...command, "-t", "saves twice"] },
   });
   if (!answer) throw new Error("an answer");
   const folders = ["/home/ada/check-1/candidate", "/home/ada/check-1"];
   const reason = answerReason(answer, SHA, folders);
   expect(reason).toBe(
-    `yes ${SHA} evidence=none: The test is "saves twice" (bun test src/save.test.ts -t "saves twice"). Fixed in src/save.ts. no: really`,
+    `yes ${SHA} evidence=none: The test is src/save.test.ts > saves twice. Fixed in src/save.ts. no: really`,
   );
   // Nothing in it, or in the log, says that Wake saw anything.
   expect(`${reason} ${answerLine(answer)}`).not.toMatch(/failed|passed|saw|exit|replay/i);
+  // Why Wake has no proof goes first, so that it isn't what is cut.
+  expect(answerReason(answer, SHA, folders, "it couldn't run")).toStartWith(
+    `yes ${SHA} evidence=none: No proof: it couldn't run. The test is `,
+  );
   const long = { ...answer, pass: false, why: "x".repeat(400) };
   expect(answerReason(long, SHA, [])).toHaveLength(300);
   // An app refuses an answer with anything invisible in it.

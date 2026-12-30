@@ -67,7 +67,7 @@ describe("a check", () => {
     expect(outcome).toEqual({
       id: "check",
       outcome: "done",
-      reason: `yes ${fixed} evidence=none: The test is "saves twice" (bun test live.test.ts). Saving works again.`,
+      reason: `yes ${fixed} evidence=none: The test is live.test.ts > saves twice. Saving works again.`,
     });
     expect(pushed).toBe(false);
     expect(await there(desk)).toBe(false);

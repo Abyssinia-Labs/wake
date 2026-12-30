@@ -116,7 +116,7 @@ export const check = (sha: string, over: Partial<Summons> = {}): Summons => {
 
 /** What a checker says: a yes names its test. */
 export function answered(verdict: string, sha = fixed): ClaudeResult {
-  const test = { name: "saves twice", command: ["bun", "test", "live.test.ts"] };
+  const test = { file: "live.test.ts", name: "saves twice" };
   return {
     ok: true,
     said: JSON.stringify({ commit: sha, verdict, reason: "Saving works again.", test }),

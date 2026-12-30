@@ -24,6 +24,7 @@ import { messageOf } from "./log";
 import { forgetWorktree } from "./made";
 import { soon } from "./proc-end";
 import { NO_LIST, processes } from "./processes";
+import { proveAnswer } from "./prove/for-check";
 import type { RunOptions } from "./run";
 import type { RunPlace } from "./run-place";
 import { STOPPED } from "./stop";
@@ -132,17 +133,22 @@ export function checkAsked(
 export async function outcomeOfCheck(
   summons: Summons,
   result: ClaudeResult,
-  { clone, cwd, desk }: RunPlace,
+  app: PairedApp,
+  place: RunPlace,
   o: RunOptions,
 ): Promise<Outcome> {
   const { id, commit = "" } = summons;
+  const { clone, cwd, desk } = place;
   const answer = readAnswer(result.said, commit);
   if (!answer || !(await stillAt(o.deps.exec, clone, cwd, commit))) {
     return { id, outcome: "failed", reason: NO_ANSWER };
   }
   o.onEvent?.(answerLine(answer));
   const folders = [cwd, ...(desk ? [desk] : [])];
-  return { id, outcome: "done", reason: answerReason(answer, commit, folders) };
+  // A yes is the agent's word; what Wake saw itself goes to the app by a call of its own.
+  const unproved =
+    answer.pass && answer.test ? await proveAnswer(summons, app, answer.test, place, o) : undefined;
+  return { id, outcome: "done", reason: answerReason(answer, commit, folders, unproved) };
 }
 
 /** After an incident's run, however it ended: a check's folder goes, a fix's branch is noted. */

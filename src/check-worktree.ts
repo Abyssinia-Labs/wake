@@ -48,6 +48,15 @@ export async function prepareCheck(
       "The folder Wake makes checks in is inside a git repository of this machine's owner, whose instructions the check would take, so Wake won't run one.",
     );
   }
+  const { cwd, desk } = await addCheckout(run, o);
+  return { cwd, desk, defaultBranch };
+}
+
+/** `commit`, detached, in a folder of its own that Wake just made and wrote down. */
+export async function addCheckout(
+  run: Exec,
+  o: { clone: string; commit: string; root: string; id: string; desks: string },
+): Promise<{ cwd: string; desk: string }> {
   const desk = deskPath(o.root, o.commit, o.id);
   if (await exists(desk)) {
     throw new Shareable("The check's folder exists already, so it wouldn't start fresh.");
@@ -64,7 +73,7 @@ export async function prepareCheck(
     await removeDesk(o.desks, cwd).catch(() => undefined);
     throw error;
   }
-  return { cwd, desk, defaultBranch };
+  return { cwd, desk };
 }
 
 /** Whether the folder's HEAD is still the commit the answer is for, asked of the clone's side. */

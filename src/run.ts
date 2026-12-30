@@ -13,6 +13,7 @@ import {
   type RunReport,
   type Summons,
 } from "./contract";
+import type { Proof, Taken } from "./contract-prove";
 import type { Exec } from "./exec";
 import { herdrRunning, runInHerdr } from "./herdr";
 import type { Waiting } from "./herdr-waiting";
@@ -131,6 +132,9 @@ export type RunOptions = {
   /** What is left of an incident's time, and commands for after it (incident-run.ts). */
   left?: () => number;
   last?: Exec;
+  /** Sends what Wake saw of a check's test (`wake:prove`), and hears of the folders it works in for that. */
+  prove?: (proof: Proof) => Promise<Taken | null>;
+  onFolders?: (folders: string[]) => void;
 };
 
 /** How long an incident's run waits for the app to say it heard of it. */
@@ -326,7 +330,7 @@ async function runAt(
     const pushed = await o.deps.pushAfter?.(cwd);
     if (pushed) o.onEvent?.(pushed);
   }
-  if (check && result.ok) return await outcomeOfCheck(summons, result, place, o);
+  if (check && result.ok) return await outcomeOfCheck(summons, result, app, place, o);
   if (result.ok) return { id: summons.id, outcome: "done" };
   // A tool ended by `wakectl stop` exits like a failure; the app hears why.
   const reason = o.signal?.aborted ? STOPPED : result.reason;

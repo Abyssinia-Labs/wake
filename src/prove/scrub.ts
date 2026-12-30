@@ -8,8 +8,8 @@ import { homedir, hostname, userInfo } from "node:os";
 import { basename } from "node:path";
 import { secretsIn } from "../finish/secrets";
 
-/** More than this is cut before any rule reads it. */
-const MOST_READ = 100_000;
+/** With more secrets than this in it, none of it is anybody's to read. */
+const MOST_SECRETS = 200;
 const HIDDEN = "[hidden]";
 
 const [ESC, BELL] = [String.fromCharCode(27), String.fromCharCode(7)];
@@ -51,15 +51,6 @@ const RULES: [RegExp, string][] = [
   ],
 ];
 
-function trimmed(text: string): string {
-  if (text.length <= MOST_READ) return text;
-  const half = MOST_READ / 2;
-  // Whole lines only: what the cut goes through could be half a secret.
-  const head = text.slice(0, half);
-  const tail = text.slice(-half);
-  return `${head.slice(0, head.lastIndexOf("\n") + 1)}…\n${tail.slice(tail.indexOf("\n") + 1)}`;
-}
-
 /** The beginning and the end of `text`, at most `most` characters in all. */
 export function ends(text: string, most: number): string {
   if (text.length <= most) return text;
@@ -67,6 +58,9 @@ export function ends(text: string, most: number): string {
   const head = Math.floor((most - gap.length) / 3);
   return `${text.slice(0, head)}${gap}${text.slice(-(most - gap.length - head))}`;
 }
+
+/** `text` for a pattern that means it as it stands. */
+const literal = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** Accounts and machines many have: they tell nobody apart, and are words of their own ("no test runner"). */
 const ANYBODY = /^(?:admin|build|ci|dev|docker|localhost|node|root|runner|test|ubuntu|user)$/i;
@@ -76,24 +70,36 @@ export function withoutNames(text: string, names: readonly (readonly [string, st
   let out = text;
   for (const [name, by] of names) {
     if (name.length <= 3 || ANYBODY.test(name)) continue;
-    const word = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])${word}(?![\\p{L}\\p{N}])`, "gu"), by);
+    out = out.replace(
+      new RegExp(`(?<![\\p{L}\\p{N}])${literal(name)}(?![\\p{L}\\p{N}])`, "gu"),
+      by,
+    );
   }
   return out;
 }
 
-/** `text` for the app, at most `most` characters; each of `folders` becomes nothing, the home `~`. */
+/** `text` without `path`, in whatever case it is written: a Mac's disk takes them all for the same. */
+const withoutPath = (text: string, path: string, by: string): string =>
+  text.replace(new RegExp(literal(path), "gi"), by);
+
+/**
+ * `text` for the app, at most `most` characters; each of `folders` becomes
+ * nothing, the home `~`. All of it is read before any of it is cut, however
+ * long: each rule goes through it once, and spawn.ts keeps it bounded.
+ */
 export function scrub(text: string, folders: readonly string[], most: number): string {
-  let out = trimmed(text.replaceAll("\r\n", "\n").replace(CODES, ""));
+  let out = text.replaceAll("\r\n", "\n").replace(CODES, "");
   out = out.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (c) => (c === "\n" || c === "\t" ? c : ""));
   for (const folder of [...folders].sort((a, b) => b.length - a.length)) {
-    if (folder.length > 1) out = out.replaceAll(`${folder}/`, "").replaceAll(folder, ".");
+    if (folder.length > 1) out = withoutPath(withoutPath(out, `${folder}/`, ""), folder, ".");
   }
   for (const [rule, by] of RULES) out = out.replace(rule, by);
   // And the shapes a run's commit is refused for.
-  for (const { value } of secretsIn(out)) out = out.replaceAll(value, HIDDEN);
+  const secrets = new Set(secretsIn(out).map((one) => one.value));
+  if (secrets.size > MOST_SECRETS) return HIDDEN;
+  for (const value of secrets) out = out.replaceAll(value, HIDDEN);
   for (const home of [homedir(), userInfo().homedir]) {
-    if (home.length > 3) out = out.replaceAll(home, "~");
+    if (home.length > 3) out = withoutPath(out, home, "~");
   }
   out = withoutNames(out, [
     [hostname(), "this-machine"],
@@ -105,7 +111,7 @@ export function scrub(text: string, folders: readonly string[], most: number): s
 
 /** The same for something that is one line: a name, a path or a reason. */
 export function scrubLine(text: string, folders: readonly string[], most: number): string {
-  // Past what a scrubbed text gains, so that the cut below is the only one.
-  const line = scrub(text, folders, MOST_READ).replace(/\s+/g, " ");
+  // Whole, so that the cut below is the only one.
+  const line = scrub(text, folders, Number.POSITIVE_INFINITY).replace(/\s+/g, " ");
   return line.length > most ? `${line.slice(0, Math.max(0, most - 1))}…` : line;
 }

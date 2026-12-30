@@ -250,8 +250,12 @@ then says why.
 - What leaves your machine has your folders and anything that looks like a
   credential taken out. The last 50 proofs stay in `proofs.json` in Wake's
   folder, which is also all there is when the app takes no proofs.
-- The fixing agent wrote the test. The proof says that it tells the two
-  versions apart, not that it is about what broke: read it.
+- A proof doesn't stand alone. The fixing agent wrote the test, and the proof
+  says that it tells the two versions apart, not that it is about what broke.
+  It can't rule out a test written to deceive, so read it with the diff and
+  the check. An assertion that fails in a test's `beforeEach` counts as that
+  test failing, and a test imported from another file as one of the file that
+  ran.
 
 **Worktrees are tidied.** The listener removes the run worktrees it made
 once they are finished with: a day after their branch is merged (squash

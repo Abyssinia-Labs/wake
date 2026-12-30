@@ -828,15 +828,27 @@ call but the test's name:
   when it doesn't hold.
 - `failed` is an assertion of the runner's own matchers that didn't hold, in
   a form Wake knows, and nothing else. A file or a dependency that is
-  missing, an error whatever it says, and a time limit are neither, and make
-  no proof.
+  missing, an error whatever it says, a time limit, and a run that ends any
+  other way than the runner itself ends for a failed test are neither, and
+  make no proof.
 - It is run three times on each version, and has to end the same way each
   time.
 
 So a proof whose `before` is `failed` and whose `after` is `passed` shows
-that this test tells the two versions apart. It doesn't show more: the
-fixing agent wrote the test, and whether it is about what broke is for
-whoever reads it. Any other pair speaks against the fix.
+that this test tells the two versions apart. Any other pair speaks against
+the fix.
+
+**What a proof doesn't show.** It is evidence for a person who also has the
+diff and a fresh agent's check, and it doesn't stand alone:
+
+- The fixing agent wrote the test, and whether it is about what broke is for
+  whoever reads it. The test runs in the process that reports on it, so one
+  written to deceive can still make a proof. Wake guards against honest
+  mistakes there, not against that: the diff, `earlier` and the check do.
+- A test and its hooks are one thing: an assertion that fails in a
+  `beforeEach` is that test failing.
+- A test belongs to the file that was run, also when that file imports it
+  from another one.
 
 Nor does it say that the fix left the other tests alone. A fix can make an
 earlier test ask for less, and no program can tell that from an honest

@@ -145,7 +145,10 @@ describe("a test's output", () => {
     expect(out(`${esc}[31mfail${esc}[0m /w/check-1/candidate/src/a.ts\u200b:3\r\nnext`)).toBe(
       "fail src/a.ts:3\nnext",
     );
-    expect(out(`at ${homedir()}/x`)).not.toContain(homedir());
+    expect(out(`at ${homedir()}/x`)).toBe("at ~/x");
+    // A Mac's disk takes any case, and a program may write it as it likes.
+    expect(out(`at ${homedir().toUpperCase()}/x`)).toBe("at ~/x");
+    expect(out("at /W/Check-1/candidate/src/a.ts")).toBe("at src/a.ts");
   });
 
   test("leaves without anything that looks like a credential", () => {
@@ -166,6 +169,49 @@ describe("a test's output", () => {
     }
     // A commit isn't one.
     expect(out(`at ${"0a".repeat(20)}`)).toBe(`at ${"0a".repeat(20)}`);
+  });
+
+  // The PR 82 review: what a cut went through no longer looked like a secret.
+  test("hides a token wherever it is in a long text, with lines and without", () => {
+    const key = `gh${"p_"}${"a1B2".repeat(9)}`;
+    const lengths = [200, PROOF_OUTPUT, 3 * PROOF_OUTPUT, 120_000];
+    for (const [length, fill] of lengths.flatMap((n) => [
+      [n, "word "] as const,
+      [n, "line\n"] as const,
+      [n, "x."] as const,
+    ])) {
+      const filled = fill.repeat(length);
+      const third = Math.floor((PROOF_OUTPUT - 3) / 3);
+      // Over the ends of the text, the display's own two cuts, and where 50,000 from either end was one.
+      const borders = [0, third, length - (PROOF_OUTPUT - 3 - third), 50_000, length - 50_000];
+      for (const border of borders.filter((at) => at >= 0 && at <= length)) {
+        for (const into of [0, 1, 20, key.length]) {
+          const at = Math.max(0, Math.min(border, length) - into);
+          const text = `${filled.slice(0, at)} ${key} ${filled.slice(0, length - at)}`;
+          const shown = out(text);
+          expect(shown).not.toMatch(/a1B|B2a|1B2/);
+          expect(shown.length).toBeLessThanOrEqual(PROOF_OUTPUT);
+        }
+      }
+    }
+  });
+
+  test("hides a private key whose beginning is far from what is shown", () => {
+    const body = `${"MIIEvQ/abc+def/ghi+".repeat(3)}\n`.repeat(4_000);
+    const text = `-----BEGIN PRIVATE KEY-----\n${body}-----END PRIVATE KEY-----\n(fail) saves`;
+    expect(out(text)).toBe("[hidden]\n(fail) saves");
+  });
+
+  test("is read whole in a moment, however long a run may print, and says nothing when it is all secrets", () => {
+    const began = Date.now();
+    out("x".repeat(4 * 1024 * 1024));
+    out("a sentence with a session in it\n".repeat(130_000));
+    expect(Date.now() - began).toBeLessThan(4_000);
+    const hooks = Array.from(
+      { length: 300 },
+      (_, i) => `hooks.slack${".com/services/"}${String(i).padStart(4, "0")}${"aB1/".repeat(10)}`,
+    );
+    expect(out(hooks.join(" "))).toBe("[hidden]");
   });
 
   // GitHub's own account is `runner`: "no test runner" came out as "no test user".

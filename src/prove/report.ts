@@ -28,6 +28,8 @@ type Case = {
   end: TestEnd["end"];
   type: string;
   message: string;
+  /** How many `expect`s ran, as Bun counts them. */
+  assertions: number;
   /** The error whole, with its trace. */
   body: string;
 };
@@ -79,6 +81,7 @@ export function junitCases(xml: string): Case[] | null {
         end: "passed",
         type: "",
         message: "",
+        assertions: Number(said.get("assertions") ?? 0),
         body: "",
       };
       cases.push(one);
@@ -148,8 +151,13 @@ function bunEnds(cases: Case[], output: string, at: RunAt): TestEnd[] {
     const isTests = (path: string): boolean =>
       path === `${at.root}/${file}` ||
       (path.startsWith(`${at.root}/`) && isTestSide(path.slice(at.root.length + 1)));
-    // Two of one name, and which said what isn't sure.
-    const held = one.type === "AssertionError" && all.length === 1 && isAssertion(said, isTests);
+    // Two of one name, and which said what isn't sure. With no `expect` run, what reads like
+    // a matcher's error is an error that quotes one.
+    const held =
+      one.type === "AssertionError" &&
+      one.assertions > 0 &&
+      all.length === 1 &&
+      isAssertion(said, isTests);
     return {
       file,
       name,

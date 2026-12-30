@@ -80,6 +80,11 @@ describe("a named test", () => {
       [ran(one(named.name, "skipped"), one("other", "passed")), "it was skipped"],
       [{ tests: [one(named.name, "passed")], exit: 1 }, "ended with 1"],
       [{ tests: [one(named.name, "failed")], exit: 0 }, "ended with 0"],
+      // Neither runner's own word for a failed test: ended from outside, or out of memory.
+      [{ tests: [one(named.name, "failed")], exit: 137 }, "ended with 137"],
+      [{ tests: [one(named.name, "failed")], exit: 143 }, "ended with 143"],
+      [{ tests: [one(named.name, "failed")], exit: 2 }, "ended with 2"],
+      [{ tests: [one(named.name, "passed")], exit: 137 }, "ended with 137"],
     ];
     for (const [run, said] of cases) {
       for (let i = 0; i < 3; i += 1) {

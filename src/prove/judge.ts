@@ -22,6 +22,9 @@ const because = (said: string): string => (said ? `: ${said}` : "");
 const MISSING =
   /(?:Cannot find (?:module|package)|Failed to (?:load url|resolve import)) ["']?([^\s"']+)/;
 
+/** What Bun and Vitest both exit with when a test failed; 137 and the like are somebody else's doing. */
+const TESTS_FAILED = 1;
+
 /** How the named test ended in a run. What the runner exits with has to follow from its tests, of any file. */
 export function endOf(run: FileRun, test: NamedTest): Ended {
   if ("broken" in run) {
@@ -33,8 +36,8 @@ export function endOf(run: FileRun, test: NamedTest): Ended {
     };
   }
   const bad = run.tests.some((one) => one.end === "failed" || one.end === "threw");
-  // A file that didn't load, or a failure outside every test.
-  if ((run.exit === 0) === bad) {
+  // Anything else is a file that didn't load, a failure outside every test, or a run that was ended.
+  if (run.exit !== (bad ? TESTS_FAILED : 0)) {
     return { unclear: `it ended with ${run.exit}, which its tests don't explain` };
   }
   const [asked, ...more] = run.tests.filter(

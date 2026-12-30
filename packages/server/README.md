@@ -254,8 +254,9 @@ counts only once that check ends `done` with a yes, and only when `before`
 is `failed` and `after` is `passed`; anything else speaks against the fix.
 `earlier` names the tests, helpers, snapshots and test settings from before
 the fix that it changed or removed: show it beside the proof, since a fix can
-make a test ask for less. All of it comes from the code under test: show it
-as text.
+make a test ask for less. A proof can't rule out a test written to deceive:
+it is for a person who also has the diff and the check. All of it comes from
+the code under test: show it as text.
 Without `onProof` the route isn't served.
 
 **Keep your own record in step: `hooks.ended`.** A summons ends in many

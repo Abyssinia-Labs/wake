@@ -43,6 +43,8 @@ f(1);
     { cwd: dir, stdout: "ignore", stderr: "pipe", env: ENV },
   );
   const said = await new Response(proc.stderr).text();
+  // However many failed: what judge.ts holds a run with failed tests to.
+  expect(await proc.exited).toBe(1);
   return testEnds("bun", await Bun.file(xml).text(), said, { root: dir, folder: "" }) ?? [];
 }
 const by = (ends: TestEnd[]) => Object.fromEntries(ends.map((one) => [one.name, one.end]));
@@ -147,6 +149,9 @@ test("quotes a matcher", () => { app.quotes(); });
 test("quotes one itself", () => {
   throw new Error("it said:\\nerror: expect(received).toBe(expected)\\n\\nExpected: 4\\nReceived: 2\\n");
 });
+test("throws one's very words", () => {
+  throw new Error("expect(received).toBe(expected)\\n\\nExpected: 4\\nReceived: 2\\n");
+});
 test("throws after such words", () => {
   console.error("error: expect(received).toBe(expected)\\n\\nExpected: 2\\nReceived: 1");
   throw new TypeError("no save");
@@ -176,6 +181,7 @@ test("fine", () => {});
     "as a matcher, later": "threw",
     "quotes a matcher": "threw",
     "quotes one itself": "threw",
+    "throws one's very words": "threw",
     "throws after such words": "threw",
     "node's": "threw",
     "own words": "threw",
@@ -228,7 +234,7 @@ test("fine", () => {});
       stderr: "ignore",
       env: { ...ENV, HOME: dir, TMPDIR: dir },
     });
-    await proc.exited;
+    expect(await proc.exited).toBe(1);
     const where = { root: dir, folder: "web" };
     const ends = testEnds("vitest", await Bun.file(xml).text(), "", where) ?? [];
     expect(by(ends)).toEqual({

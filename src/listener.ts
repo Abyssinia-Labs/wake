@@ -37,7 +37,10 @@ export async function listen(): Promise<void> {
   const p = paths();
   becomeListener(p);
   await keepPrivate(p);
-  const left = await endLeftovers(p.groups);
+  const left = await endLeftovers(p.groups).catch((e) => {
+    note(`Could not end the runs an earlier listener left: ${messageOf(e)}`);
+    return 0;
+  });
   if (left > 0) note(`Ended ${left} run${left === 1 ? "" : "s"} an earlier listener left behind.`);
   const deps = realDeps(exec, p.fences);
   const startedAt = Date.now();

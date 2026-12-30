@@ -686,7 +686,8 @@ agent starts. Then:
 
 - One of the machine's slots is left free for incidents, which go before
   other work, and one for other work, so that neither waits for the other.
-  A machine with one slot has them take turns.
+  A machine with one slot has them take turns: after an incident, the
+  oldest other work that waits goes next, if there is any.
 - A run has 45 minutes, unless the owner set another limit; never longer
   than an ordinary run. They count from the claim, and hold for all of it.
 - An incident gets at most two fixes, and each commit at most two checks,
@@ -704,6 +705,14 @@ agent starts. Then:
 - `commit` is checked out as it was committed: no filter of the machine's
   runs on it, so a file that git-lfs keeps elsewhere is its pointer, and no
   submodule is fetched.
+- An incident's run ends with everything it started. While it goes, Wake
+  writes down its processes every few seconds, each by its number and when
+  it began, and ends those that are still the same: at the time limit, at a
+  stop, when the agent ends, and after a crash when Wake starts again. It
+  never signals a process it hasn't written down, whatever its number or
+  group. A known limit: a process that starts and loses its parent between
+  two looks isn't seen, and goes on. Where the processes can't be listed
+  (no `ps`), an incident's run doesn't start.
 - One listener runs for each of a machine's Wakes. When it stops, its runs
   end with it.
 
@@ -717,8 +726,9 @@ agent starts. Then:
 | `incident-check` | `failed` | Why there is no answer, for people. |
 
 A check's `reason` is one line, and matches as a whole
-`^(yes|no) ([0-9a-f]{40}|[0-9a-f]{64}) evidence=none: \S.*$`. The app MUST
-match all of it, not how it begins, and take only a `yes` whose commit is
+`^(yes|no) ([0-9a-f]{40}|[0-9a-f]{64}) evidence=none: \S.*$`, with no
+control character and no invisible one (Unicode's Cc and Cf) in it. The app
+MUST match all of it as it was sent, before it cleans anything, and take only a `yes` whose commit is
 the one it asked about as a yes, and only from the finish of that check's
 own claim. `failed`, any other shape and silence are not one, and an app
 MUST record a check that finishes `done` with anything else as failed. The

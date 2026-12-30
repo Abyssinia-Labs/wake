@@ -1,7 +1,7 @@
 // Which summons to claim next, across every paired app: incidents first,
 // then oldest first, at most `maxRuns` at once, none while paused. Ordinary
 // runs leave a slot free once incidents may start here (incidents.ts), and
-// incidents always leave one to them, unless there is only one.
+// incidents always leave one to them. With a single slot they take turns.
 // Each claim races every other place of the same agent (the pattern's third
 // principle); a lost race is not an error, it is someone else's run.
 import type { Claim, Outcome, Run, RunReport, Summons } from "./contract";
@@ -72,6 +72,8 @@ export class Scheduler {
   private readonly retryAt = new Map<string, number>();
   /** Incidents this machine will refuse, waiting for another machine to take them. */
   private readonly refusing = new Set<string>();
+  /** The last run that began here was an incident's. */
+  private lastUrgent = false;
   private running = 0;
   private ordinary = 0;
   /** The day's count of each app's runs (the 2026-12-03 review, C8). */
@@ -117,11 +119,13 @@ export class Scheduler {
     if (this.o.isPaused()) return;
     const now = this.o.now?.() ?? Date.now();
     const rules = this.o.incidents;
+    // With one slot they take turns: after an incident, other work that waits goes first, oldest first.
+    const first = this.o.maxRuns() < 2 && this.lastUrgent ? -1 : 1;
     const queue = [...this.lists.values()]
       .flatMap(({ place, summonses }) =>
         summonses.map((summons) => ({ place, summons, urgent: rules?.is(summons) ?? false })),
       )
-      .sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.summons.at - b.summons.at);
+      .sort((a, b) => first * (Number(b.urgent) - Number(a.urgent)) || a.summons.at - b.summons.at);
     // Asked once a pass: with fifty waiting, a full day would be read fifty times.
     const full = new Set<string>();
     for (const { place, summons, urgent } of queue) {
@@ -218,6 +222,7 @@ export class Scheduler {
         return;
       }
       this.retryAt.delete(key);
+      this.lastUrgent = urgent;
       this.o.note(`Claimed ${summons.target.ref} on ${place.domain} (${summons.kind}).`);
       const outcome = await this.o.work(place, summons, claim.run).catch((error): Outcome => {
         // The detail stays here; the app is told only what is safe to show.

@@ -329,10 +329,14 @@ so a file you keep in git-lfs is its pointer there.
 
 **One listener, and nothing left behind.** A second `wakectl listen` on the
 same settings says which process listens already, and stops. Each headless
-run has a process group of its own: at its time limit, at `wakectl stop` and
-when the listener stops, Wake asks all of it to end and then kills what is
-left. A run that a crashed listener left going is ended when Wake starts
-again. A run in herdr is on your screen, and stays there.
+run's processes are written down every few seconds while it goes, by number
+and starting time. At its time limit, at `wakectl stop` and when the listener
+stops, Wake asks them all to end and then kills what is left; what a crashed
+listener left going is ended when Wake starts again. Wake never signals a
+process it hasn't written down, so one that starts and loses its parent
+between two looks goes on. Without `ps`, Wake ends only the agent and its
+group, and starts no incident's run. A run in herdr is on your screen, and
+stays there.
 
 **What an app can claim.** An app names itself when it pairs, and a run
 may use the MCP server of that name. So Wake pairs one domain per name,

@@ -44,7 +44,9 @@ export async function onOrigin(run: Exec, clone: string, commit: string): Promis
   if (found.code === 0 && found.stdout.trim() === commit) {
     // Only what the fetch above wrote, and pruned: anything else under `ORIGIN` came from elsewhere.
     const fetched = [ORIGIN_HEADS, `${ORIGIN}/tags/`];
-    const has = ["for-each-ref", "--count=1", "--contains", commit, ...fetched];
+    // A ref that only names another is not what the fetch wrote either.
+    const plain = "--format=%(if)%(symref)%(then)%(else)%(refname)%(end)";
+    const has = ["for-each-ref", plain, "--contains", commit, ...fetched];
     if ((await git(run, has, clone)) !== "") return;
   }
   throw new Shareable(

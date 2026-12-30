@@ -102,7 +102,11 @@ export function answerReason(answer: Answer, commit: string, folders: readonly s
     answer.pass && answer.test
       ? `The test is "${answer.test.name}" (${shown(answer.test.command)}). `
       : "";
-  let told = `${named}${answer.why}`.replace(/[\s\p{Cc}]+/gu, " ").trim();
+  let told = `${named}${answer.why}`
+    // An app takes no invisible character in an answer.
+    .replace(/\p{Cf}/gu, "")
+    .replace(/[\s\p{Cc}]+/gu, " ")
+    .trim();
   // The reason goes to the app, and this machine's folders don't.
   for (const folder of folders) {
     told = told.replaceAll(`${folder}/`, "").replaceAll(folder, "the worktree");

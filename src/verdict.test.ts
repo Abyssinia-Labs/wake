@@ -96,6 +96,9 @@ test("the app hears that it rests on no evidence, on one short line without this
   expect(`${reason} ${answerLine(answer)}`).not.toMatch(/failed|passed|saw|exit|replay/i);
   const long = { ...answer, pass: false, why: "x".repeat(400) };
   expect(answerReason(long, SHA, [])).toHaveLength(300);
+  // An app refuses an answer with anything invisible in it.
+  const hidden: Answer = { pass: false, why: "it\u200b breaks\u2028login", test: null };
+  expect(answerReason(hidden, SHA, [])).toBe(`no ${SHA} evidence=none: it breaks login`);
   expect(answerReason(long, SHA, [])).toStartWith(`no ${SHA} evidence=none: x`);
 });
 

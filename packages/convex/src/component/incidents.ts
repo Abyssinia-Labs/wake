@@ -75,13 +75,13 @@ export function incidentInfo(s: IncidentShape): IncidentInfo | undefined {
 export const NO_ANSWER = "The check ended without a yes or a no for its commit.";
 
 /**
- * A check's answer, whole: yes or no, the commit, that it rests on no
- * evidence, and why, on one line. `evidence=none` is all there is so far:
+ * A check's answer, whole and as it was sent: yes or no, the commit, that
+ * it rests on no evidence, and why, on one line with nothing invisible. `evidence=none` is all there is so far:
  * what a machine proved itself will say otherwise, and is refused until
  * this knows how to read it.
  */
 const ANSWER =
-  /^(?:yes|no) ([0-9a-f]{40}|[0-9a-f]{64}) evidence=none: [^\s\p{Cc}][^\p{Cc}\p{Zl}\p{Zp}]*$/u;
+  /^(?:yes|no) ([0-9a-f]{40}|[0-9a-f]{64}) evidence=none: [^\s\p{Cc}\p{Cf}][^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u;
 
 /**
  * How a run's finish ends its summons, from the reason as it was sent. A
@@ -95,8 +95,7 @@ export function outcomeOf(
   reason: string | undefined,
 ): { outcome: "done" | "failed"; reason?: string } {
   if (row.kind === "incident-check" && outcome === "done") {
-    // Invisible characters are no explanation, and are not kept (shape.ts).
-    const commit = (reason ?? "").replace(/\p{Cf}/gu, "").match(ANSWER)?.[1];
+    const commit = (reason ?? "").match(ANSWER)?.[1];
     if (commit === undefined || commit !== row.incident?.commit) {
       return { outcome: "failed", reason: NO_ANSWER };
     }

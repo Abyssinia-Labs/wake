@@ -150,6 +150,30 @@ describe("the incident slot", () => {
     await settle();
     expect(going).toEqual(["t1", "i1"]);
   });
+
+  // The third PR 81 review: a row of incidents kept everything else waiting.
+  test("one run at once: after an incident the oldest other work goes, and then an incident again", async () => {
+    const { sch, going, end } = scheduler({ ...consented, maxRuns: 1 });
+    sch.offer(fakePlace(), [
+      ordinary("t2", 5),
+      ordinary("t1", 4),
+      incident("i1", 1),
+      incident("i2", 2),
+      incident("i3", 3),
+    ]);
+    for (const id of ["i1", "t1", "i2", "t2", "i3"]) {
+      await settle();
+      expect(going.at(-1)).toBe(id);
+      end(id);
+    }
+    // Nothing else waits: incidents follow one another.
+    const only = scheduler({ ...consented, maxRuns: 1 });
+    only.sch.offer(fakePlace(), [incident("i1", 1), incident("i2", 2)]);
+    await settle();
+    only.end("i1");
+    await settle();
+    expect(only.going).toEqual(["i1", "i2"]);
+  });
 });
 
 describe("an incident this machine won't run", () => {

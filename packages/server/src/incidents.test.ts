@@ -172,6 +172,11 @@ for (const kind of STORES) {
         [`yes ${FIX} evidence=none: `, "failed"],
         [`yes ${FIX} evidence=none:   `, "failed"],
         [`yes ${FIX} evidence=none: \u200b`, "failed"],
+        // Matched as it was sent, with nothing taken out of it first.
+        [`\u200byes ${FIX} evidence=none: fine`, "failed"],
+        [`yes ${FIX} evi\u200bdence=none: fine`, "failed"],
+        [`yes ${FIX} evidence=none: fi\u200bne`, "failed"],
+        [` yes ${FIX} evidence=none: fine`, "failed"],
         [undefined, "failed"],
       ] as const) {
         const subject = `check-${reason}`;

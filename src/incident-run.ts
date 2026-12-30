@@ -23,6 +23,7 @@ import { EXACT_GIT } from "./launchers";
 import { messageOf } from "./log";
 import { forgetWorktree } from "./made";
 import { soon } from "./proc-end";
+import { NO_LIST, processes } from "./processes";
 import type { RunOptions } from "./run";
 import type { RunPlace } from "./run-place";
 import { STOPPED } from "./stop";
@@ -67,6 +68,10 @@ export async function inOneStretch(
       left,
       deps: { ...o.deps, exec: inTime(o.deps.exec, left, late) },
       last: o.deps.exec,
+    }).catch((error): Outcome => {
+      // A command ended at the limit throws: that is the time's doing too.
+      if (left() <= 0) return failed(late);
+      throw error;
     }),
     left() + CLEAN_UP_MS,
     failed(late),
@@ -81,9 +86,10 @@ export async function inOneStretch(
 export function refusedAtOnce(summons: Summons, app: PairedApp, o: RunOptions): string | null {
   const refusal = incidentRefusal(o.config, app, summons);
   if (refusal || !incidentRole(summons)) return refusal;
-  return attemptsMade(o.paths.attempts, attemptKey(app, summons)) >= MOST_ATTEMPTS
-    ? outOfAttempts(summons)
-    : null;
+  if (attemptsMade(o.paths.attempts, attemptKey(app, summons)) >= MOST_ATTEMPTS) {
+    return outOfAttempts(summons);
+  }
+  return processes() ? null : NO_LIST;
 }
 
 /** Why a run may not start its agent after all: a stop, and for an incident the time, or consent taken back while it got ready. */

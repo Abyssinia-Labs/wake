@@ -37,7 +37,7 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
 
 - **A run that ignores its time limit or `wakectl stop` is ended for certain.** Wake asks first,
   and ten seconds later kills it with what it started, a command that outlived the agent too, so
-  it no longer holds one of your runs.
+  it no longer holds one of your runs. It never touches a program the run didn't start.
 - **Two `wakectl` commands at once no longer undo each other's change.** Each now changes its own
   entry in the settings as they are at that moment, `wakectl setup` too, which asks for minutes.
   Before, an approval you took away in one terminal could come back from another.

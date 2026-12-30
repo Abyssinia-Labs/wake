@@ -2,7 +2,9 @@
 // it started (run-groups.ts): asked first, so it can put things in order,
 // then killed. And never waited for longer than that: a child that keeps its
 // output open would otherwise hold the run, and its slot, for good.
-import { endGroup, GRACE_MS, goingOn, groupLives } from "./run-groups";
+import { Shareable } from "./errors";
+import { NO_LIST } from "./processes";
+import { type Child, endRun, forget, GRACE_MS, goingOn, lookNow } from "./run-groups";
 
 /** How long the output of a killed one may still take. */
 const LAST_MS = 2_000;
@@ -29,7 +31,7 @@ export async function soon<T, U>(work: Promise<T>, ms: number, otherwise: U): Pr
  * be left without an answer.
  */
 export async function finishWithin<T>(
-  proc: { readonly pid: number },
+  proc: Child & { readonly exited: Promise<unknown> },
   finished: Promise<T>,
   o: {
     timeoutMs: number;
@@ -37,11 +39,11 @@ export async function finishWithin<T>(
     graceMs?: number;
     /** An agent, which a listener that dies must not leave behind. */
     agent?: boolean;
-    /** What it left running when it ended by itself is ended too. */
+    /** What it left running when it ended by itself is ended too; it goes on only where that can be known. */
     leaveNothing?: boolean;
   },
 ): Promise<{ value: T | null; timedOut: boolean }> {
-  const over = goingOn(proc.pid, o.agent ?? false);
+  const run = goingOn(proc, o.agent ?? false);
   let timedOut = false;
   let leave: () => void = () => {};
   const left = new Promise<null>((resolve) => {
@@ -50,26 +52,38 @@ export async function finishWithin<T>(
   let ending: Promise<void> | undefined;
   const end = (): void => {
     ending ??= (async () => {
-      await endGroup(proc.pid, o.graceMs ?? GRACE_MS);
+      await endRun(run, o.graceMs ?? GRACE_MS);
       const done = finished.then(() => true);
       if (!(await soon(done, LAST_MS, false))) leave();
     })().catch(leave);
   };
+  // Its time and its stop come first: nothing after them that fails may leave it without.
   const timer = setTimeout(() => {
     timedOut = true;
     end();
   }, o.timeoutMs);
-  if (o.signal?.aborted) end();
   o.signal?.addEventListener("abort", end, { once: true });
   try {
+    if (o.signal?.aborted) end();
+    if (o.agent) {
+      const seen = lookNow();
+      if (!seen && o.leaveNothing) throw new Shareable(NO_LIST);
+      // Its children are nobody's once it is gone: those it had are written down by then.
+      proc.exited.then(lookNow, () => undefined);
+    }
     const value = await Promise.race([finished, left]);
-    if (o.leaveNothing && groupLives(proc.pid)) end();
+    if (o.leaveNothing) end();
     // The program itself may be gone long before the last thing it started.
     await ending;
     return { value, timedOut };
+  } catch (error) {
+    // Nobody waits for it any more, so it doesn't go on.
+    end();
+    await ending;
+    throw error;
   } finally {
     clearTimeout(timer);
     o.signal?.removeEventListener("abort", end);
-    over();
+    forget(run);
   }
 }

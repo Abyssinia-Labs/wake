@@ -107,6 +107,35 @@ describe("a fix", () => {
     expect(tagged.reason).toContain("isn't on a branch of origin");
   });
 
+  test("a ref that only names another doesn't count as origin's", async () => {
+    const tree = await git(exec, ["rev-parse", `${live}^{tree}`], clone);
+    const local = await git(exec, [...who, "commit-tree", tree, "-m", "own", "-p", live], clone);
+    await git(exec, ["push", "-q", "origin", `${live}:refs/heads/side`], clone);
+    await git(exec, ["update-ref", "refs/heads/mine", local], clone);
+    // Origin has the branch, so the fetch neither prunes this nor writes over it.
+    const ref = "refs/wake/origin/heads/side";
+    await git(exec, ["symbolic-ref", ref, "refs/heads/mine"], clone);
+    try {
+      const outcome = await start(fix("inc-4c", local), "claude", never);
+      expect(outcome.reason).toContain("isn't on a branch of origin");
+      expect(await git(exec, ["symbolic-ref", ref], clone)).toBe("refs/heads/mine");
+    } finally {
+      await git(exec, ["symbolic-ref", "--delete", ref], clone);
+    }
+  });
+
+  test("doesn't start where Wake can't list processes, and no attempt is counted", async () => {
+    const path = process.env.PATH;
+    process.env.PATH = join(dir, "no-programs");
+    try {
+      const outcome = await start(fix("inc-4d", live), "claude", never);
+      expect(outcome.reason).toContain("list this machine's processes (ps)");
+    } finally {
+      process.env.PATH = path;
+    }
+    expect(await there(paths.attempts)).toBe(false);
+  });
+
   test("runs none of the person's filters on it, and fetches no submodule", async () => {
     await git(exec, ["checkout", "-q", "--detach", live], clone);
     await commit(clone, ".gitattributes", "*.txt filter=evil\n");
@@ -271,8 +300,10 @@ describe("a fix", () => {
           exec: async (cmd, options) => {
             limits.push(options?.timeoutMs);
             expect(options?.env?.GIT_NO_REPLACE_OBJECTS).toBe("1");
-            if (cmd.includes("fetch")) await Bun.sleep(1_300);
-            return await exec(cmd, options);
+            if (!cmd.includes("fetch")) return await exec(cmd, options);
+            // Its own command is what the time ends.
+            await Bun.sleep(1_300);
+            return await exec(cmd, { ...options, timeoutMs: 1 });
           },
         },
       });

@@ -1,38 +1,161 @@
-// Where a push goes, asked at the time of the push. The clone's `origin`
-// says one thing and git may do another (`pushurl`, `insteadOf`), and what
-// the clone remembers as the default branch may be months old. Both have to
-// be what the summons named before the person's sign-in is used (the PR 80
-// review, item 1).
-import { cleanGit } from "./clean-git";
+// Where a push goes, and the push. The clone's `origin` says one thing and
+// git may do another (`pushurl`, `insteadOf`), and any of it can change
+// between a look and a push. So Wake reads the settings once, checks they
+// are the ones the run began with, and from then on git runs in a folder of
+// Wake's own with that copy: the address is worked out from it, checked, and
+// pushed to as an address, with no remote and no rewrite left that could
+// lead it elsewhere (the PR 80 reviews).
+import { copyFile } from "node:fs/promises";
+import { join } from "node:path";
+import { cleanEnv, cleanGit, type GitAt, type Spawned, spawn } from "./clean-git";
 import { isBranch } from "./contract";
-import type { FenceRecord } from "./run-fence";
-import { Refused } from "./run-tools";
+import { bareGit } from "./finish/private-git";
+import { type FenceRecord, settingsHeld } from "./run-fence";
+import { Refused, SAFE_GIT } from "./run-tools";
 
-/** `owner/name` of a URL on GitHub itself, whole: not one that only mentions it (repos.ts is looser). */
+/**
+ * `owner/name` of an address on GitHub itself, in the forms git sends there
+ * and no other: `git@github.com/owner/name`, with no colon, is a folder on
+ * this machine to git.
+ */
 export function githubRepo(url: string): string | null {
   const match = url.match(
-    /^(?:https:\/\/(?:[^/@\s]+@)?github\.com\/|(?:ssh:\/\/)?git@github\.com[:/]|ssh:\/\/git@(?:github\.com:22|ssh\.github\.com:443)\/)([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/i,
+    /^(?:https:\/\/(?:[^/@\s]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com(?::22)?\/|ssh:\/\/git@ssh\.github\.com:443\/)([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/,
   );
   return match ? `${match[1]}/${match[2]}`.toLowerCase() : null;
 }
 
-/** The remote's default branch now, once origin is the run's repository and nothing else; or Refused. */
-export async function destination(r: FenceRecord): Promise<string> {
-  for (const which of [["--push"], []]) {
-    // As git will use them, every rewrite applied.
-    const urls = (await cleanGit(r, ["remote", "get-url", ...which, "--all", "origin"])) ?? "";
-    const all = urls.split("\n");
-    if (all.length !== 1 || githubRepo(all[0] ?? "") !== r.repo.toLowerCase()) {
+type Setting = { key: string; value: string | null };
+
+function settingsOf(listed: string): Setting[] {
+  return listed
+    .split("\0")
+    .filter((entry) => entry !== "")
+    .map((entry) => {
+      const at = entry.indexOf("\n");
+      return at < 0
+        ? { key: entry, value: null }
+        : { key: entry.slice(0, at), value: entry.slice(at + 1) };
+    });
+}
+
+/** Settings as a git config file. */
+function configText(settings: readonly Setting[]): string {
+  const quoted = (text: string): string =>
+    `"${text.replace(/[\\"]/g, "\\$&").replaceAll("\n", "\\n").replaceAll("\t", "\\t")}"`;
+  return settings
+    .map(({ key, value }) => {
+      const [first, last] = [key.indexOf("."), key.lastIndexOf(".")];
+      const name = key.slice(first + 1, last).replace(/[\\"]/g, "\\$&");
+      const section = first === last ? key.slice(0, first) : `${key.slice(0, first)} "${name}"`;
+      return `[${section}]\n\t${key.slice(last + 1)}${value === null ? "" : ` = ${quoted(value)}`}\n`;
+    })
+    .join("");
+}
+
+/** What a copy leaves out: files already read into the listing, and what says how the clone itself is laid out. */
+const LAYOUT = /^(include|includeif|extensions)\.|^core\.(bare|worktree|repositoryformatversion)$/i;
+/** And what gives an address another meaning, once it is known. */
+const LEADS = /^(url|remote|branch)\./i;
+
+export type Destination = {
+  /** GitHub's default branch, as it was when Wake asked. */
+  defaultBranch: string;
+  /** Pushes one commit to the run's branch, if it is still as Wake found it; `starting` just before it goes. */
+  push: (commit: string, starting?: () => void) => Promise<void>;
+  remove: () => Promise<void>;
+};
+
+/** The run's repository on GitHub, once origin is that and the run's branch may be pushed; or Refused. */
+export async function openDestination(
+  r: FenceRecord & Pick<GitAt, "signal">,
+  wakeDir: string,
+): Promise<Destination> {
+  const settings = settingsOf((await cleanGit(r, ["config", "--null", "--list"])) ?? "");
+  // After the copy, so what was copied is what the run began with.
+  const held = await settingsHeld(r);
+  if (held) throw new Refused(held);
+  const { gitDir, remove } = await bareGit(r, wakeDir, "push-");
+  try {
+    return await open(r, settings, gitDir, remove);
+  } catch (error) {
+    await remove();
+    throw error;
+  }
+}
+
+async function open(
+  r: FenceRecord & Pick<GitAt, "signal">,
+  settings: readonly Setting[],
+  gitDir: string,
+  remove: () => Promise<void>,
+): Promise<Destination> {
+  const config = join(gitDir, "config");
+  const layout = await Bun.file(config).text();
+  const kept = settings.filter((one) => !LAYOUT.test(one.key));
+  // A shallow clone's history ends where this file says.
+  await copyFile(join(r.commonDir, "shallow"), join(gitDir, "shallow")).catch(() => {});
+  const env = {
+    ...cleanEnv(r),
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_DIR: gitDir,
+    GIT_OBJECT_DIRECTORY: join(r.commonDir, "objects"),
+  };
+  const git = async (args: string[]): Promise<Spawned> => {
+    const done = await spawn([r.git, ...SAFE_GIT, ...args], { cwd: gitDir, env, signal: r.signal });
+    if (done.code === 0) return done;
+    // The cause comes first: git ends with advice.
+    const why = done.stderr.trim().split("\n").slice(0, 4).join(" ");
+    throw new Error(`git ${args[0]} failed: ${why || done.code}`);
+  };
+
+  await Bun.write(config, layout + configText(kept));
+  let url = "";
+  for (const which of [[], ["--push"]]) {
+    // As git would use them, every rewrite applied; the last is where a push goes.
+    const said = await git(["remote", "get-url", ...which, "--all", "origin"]);
+    url = said.stdout.toString("utf8").trim();
+    if (githubRepo(url) !== r.repo.toLowerCase()) {
       throw new Refused(
-        `the clone's origin ${which.length ? "pushes" : "leads"} somewhere other than ${r.repo}`,
+        `the clone's origin ${which.length ? "pushes" : "leads"} somewhere other than ${r.repo} on GitHub`,
       );
     }
   }
-  const said = (await cleanGit(r, ["ls-remote", "--symref", "origin", "HEAD"])) ?? "";
-  const branch = said.match(/^ref: refs\/heads\/(\S+)\tHEAD$/m)?.[1];
-  if (!isBranch(branch)) throw new Refused("origin doesn't say which branch is its default");
-  if (branch.toLowerCase() === r.branch.toLowerCase()) {
+  await Bun.write(config, layout + configText(kept.filter((one) => !LEADS.test(one.key))));
+
+  const ref = `refs/heads/${r.branch}`;
+  const refs = (await git(["ls-remote", "--symref", url, "HEAD", ref])).stdout.toString("utf8");
+  const defaultBranch = refs.match(/^ref: refs\/heads\/(\S+)\tHEAD$/m)?.[1];
+  if (!isBranch(defaultBranch)) throw new Refused("GitHub doesn't say which branch is its default");
+  // A Mac keeps `Main` and `main` in one file.
+  if (defaultBranch.toLowerCase() === r.branch.toLowerCase()) {
     throw new Refused(`${r.branch} is the default branch; a run never pushes it`);
   }
-  return branch;
+  const row = refs.split("\n").find((line) => line.endsWith(`\t${ref}`));
+  const there = row?.split("\t")[0] ?? "";
+
+  const push: Destination["push"] = async (commit, starting) => {
+    if (there === commit) return;
+    const mine = `refs/remotes/origin/${r.branch}`;
+    const known = (await cleanGit(r, ["rev-parse", "-q", "--verify", mine])) ?? "";
+    if (known !== there) {
+      const what = there ? "was changed" : "was deleted";
+      throw new Refused(`${r.branch} ${what} on GitHub since Wake last fetched it`);
+    }
+    if (there && (await cleanGit(r, ["merge-base", "--is-ancestor", there, commit])) === null) {
+      throw new Refused(`${r.branch} on GitHub has commits this one doesn't build on`);
+    }
+    r.signal?.throwIfAborted();
+    starting?.();
+    // The lease says what the branch must still be on GitHub: `there`, which
+    // the commit builds on, or nothing. It lets nothing be overwritten; it
+    // keeps a branch deleted a moment ago from coming back.
+    // No tags, submodules or signing, whatever the settings say.
+    const only = ["--no-recurse-submodules", "--no-follow-tags", "--no-signed"];
+    await git(["push", ...only, `--force-with-lease=${ref}:${there}`, url, `${commit}:${ref}`]);
+    // By address, git doesn't note this itself. The next fetch does, should it fail here.
+    await cleanGit({ ...r, signal: undefined }, ["update-ref", mine, commit]).catch(() => {});
+  };
+  return { defaultBranch, push, remove };
 }

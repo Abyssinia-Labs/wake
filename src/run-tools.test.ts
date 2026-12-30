@@ -9,7 +9,7 @@ import { bodyFromFile, fenceHere } from "./commands/run-tools";
 import { exec, git } from "./exec";
 import { findFence, settingsHeld } from "./run-fence";
 import { realGuard } from "./run-guard";
-import { fetchArgs, pushArgs, Refused } from "./run-tools";
+import { fetchArgs } from "./run-tools";
 import { prepareWorktree } from "./worktree";
 
 let dir = "";
@@ -74,28 +74,8 @@ describe("the run's record", () => {
 });
 
 describe("wakectl push and fetch", () => {
-  test("push the run's branch with the repository's hooks off", async () => {
+  test("fetch takes no arguments to carry a command", async () => {
     const r = await fenceHere(fences, cwd);
-    await Bun.write(join(cwd, "b.txt"), "b\n");
-    await git(exec, ["add", "b.txt"], cwd);
-    await git(exec, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "b"], cwd);
-    const args = pushArgs(r);
-    expect(args).toContain("core.hooksPath=/dev/null");
-    const pushed = await exec(args, { cwd });
-    expect(pushed.code).toBe(0);
-    expect(await Bun.file(join(dir, "hook-ran")).exists()).toBe(false);
-    expect(await git(exec, ["rev-parse", "--verify", "refs/heads/gat-9-x"], origin)).not.toBe("");
-    // A second push still finds the git settings as they were before the run.
-    await Bun.write(join(cwd, "c.txt"), "c\n");
-    await git(exec, ["add", "c.txt"], cwd);
-    await git(exec, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c"], cwd);
-    expect(await settingsHeld(r)).toBeNull();
-    expect((await exec(pushArgs(r), { cwd })).code).toBe(0);
-  });
-
-  test("never the default branch, and fetch takes no arguments to carry a command", async () => {
-    const r = await fenceHere(fences, cwd);
-    expect(() => pushArgs({ ...r, branch: "MAIN" })).toThrow(Refused);
     expect(fetchArgs(r).some((arg) => arg.includes("upload-pack"))).toBe(false);
   });
 
@@ -120,7 +100,7 @@ describe("wakectl push and fetch", () => {
     });
     expect(env.GIT_SSH_COMMAND).toBeUndefined();
     expect(env.GH_REPO).toBeUndefined();
-    expect(env.XDG_CONFIG_HOME).toBeUndefined();
+    expect(env.XDG_CONFIG_HOME).toBe(r.xdg);
     expect(env.PATH).toBe(r.path);
     // The PR 68 review (item 1): HOME is the account's, never the run's.
     expect(env.HOME).toBe(userInfo().homedir);

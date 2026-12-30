@@ -14,6 +14,7 @@ import { messageOf } from "./log";
 import { forgetWorktree, madeWorktrees } from "./made";
 import { findFence } from "./run-fence";
 import { cloneOf, type GitDirs, gitDirsOf, pointersHold } from "./worktree-pointers";
+import { hasChanges, removeWorktree } from "./worktree-remove";
 
 /** A merged branch's worktree goes a day after its last run; a pushed one, a week. */
 export const MERGED_HOURS = 24;
@@ -135,7 +136,7 @@ async function judge(
   why: string;
   branch?: string;
   repo?: string;
-  commonDir?: string;
+  dirs?: GitDirs;
   force?: boolean;
 }> {
   if (inUse.has(path)) return { remove: false, why: "a run is in it" };
@@ -157,7 +158,7 @@ async function judge(
     path,
     ...args,
   ];
-  if ((await git(run, inTree(["status", "--porcelain"]), path)) !== "") {
+  if (await hasChanges(dirs, path)) {
     return { remove: false, why: "it has uncommitted changes" };
   }
   const branch = await git(run, inTree(["rev-parse", "--abbrev-ref", "HEAD"]), path);
@@ -200,7 +201,7 @@ async function judge(
       why: "its branch is merged",
       branch,
       repo,
-      commonDir: dirs.commonDir,
+      dirs,
       force: landed === "pull",
     };
   }
@@ -215,7 +216,7 @@ async function judge(
     why: `pushed, and untouched for ${idleDays} days`,
     branch,
     repo,
-    commonDir: dirs.commonDir,
+    dirs,
   };
 }
 
@@ -240,14 +241,14 @@ export async function tidyWorktrees(
     }
     try {
       const verdict = await judge(path, o.history, o.inUse, deps, fetched, o.idleDays ?? IDLE_DAYS);
-      if (!verdict.remove || !verdict.repo || !verdict.commonDir) {
+      if (!verdict.remove || !verdict.repo || !verdict.dirs) {
         if (!/^(a run is in it|used in the last week|merged, and)/.test(verdict.why)) {
           tidied.kept.push({ path, why: verdict.why });
         }
         continue;
       }
-      const inClone = [...SAFE, "--git-dir", verdict.commonDir];
-      await git(deps.exec, [...inClone, "worktree", "remove", path], verdict.repo);
+      const inClone = [...SAFE, "--git-dir", verdict.dirs.commonDir];
+      await removeWorktree(verdict.dirs, path);
       await forgetWorktree(o.paths.made, path);
       await untrustCodexFolder(path);
       // A squash-merged branch is in its pull request, not in an ancestor: -D, as GitHub has it.

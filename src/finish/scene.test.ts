@@ -3,10 +3,11 @@ import { afterAll, expect } from "bun:test";
 import { chmod, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { push } from "../commands/run-tools";
 import { exec, git } from "../exec";
 import { realGuard } from "../run-guard";
 import { prepareWorktree } from "../worktree";
-import { finishCodexRun } from "./finish";
+import { type Finished, finishCodexRun } from "./finish";
 import { MESSAGE_FILE } from "./message";
 
 const made: string[] = [];
@@ -107,7 +108,16 @@ export async function scene(
     record,
     write: (path: string, text: string) => Bun.write(join(cwd, path), text),
     say: (text = "Add a thing\n\nBecause.\n") => writeFile(join(cwd, MESSAGE_FILE), text),
-    finish: (ok = true) => finishCodexRun(fences, cwd, { ok, name: "amber-heron" }),
+    finish: (ok = true, signal?: AbortSignal) =>
+      finishCodexRun(fences, cwd, { ok, name: "amber-heron", ...(signal ? { signal } : {}) }),
+    push: () => push(fences, cwd),
+    /** What somebody does at the moment git connects to ask (`upload`) or to push (`receive`). */
+    during: async (verb: "upload" | "receive", script: string): Promise<void> => {
+      const [first, ...rest] = (await Bun.file(ssh).text()).split("\n");
+      const clean = "for v in $(env | sed -n 's/^\\(GIT_[A-Z_]*\\)=.*/\\1/p'); do unset $v; done";
+      const then = `case "$2" in *${verb}-pack*) (${clean}; ${script}) >&2;; esac`;
+      await writeFile(ssh, [first, then, ...rest].join("\n"));
+    },
     ran: async () => (await Bun.file(ran).exists()) && (await Bun.file(ran).text()),
     pushed: async () =>
       (await exec(["git", "log", "-1", "--format=%B", `refs/heads/${BRANCH}`], { cwd: origin }))
@@ -119,11 +129,36 @@ export async function scene(
 }
 export type Scene = Awaited<ReturnType<typeof scene>>;
 
+export const refs = (repo: string): Promise<string> =>
+  git(exec, ["for-each-ref", "--format=%(refname)"], repo);
+
+/** A file changed and a message left, as a run that has something to commit ends. */
+export async function changed(s: Scene, file = "a.txt"): Promise<Scene> {
+  await s.write(file, `${file}\n`);
+  await s.say();
+  return s;
+}
+
+/** Committed here, not pushed or opened, and the reason says which commit and why. */
+export async function undelivered(s: Scene, why: string): Promise<Finished> {
+  const before = await s.pushed();
+  const done = await s.finish();
+  const commit = await git(exec, ["rev-parse", BRANCH], s.clone);
+  expect(done.failed).toStartWith(
+    `Wake committed ${commit.slice(0, 10)} on ${BRANCH} in the run's worktree but didn't push it: `,
+  );
+  expect(done.failed).toContain(why);
+  expect(done.lines.join("\n")).toContain(`${commit} is in `);
+  expect(await s.pushed()).toBe(before);
+  expect(await s.opened()).toBe(false);
+  return done;
+}
+
 /** Nothing was committed, pushed, opened or run, and the reason says why. */
 export async function refused(s: Scene, why: string): Promise<void> {
   const done = await s.finish();
   expect(done.failed).toContain(why);
-  expect(done.failed).toContain("They are in its worktree");
+  expect(done.failed).toContain("uncommitted in the run's worktree");
   expect(await git(exec, ["rev-list", "--count", `origin/main..${BRANCH}`], s.clone)).toBe("0");
   expect(await s.pushed()).toBe("");
   expect(await s.opened()).toBe(false);

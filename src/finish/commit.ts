@@ -2,15 +2,14 @@
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { cleanGit } from "../clean-git";
-import type { FenceRecord } from "../run-fence";
 import { Refused } from "../run-tools";
 import { checkContents, checkLinks, checkPaths, LINK } from "./check";
 import { commitText, type Message } from "./message";
-import { type PrivateGit, withIndex } from "./private-git";
+import { type PrivateGit, type Run, withIndex } from "./private-git";
 import { changesBetween, contentsOf, linksOf, noFilters, stage } from "./stage";
 
 /** The commit the branch is at, once the worktree is on that branch and in the middle of nothing. */
-export async function tip(r: FenceRecord): Promise<string> {
+async function tip(r: Run): Promise<string> {
   if (r.branch.toLowerCase() === r.defaultBranch.toLowerCase()) {
     throw new Refused(`${r.branch} is the default branch`);
   }
@@ -34,18 +33,16 @@ export async function tip(r: FenceRecord): Promise<string> {
 
 /**
  * Refuses to build on what Wake didn't check: a commit that is on no branch
- * of origin, but for Wake's own undelivered one, and anything staged. Codex
- * can do neither, so both are somebody's work (the PR 80 review, items 2 and 5).
+ * of origin, and anything staged. Codex can do neither, so both are
+ * somebody's work, or a commit Wake couldn't push for an earlier run: that
+ * one was a person's to deliver, and still is (the PR 80 reviews).
  */
-async function onlyTheRuns(
-  r: FenceRecord,
-  p: PrivateGit,
-  head: string,
-  checked: string | undefined,
-): Promise<void> {
-  if (head !== checked) {
-    const own = await cleanGit(r, ["rev-list", "--count", head, "--not", "--remotes=origin"]);
-    if (own !== "0") throw new Refused(`${r.branch} has commits Wake didn't make and origin lacks`);
+async function onlyTheRuns(r: Run, p: PrivateGit, head: string): Promise<void> {
+  const own = await cleanGit(r, ["rev-list", "--count", head, "--not", "--remotes=origin"]);
+  if (own !== "0") {
+    throw new Refused(
+      `${r.branch} has commits GitHub lacks, which Wake won't publish by itself; push them or take them off the branch first`,
+    );
   }
   const staged = await p.git(["diff-index", "--cached", "--ita-visible-in-index", "--raw", head]);
   if (staged.length > 0) {
@@ -65,13 +62,12 @@ function author({ person: { name, email } }: PrivateGit): Record<string, string>
 
 /** The commit made and its files, or null when the run changed none; Refused, with every reason, otherwise. */
 export async function commitRun(
-  r: FenceRecord,
+  r: Run,
   p: PrivateGit,
   m: Message,
-  checked: string | undefined,
 ): Promise<{ commit: string; files: number } | null> {
   const head = await tip(r);
-  await onlyTheRuns(r, p, head, checked);
+  await onlyTheRuns(r, p, head);
   const tree = await stage(r, p);
   const changes = await changesBetween(p, head, tree);
   if (changes.length === 0) return null;
@@ -94,8 +90,15 @@ export async function commitRun(
   });
   const commit = made.toString("utf8").trim();
   await withIndex(r, p, async () => {
+    r.signal?.throwIfAborted();
     // Only from the commit it was checked against: never over someone else's.
-    const moved = await cleanGit(r, ["update-ref", `refs/heads/${r.branch}`, commit, head]);
+    // Not cut off by a stop: the branch and the index move together.
+    const moved = await cleanGit({ ...r, signal: undefined }, [
+      "update-ref",
+      `refs/heads/${r.branch}`,
+      commit,
+      head,
+    ]);
     if (moved === null) throw new Error(`git update-ref couldn't move ${r.branch}`);
   });
   return { commit, files: changes.length };

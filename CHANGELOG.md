@@ -18,20 +18,28 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
   `.gitattributes`, submodules, git folders, links that leave the worktree, files that need a git
   filter (Git LFS), and anything that looks like a secret. The app shows the reason, and the
   changes stay in the worktree.
-- **Work Wake couldn't deliver isn't lost.** When a push or pull request fails, the run says so,
-  and the branch's next successful run delivers the commit.
+- **Work Wake couldn't deliver isn't lost.** When a push or pull request fails, the run fails and
+  names the commit, its branch and why. The commit stays there for you to push; no later run
+  publishes it.
+- **A Codex run you stop publishes nothing more.** `wakectl stop` also ends the commit, push or
+  pull request Wake is at, and the app hears what had already gone out.
 
 ### Changed
 
 - **A run pushes only to the repository it was summoned for.** `wakectl push` now refuses when
   your clone's git settings send a push elsewhere, such as a `pushurl` to your fork, and asks
-  GitHub which branch is the default at the time of the push. A failed Codex run no longer pushes
-  commits that were already on its branch.
+  GitHub which branch is the default at the time of the push. It also refuses when the run's branch
+  was deleted or changed on GitHub since the last fetch. A failed Codex run no longer pushes commits
+  that were already on its branch.
 
 ### Fixed
 
 - **Codex runs start again with Codex's own installer.** It links its command through a second
   link that a run wasn't allowed to read, so Codex's sandbox stopped before the run began.
+- **Clones that reach GitHub's SSH over port 443 are found.** A summons now matches an origin such
+  as `ssh://git@ssh.github.com:443/owner/name.git`.
+- **`$XDG_CONFIG_HOME` counts for a run's push and `wakectl gh`.** With your git or gh settings kept
+  there, Wake's own git and gh didn't find them.
 
 ### Security
 
@@ -39,6 +47,8 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
   the sandbox, with the settings of whatever repository the run had put in that folder.
 - **Settings in files your git config includes count too.** Wake refuses to push or fetch when one
   of them changed during the run, and a push never takes tags along.
+- **Tidying a worktree no longer runs git filters.** A run could name one of your filters in
+  `.gitattributes`, and `git status` ran it, outside the sandbox, when Wake checked for changes.
 
 ## 0.7.2 — 2026-12-14
 

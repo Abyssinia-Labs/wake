@@ -2,13 +2,14 @@
 // words are the agent's, so they are only ever text: read from one plain
 // file, passed on stdin or as one checked argument, bounded, with nothing
 // hidden in them and nobody notified by them.
-import { lstat, unlink } from "node:fs/promises";
+import { lstat, readdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import { cleanGit } from "../clean-git";
 import { bodyFromFile } from "../commands/run-tools";
 import { plainText } from "../contract";
 import type { FenceRecord } from "../run-fence";
 import { Refused } from "../run-tools";
+import { folded } from "./check";
+import type { PrivateGit } from "./private-git";
 import { secretsIn } from "./secrets";
 
 /** Where the run writes it: the worktree's top folder, the one place it can write in headless and herdr alike. */
@@ -66,16 +67,38 @@ export function pullText(m: Message, run: string): string {
   return `${[m.body || m.title, by].join("\n\n")}\n`;
 }
 
-async function kindOf(cwd: string): Promise<"none" | "file" | "other"> {
-  const found = await lstat(join(cwd, MESSAGE_FILE)).catch(() => null);
-  return !found ? "none" : found.isFile() ? "file" : "other";
+/**
+ * The names in the worktree's top folder that are the message file's. On a
+ * Mac's disk `Wake-Commit.md` opens by that name too, and it is somebody's
+ * (the second PR 80 review, item 4).
+ */
+async function namesOf(cwd: string): Promise<string[]> {
+  return (await readdir(cwd)).filter((one) => folded(one) === MESSAGE_FILE).sort();
+}
+
+/**
+ * What of that name is in the worktree, and when it was written; "" when
+ * nothing is. Taken before the run too, so Wake can tell the run's message
+ * from an older one or a person's without deleting either.
+ */
+export async function messageStamp(cwd: string): Promise<string> {
+  const all = (await namesOf(cwd)).map(async (name) => {
+    const { ino, size, mtimeMs } = await lstat(join(cwd, name));
+    return [name, ino, size, mtimeMs].join(":");
+  });
+  return (await Promise.all(all)).join("/");
 }
 
 /** What the run asked Wake to commit with; null when it left no message. */
 export async function messageOfRun(r: FenceRecord): Promise<Message | null> {
-  const kind = await kindOf(r.cwd);
-  if (kind === "none") return null;
-  if (kind === "other") throw new Refused(`${MESSAGE_FILE} isn't a plain file`);
+  // None, or one that was there before the run and is as it was.
+  if ((await messageStamp(r.cwd)) === (r.message ?? "")) return null;
+  const names = await namesOf(r.cwd);
+  if (names.length === 0) return null;
+  const found = await lstat(join(r.cwd, MESSAGE_FILE)).catch(() => null);
+  if (names.join() !== MESSAGE_FILE || !found?.isFile()) {
+    throw new Refused(`${MESSAGE_FILE} isn't a plain file of just that name`);
+  }
   const text = await bodyFromFile(r, MESSAGE_FILE);
   const message = readMessage(text);
   // Both as it was written and as it goes out: cleaning it can put a split token back together.
@@ -85,19 +108,15 @@ export async function messageOfRun(r: FenceRecord): Promise<Message | null> {
   return message;
 }
 
-/**
- * Takes the message out of the worktree, before a run so an old one is never
- * committed with, and once Wake has it. Only a plain file, and not one the
- * repository itself has: a folder or a link of that name is a person's.
- */
+/** Refuses when the repository has a file of that name itself, however it is spelled. */
+export async function notTheRepositorys(p: PrivateGit): Promise<void> {
+  const tracked = (await p.git(["ls-files", "-z"])).toString("utf8").split("\0");
+  if (tracked.some((one) => folded(one) === MESSAGE_FILE)) {
+    throw new Refused(`the repository has a ${MESSAGE_FILE} of its own`);
+  }
+}
+
+/** Takes the run's own message out of the worktree, once Wake has used it. */
 export async function clearMessage(r: FenceRecord): Promise<void> {
-  if ((await kindOf(r.cwd)) !== "file") return;
-  // Relative to git's own start, so by its whole name in the index.
-  const tracked = await cleanGit(r, [
-    "ls-files",
-    "--cached",
-    "--",
-    `:(top,literal)${MESSAGE_FILE}`,
-  ]);
-  if (tracked === "") await unlink(join(r.cwd, MESSAGE_FILE));
+  if ((await namesOf(r.cwd)).join() === MESSAGE_FILE) await unlink(join(r.cwd, MESSAGE_FILE));
 }

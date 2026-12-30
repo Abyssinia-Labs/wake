@@ -4,11 +4,12 @@
 // Wake fenced, and refuse when the run changed the git settings a push obeys.
 import { constants, fstatSync } from "node:fs";
 import { open } from "node:fs/promises";
-import { join } from "node:path";
-import { cleanEnv } from "../clean-git";
-import { destination } from "../destination";
+import { dirname, join } from "node:path";
+import { cleanEnv, cleanGit } from "../clean-git";
+import { openDestination } from "../destination";
+import { say } from "../log";
 import { type FenceRecord, fenceDir, findFence, settingsHeld } from "../run-fence";
-import { fetchArgs, ghCall, pushArgs, Refused } from "../run-tools";
+import { fetchArgs, ghCall, Refused } from "../run-tools";
 
 const MAX_BODY = 64 * 1024;
 
@@ -116,11 +117,18 @@ async function unchanged(r: FenceRecord): Promise<void> {
   if (held) throw new Refused(`Wake won't push or fetch with your sign-in: ${held}`);
 }
 
-export async function push(): Promise<void> {
-  const r = await fenceHere();
+export async function push(dir: string = fenceDir(), from?: string): Promise<void> {
+  const r = await fenceHere(dir, from);
   await unchanged(r);
-  await destination(r);
-  await run(pushArgs(r), r, { cwd: r.cwd });
+  const commit = await cleanGit(r, ["rev-parse", "-q", "--verify", `refs/heads/${r.branch}`]);
+  if (!commit) throw new Refused(`${r.branch} has no commit to push.`);
+  const to = await openDestination(r, dirname(dir));
+  try {
+    await to.push(commit);
+  } finally {
+    await to.remove();
+  }
+  say(`Pushed ${r.branch} to ${r.repo}.`);
 }
 
 export async function fetch(): Promise<void> {

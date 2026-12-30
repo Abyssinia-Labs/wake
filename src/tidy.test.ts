@@ -2,7 +2,7 @@
 // finished with goes, with its branch; what holds work, or may still be
 // followed up, stays. GitHub's answer on squash-merged pull requests is faked.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Paths } from "./config";
@@ -110,6 +110,15 @@ beforeAll(async () => {
   await git(exec, ["config", "filter.x.clean", `touch ${join(home, "pwned")}`], fake);
   await writeFile(join(repointed, ".gitattributes"), "* filter=x\n");
   await writeFile(join(repointed, ".git"), "gitdir: ./fake\n");
+  // The second PR 80 review, item 5: a filter the person has, for files as
+  // new to git as a refused change's, in a worktree that stays and one that goes.
+  await git(exec, ["config", "filter.lfs.clean", `touch ${join(home, "filtered")}; cat`], clone);
+  await git(exec, ["config", "filter.lfs.required", "true"], clone);
+  await writeFile(join(clone, ".git", "info", "attributes"), "*.txt filter=lfs\n");
+  for (const branch of ["dirty", "merged"]) {
+    const file = join(home, "worktrees", branch, `${branch}.txt`);
+    await utimes(file, new Date(), new Date(now - 60_000));
+  }
 });
 
 const calls: { cmd: string[]; cwd?: string }[] = [];
@@ -151,6 +160,12 @@ test("finished worktrees go with their branches; ones holding work, or too recen
     ].sort(),
   );
   expect(await Bun.file(join(home, "pwned")).exists()).toBe(false);
+  expect(await Bun.file(join(home, "filtered")).exists()).toBe(false);
+  // Plain git would have run it.
+  const file = join(at("dirty"), "dirty.txt");
+  await utimes(file, new Date(), new Date(now - 90_000));
+  await git(exec, ["status", "--porcelain"], at("dirty"));
+  expect(await Bun.file(join(home, "filtered")).exists()).toBe(true);
   // The PR 68 review, round 3: every git call names the folders the clone
   // vouched for, so a .git swapped after the check is never followed; gh
   // runs in the clone, never a worktree.

@@ -4,16 +4,26 @@
 // request. The message is the run's word that there is something to commit:
 // without one, what is in the worktree stays there, since it may be an
 // earlier run's or the person's own. A run that failed publishes nothing.
+//
+// What fails after the commit stays failed: the commit is on its branch in
+// the worktree, a person takes it from there, and no later run publishes it.
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
-import { destination } from "../destination";
+import { type Destination, openDestination } from "../destination";
 import { messageOf } from "../log";
-import { type FenceRecord, findFence, settingsHeld } from "../run-fence";
+import { findFence, settingsHeld } from "../run-fence";
 import { Refused } from "../run-tools";
-import { commitRun, tip } from "./commit";
-import { delivered, keep, openPull, push, type Undelivered, undelivered } from "./deliver";
-import { clearMessage, MESSAGE_FILE, messageOfRun, quiet } from "./message";
-import { openPrivateGit } from "./private-git";
+import { commitRun } from "./commit";
+import { openPull } from "./deliver";
+import {
+  clearMessage,
+  MESSAGE_FILE,
+  type Message,
+  messageOfRun,
+  notTheRepositorys,
+  quiet,
+} from "./message";
+import { openPrivateGit, type Run } from "./private-git";
 import { withheld } from "./secrets";
 
 export type Finished = {
@@ -21,44 +31,39 @@ export type Finished = {
   lines: string[];
   /** Why the work isn't in a pull request, in words the app may show. */
   failed?: string;
+  /** How far Wake got, in such words, for a run that was stopped meanwhile. */
+  reached?: string;
 };
 
 /** The spec's limit on an outcome's reason. */
 const MAX_REASON = 300;
 
-/** The commit to deliver: this run's, or one an earlier delivery left; null when there is none. */
+/** The run's changes as a commit on its branch, with its message; null when there is nothing to commit. */
 async function commit(
-  r: FenceRecord,
+  r: Run,
   wakeDir: string,
   say: (line: string) => void,
-): Promise<Undelivered | null> {
+): Promise<{ commit: string; message: Message } | null> {
   const message = await messageOfRun(r);
-  const kept = await undelivered(r, wakeDir);
-  if (!message && !kept) {
-    say(`no ${MESSAGE_FILE}, so nothing committed`);
+  if (!message) {
+    say(`no ${MESSAGE_FILE} from this run, so nothing committed`);
     return null;
   }
   const held = await settingsHeld(r);
   if (held) throw new Refused(held);
-  // Only while it is the branch's tip: what came after it isn't Wake's.
-  const earlier = (await tip(r)) === kept?.commit ? kept : null;
-  if (!message) return earlier;
   await mkdir(wakeDir, { recursive: true, mode: 0o700 });
   const p = await openPrivateGit(r, wakeDir);
   try {
-    const own = (await p.git(["ls-files", "--", MESSAGE_FILE])).length > 0;
-    if (own) throw new Refused(`the repository has a ${MESSAGE_FILE} of its own`);
-    const made = await commitRun(r, p, message, earlier?.commit);
+    await notTheRepositorys(p);
+    const made = await commitRun(r, p, message);
     if (made) {
-      const work = { commit: made.commit, message };
-      await keep(r, wakeDir, work);
       say(`committed ${made.files} file${made.files === 1 ? "" : "s"} on ${r.branch}`);
-      await clearMessage(r);
-      return work;
+    } else {
+      say("nothing had changed, so nothing to commit");
     }
-    say("nothing had changed, so nothing to commit");
-    await clearMessage(r);
-    return earlier;
+    // One left behind is known before the next run, and isn't taken for that run's.
+    await clearMessage(r).catch(() => {});
+    return made && { commit: made.commit, message };
   } finally {
     await p.remove();
   }
@@ -67,53 +72,67 @@ async function commit(
 export async function finishCodexRun(
   fences: string,
   cwd: string,
-  o: { ok: boolean; name: string },
+  o: { ok: boolean; name: string; signal?: AbortSignal },
 ): Promise<Finished> {
-  const r = await findFence(fences, cwd);
-  if (!r) return { lines: [] };
+  const record = await findFence(fences, cwd);
+  if (!record) return { lines: [] };
   if (!o.ok) return { lines: ["the run failed, so Wake committed and pushed nothing"] };
+  const r: Run = { ...record, ...(o.signal ? { signal: o.signal } : {}) };
   const lines: string[] = [];
   const say = (line: string): void => void lines.push(withheld(line));
-  const failed = (reason: string, why?: string): Finished => {
-    say(why ? `${reason} ${why}` : reason);
-    return { lines, failed: quiet(withheld(reason)).slice(0, MAX_REASON) };
+  let reached: string | undefined;
+  const ended = (failed?: string): Finished => ({
+    lines,
+    ...(failed ? { failed } : {}),
+    ...(reached ? { reached } : {}),
+  });
+  /** `reason` is for the app; an error's own words, which may name paths, are for the log. */
+  const failed = (reason: string, error: unknown): Finished => {
+    if (r.signal?.aborted) {
+      say(`stopped. ${reached ?? "Wake had committed nothing."}`);
+      return ended();
+    }
+    const why = error instanceof Refused ? error.message.replace(/\.$/, "") : null;
+    const text = `${reason}: ${why ?? "git or GitHub failed, and Wake's log has the error"}.`;
+    say(why === null ? `${text} ${messageOf(error)}` : text);
+    return ended(quiet(withheld(text)).slice(0, MAX_REASON));
   };
   const wakeDir = dirname(fences);
-  let work: Undelivered | null;
+
+  let work: { commit: string; message: Message } | null;
   try {
+    r.signal?.throwIfAborted();
     work = await commit(r, wakeDir, say);
   } catch (error) {
-    return error instanceof Refused
-      ? failed(
-          `Wake didn't commit Codex's changes: ${error.message.replace(/\.$/, "")}. They are in its worktree.`,
-        )
-      : failed("Wake couldn't commit Codex's changes; they are in its worktree.", messageOf(error));
+    return failed("Wake left Codex's changes uncommitted in the run's worktree", error);
   }
-  if (!work) return { lines };
-  const later = "Wake tries again after the branch's next successful run.";
-  let to: FenceRecord;
+  if (!work) return ended();
+
+  const made = `${work.commit.slice(0, 10)} on ${r.branch}`;
+  reached = `Wake had committed ${made} in the run's worktree, and pushed nothing.`;
+  let to: Destination | undefined;
   try {
-    to = { ...r, defaultBranch: await destination(r) };
-    await push(to, work.commit);
-    say(`pushed ${r.branch}`);
+    to = await openDestination(r, wakeDir);
+    await to.push(work.commit, () => {
+      reached = `Wake was pushing ${made}, which may be on GitHub.`;
+    });
   } catch (error) {
-    return error instanceof Refused
-      ? failed(
-          `Codex's work is committed on ${r.branch}, but Wake didn't push it: ${error.message.replace(/\.$/, "")}. ${later}`,
-        )
-      : failed(
-          `Codex's work is committed on ${r.branch}, but Wake couldn't push it. ${later}`,
-          messageOf(error),
-        );
+    say(`${work.commit} is in ${r.cwd}`);
+    return failed(`Wake committed ${made} in the run's worktree but didn't push it`, error);
+  } finally {
+    await to?.remove();
   }
+  say(`pushed ${r.branch}`);
+  reached = `Wake had pushed ${made}, and opened no pull request.`;
   try {
-    say(await openPull(to, { work, run: o.name, cwd: wakeDir }));
+    const creating = (): void => {
+      reached = `Wake had pushed ${made}, and its pull request may be open.`;
+    };
+    const run = { ...r, defaultBranch: to.defaultBranch };
+    say(await openPull(run, { ...work, run: o.name, cwd: wakeDir, creating }));
   } catch (error) {
-    return failed(
-      `Wake pushed ${r.branch} but couldn't open its pull request. ${later}`,
-      messageOf(error),
-    );
+    return failed(`Wake pushed ${made} but couldn't open its pull request`, error);
   }
-  await delivered(r, wakeDir);
-  return { lines };
+  reached = `Wake had pushed ${made}, and its pull request is open.`;
+  return ended();
 }

@@ -29,21 +29,7 @@ function gitBase(r: FenceRecord): string[] {
   return [r.git, ...SAFE_GIT, "--git-dir", r.gitDir, "--work-tree", r.cwd];
 }
 
-/** The push of one commit, or of the branch as it is, to the run's branch and nowhere else. */
-export function pushArgs(r: FenceRecord, commit?: string): string[] {
-  if (r.branch.toLowerCase() === r.defaultBranch.toLowerCase()) {
-    throw new Refused(`${r.branch} is the default branch; a run never pushes it.`);
-  }
-  const ref = `refs/heads/${r.branch}`;
-  // Not into submodules: git would run there with the settings of whatever
-  // repository the run put in the folder. Fetch the same.
-  // No --set-upstream: it writes the clone's config, which the next push
-  // would then find changed and refuse (run-fence.ts, configHash).
-  // No tags and no signing, whatever push.followTags and push.gpgSign say.
-  const only = ["--no-recurse-submodules", "--no-follow-tags", "--no-signed"];
-  return [...gitBase(r), "push", ...only, "origin", `${commit ?? ref}:${ref}`];
-}
-
+/** Not into submodules: git would run there with the settings of whatever the run put in the folder. */
 export function fetchArgs(r: FenceRecord): string[] {
   return [...gitBase(r), "fetch", "--no-recurse-submodules", "origin", "--prune", "--quiet"];
 }

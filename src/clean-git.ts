@@ -9,12 +9,18 @@ import { SAFE_GIT } from "./run-tools";
 
 /** Long enough for a big repository or a slow network; a hung command never holds a run's place. */
 const TIMEOUT_MS = 3 * 60_000;
+const GRACE_MS = 2_000;
 
 /** The environment a run tool's git or gh gets: none of the run's GIT_* or GH_* choices. */
 const UNCLEAN = /^(GIT_|GH_|GITHUB_|XDG_|BUN_|DYLD_|LD_|SSH_ASKPASS$|BROWSER$|PAGER$|HOME$)/;
 
+/** What a run's record says about running git; `signal` stops the child when the run is stopped. */
+export type GitAt = Pick<FenceRecord, "git" | "gitDir" | "commonDir" | "path" | "xdg"> & {
+  signal?: AbortSignal;
+};
+
 export function cleanEnv(
-  r: Pick<FenceRecord, "path">,
+  r: Pick<FenceRecord, "path" | "xdg">,
   env: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> {
   const out: Record<string, string> = {};
@@ -25,6 +31,8 @@ export function cleanEnv(
     out[key] = value;
   }
   out.HOME = userInfo().homedir;
+  // The listener's, so git and gh find the settings and ignore file the person keeps there.
+  if (r.xdg) out.XDG_CONFIG_HOME = r.xdg;
   out.PATH = r.path;
   out.GIT_TERMINAL_PROMPT = "0";
   out.GH_PROMPT_DISABLED = "1";
@@ -37,7 +45,7 @@ export type Spawned = { code: number; stdout: Buffer; stderr: string };
 /** A command with an environment of its own and, for text from an agent, its stdin. */
 export async function spawn(
   cmd: string[],
-  o: { cwd: string; env: Record<string, string>; stdin?: string },
+  o: { cwd: string; env: Record<string, string>; stdin?: string; signal?: AbortSignal | undefined },
 ): Promise<Spawned> {
   const proc = Bun.spawn(cmd, {
     cwd: o.cwd,
@@ -46,12 +54,17 @@ export async function spawn(
     stdout: "pipe",
     stderr: "pipe",
     timeout: TIMEOUT_MS,
+    ...(o.signal ? { signal: o.signal } : {}),
   });
-  const [stdout, stderr, code] = await Promise.all([
+  const said = Promise.all([
     new Response(proc.stdout).arrayBuffer(),
     new Response(proc.stderr).text(),
-    proc.exited,
   ]);
+  const code = await proc.exited;
+  // One that was stopped may leave a child of its own that holds its output open.
+  const [stdout, stderr] = await (code === 0
+    ? said
+    : Promise.race([said, Bun.sleep(GRACE_MS).then(() => [new ArrayBuffer(0), ""] as const)]));
   return { code, stdout: Buffer.from(stdout), stderr };
 }
 
@@ -60,13 +73,11 @@ export function lastLine(text: string): string {
 }
 
 /** Git in the worktree's real git folder, hooks off, started away from the worktree. */
-export async function cleanGit(
-  r: Pick<FenceRecord, "git" | "gitDir" | "commonDir" | "path">,
-  args: string[],
-): Promise<string | null> {
+export async function cleanGit(r: GitAt, args: string[]): Promise<string | null> {
   const done = await spawn([r.git, ...SAFE_GIT, "--git-dir", r.gitDir, ...args], {
     cwd: r.commonDir,
     env: cleanEnv(r),
+    signal: r.signal,
   });
   if (done.code === 1) return null;
   if (done.code !== 0) throw new Error(`git ${args[0]} failed: ${lastLine(done.stderr)}`);

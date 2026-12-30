@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, realpath } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { cleanGit } from "./clean-git";
+import { cleanGit, type GitAt } from "./clean-git";
 import { writeJson } from "./config";
 import { isBranch, isRepo } from "./contract";
 import { messageOf } from "./log";
@@ -33,6 +33,10 @@ export type FenceRecord = {
   git: string;
   gh: string | null;
   path: string;
+  /** The listener's $XDG_CONFIG_HOME, where git and gh keep the person's settings when it is set. */
+  xdg?: string;
+  /** The message file that was in the worktree before the run, so it is never taken for the run's (finish/message.ts). */
+  message?: string;
   /** The git config a push reads, as it was before the agent started. */
   configHash: string;
 };
@@ -55,7 +59,7 @@ function fileFor(dir: string, cwd: string): string {
 }
 
 /** Every setting git obeys in the worktree, with the file each is from: included files' too. */
-async function settings(o: Pick<FenceRecord, "gitDir" | "commonDir" | "git" | "path">) {
+async function settings(o: GitAt): Promise<string> {
   return (await cleanGit(o, ["config", "--null", "--list", "--show-origin"])) ?? "";
 }
 
@@ -67,7 +71,7 @@ async function settings(o: Pick<FenceRecord, "gitDir" | "commonDir" | "git" | "p
  * file the config includes counts too (the PR 80 review, item 3).
  */
 export async function configHash(
-  o: Pick<FenceRecord, "cwd" | "gitDir" | "commonDir" | "git" | "path">,
+  o: GitAt & Pick<FenceRecord, "cwd">,
   listed?: string,
 ): Promise<string> {
   const hash = createHash("sha256");
@@ -113,6 +117,9 @@ function asRecord(v: unknown): FenceRecord | null {
   if (!strings.every((key) => typeof r[key] === "string")) return null;
   if (!isRepo(r.repo) || !isBranch(r.branch) || !isBranch(r.defaultBranch)) return null;
   if (r.gh !== null && typeof r.gh !== "string") return null;
+  for (const key of ["xdg", "message"]) {
+    if (r[key] !== undefined && typeof r[key] !== "string") return null;
+  }
   return r as FenceRecord;
 }
 

@@ -9,7 +9,10 @@ import { type Exec, git } from "./exec";
 export function repoFromRemote(url: string): string | null {
   const match = url
     .trim()
-    .match(/github\.com[:/]+([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/);
+    // GitHub's SSH over port 443 is `ssh://git@ssh.github.com:443/owner/name`.
+    .match(
+      /github\.com(?::(?:22|443)(?=\/))?[:/]+([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/,
+    );
   if (!match?.[1] || !match[2]) return null;
   return `${match[1]}/${match[2]}`.toLowerCase();
 }

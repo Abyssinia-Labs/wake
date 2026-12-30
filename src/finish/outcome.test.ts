@@ -56,6 +56,7 @@ const summons: Summons = {
 async function outcomeOf(
   result: ClaudeResult,
   finished: Finished,
+  stop = new AbortController(),
 ): Promise<{ outcome: Outcome; asked: unknown[]; lines: string[] }> {
   const home = join(dir, "wake");
   const p: Paths = {
@@ -79,11 +80,14 @@ async function outcomeOf(
       newId: () => "11111111-2222-4333-8444-555555555555",
       claude: async () => result,
       finish: async (_, o) => {
-        asked.push(o);
+        asked.push({ ok: o.ok, name: o.name });
+        expect(o.signal).toBe(stop.signal);
+        if (finished.reached) stop.abort();
         return finished;
       },
     },
     onStart: () => {},
+    signal: stop.signal,
     onEvent: (line) => lines.push(line),
   });
   return { outcome, asked, lines };
@@ -106,4 +110,14 @@ test("a refused change fails the run, with the reason; a finished one is done", 
   const failed = await outcomeOf({ ok: false, reason: "Usage limit." }, { lines: [], failed: "x" });
   expect(failed.outcome.reason).toBe("Usage limit.");
   expect(failed.asked).toEqual([{ ok: false, name: expect.any(String) }]);
+});
+
+// The second PR 80 review, item 3.
+test("a run stopped while Wake finishes it is never done, and says what went out", async () => {
+  const { outcome } = await outcomeOf({ ok: true }, { lines: [], reached: "Wake had pushed it." });
+  expect(outcome).toEqual({
+    id: "s1",
+    outcome: "failed",
+    reason: "Stopped by its owner. Wake had pushed it.",
+  });
 });

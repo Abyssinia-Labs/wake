@@ -9,7 +9,7 @@ import { readSignIn } from "./claude-user";
 import type { HookCommand } from "./commands/hook";
 import type { PairedApp } from "./config";
 import type { AgentTool } from "./contract";
-import { clearMessage } from "./finish/message";
+import { messageStamp } from "./finish/message";
 import { writeLaunchers } from "./launchers";
 import { mcpOwner } from "./mcp-owner";
 import { readDenials, TOOLCHAINS } from "./read-fence";
@@ -140,6 +140,9 @@ export function realGuard(
       const where = { cwd, gitDir, commonDir };
       const git = Bun.which("git") ?? "/usr/bin/git";
       const path = process.env.PATH ?? "/usr/bin:/bin";
+      const xdg = process.env.XDG_CONFIG_HOME;
+      // An earlier run's message, or a person's draft, never commits this run's changes.
+      const message = o.tool === "codex" ? await messageStamp(cwd) : "";
       const record: FenceRecord = {
         ...where,
         repo: o.repo.name,
@@ -149,11 +152,11 @@ export function realGuard(
         git,
         gh: Bun.which("gh"),
         path,
-        configHash: await configHash({ ...where, git, path }),
+        ...(xdg ? { xdg } : {}),
+        ...(message ? { message } : {}),
+        configHash: await configHash({ ...where, git, path, ...(xdg ? { xdg } : {}) }),
       };
       await writeFence(fences, record);
-      // An earlier run's message never commits this one's changes.
-      if (o.tool === "codex") await clearMessage(record);
     }
     return {
       readDenials: await readDenials({ home: await real(home), keep }),

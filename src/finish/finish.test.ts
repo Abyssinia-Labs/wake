@@ -22,13 +22,14 @@ describe("a Codex run that changed files", () => {
     await s.write("mine.txt", "kept out by the clone\n");
     await s.say("# Greet people, thanks @octocat\r\n\nFor @acme/team and a@b.c.\n");
     const done = await s.finish();
-    expect(done).toEqual({
-      lines: [
+    expect(done.failed).toBeUndefined();
+    expect(done.lines).toEqual([
+      ...[
         "committed 3 files on gat-9-x",
         "pushed gat-9-x",
         "opened the pull request: https://github.com/acme/widgets/pull/7",
       ],
-    });
+    ]);
     expect(await s.files()).toBe(".gitignore\nREADME.md\nsrc/new file.ts");
     const title = "Greet people, thanks @\u200boctocat";
     expect(await s.pushed()).toBe(
@@ -68,12 +69,11 @@ describe("a Codex run that changed files", () => {
   test.concurrent("without a message, or when the run failed, stays in the worktree", async () => {
     const s = await scene();
     await s.write("a.txt", "a\n");
-    expect((await s.finish()).lines).toEqual([`no ${MESSAGE_FILE}, so nothing committed`]);
+    expect((await s.finish()).lines).toEqual([
+      `no ${MESSAGE_FILE} from this run, so nothing committed`,
+    ]);
     await s.say();
     expect((await s.finish(false)).failed).toBeUndefined();
-    // The next run starts without the old message, so it can't commit with it.
-    await s.guard();
-    expect(await Bun.file(join(s.cwd, MESSAGE_FILE)).exists()).toBe(false);
     expect(await s.pushed()).toBe("");
     expect(await Bun.file(join(s.cwd, "a.txt")).text()).toBe("a\n");
   });
@@ -84,7 +84,10 @@ describe("a Codex run that changed files", () => {
     await s.say();
     await writeFile(join(s.dir, "gh"), "#!/bin/sh\necho 'HTTP 401' >&2\nexit 1\n");
     const done = await s.finish();
-    expect(done.failed).toContain("Wake pushed gat-9-x but couldn't open its pull request.");
+    const commit = await git(exec, ["rev-parse", BRANCH], s.clone);
+    expect(done.failed).toStartWith(
+      `Wake pushed ${commit.slice(0, 10)} on ${BRANCH} but couldn't open its pull request: `,
+    );
     expect(done.lines.at(-1)).toContain("HTTP 401");
     expect(done.failed).not.toContain("HTTP 401");
     expect(await s.pushed()).toContain("Add a thing");

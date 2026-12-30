@@ -64,7 +64,10 @@ export type RunDeps = {
   /** The local branches Wake made, as `<clone>#<branch>` (made.ts). */
   madeBranches?: () => Promise<string[]>;
   /** Commits, pushes and opens the pull request for a Codex run after it ends (finish/finish.ts). */
-  finish?: (cwd: string, o: { ok: boolean; name: string }) => Promise<Finished>;
+  finish?: (
+    cwd: string,
+    o: { ok: boolean; name: string; signal?: AbortSignal },
+  ) => Promise<Finished>;
   /** Whether the tool is signed in; null when it doesn't say (tool-signin.ts). */
   signedIn?: (tool: AgentTool) => Promise<boolean | null>;
 };
@@ -326,13 +329,18 @@ async function runOne(
     clearInterval(beat);
   }
   // Codex can neither commit nor reach the network in its sandbox, so Wake does (finish/finish.ts).
+  let finished: Finished | undefined;
   if (tool === "codex" && defaultBranch && !o.signal?.aborted) {
-    const finished = await o.deps.finish?.(cwd, { ok: result.ok, name });
+    const signal = o.signal ? { signal: o.signal } : {};
+    finished = await o.deps.finish?.(cwd, { ok: result.ok, name, ...signal });
     for (const line of finished?.lines ?? []) o.onEvent?.(line);
     if (result.ok && finished?.failed) result = { ok: false, reason: finished.failed };
   }
-  if (result.ok) return { id: summons.id, outcome: "done" };
-  // A tool ended by `wakectl stop` exits like a failure; the app hears why.
-  const reason = o.signal?.aborted ? STOPPED : result.reason;
+  if (result.ok && !o.signal?.aborted) return { id: summons.id, outcome: "done" };
+  // A tool ended by `wakectl stop` exits like a failure; the app hears why,
+  // and what Wake had already committed or sent.
+  const reason = o.signal?.aborted
+    ? [STOPPED, finished?.reached].filter(Boolean).join(" ")
+    : result.reason;
   return { id: summons.id, outcome: "failed", ...(reason ? { reason } : {}) };
 }

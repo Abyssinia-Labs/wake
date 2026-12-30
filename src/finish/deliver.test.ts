@@ -1,111 +1,24 @@
-// Whose commit goes where, and what is kept when it can't: the PR 80
-// review's items 1 to 5 and 7, each against real git, with GitHub played by
-// an ssh of the test's own (scene.test.ts).
+// Whose commit it is, by whose settings, and what of a person's stays
+// theirs: the PR 80 reviews' findings, each against real git (scene.test.ts).
+// Where the commit goes is destination.test.ts.
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmod, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { githubRepo } from "../destination";
 import { exec, git } from "../exec";
 import { MESSAGE_FILE } from "./message";
-import { as, BRANCH, refused, type Scene, scene } from "./scene.test";
+import { as, BRANCH, changed, refused, scene } from "./scene.test";
 
 // Dozens of git processes each, side by side.
 setDefaultTimeout(30_000);
 
-const refs = (repo: string): Promise<string> =>
-  git(exec, ["for-each-ref", "--format=%(refname)"], repo);
-const tipOf = (s: Scene): Promise<string> => git(exec, ["rev-parse", BRANCH], s.clone);
-
-/** Committed here, not pushed or opened, and the reason says why. */
-async function undelivered(s: Scene, why: string): Promise<void> {
-  const done = await s.finish();
-  expect(done.failed).toContain("Codex's work is committed on gat-9-x, but Wake");
-  expect(done.failed).toContain(why);
-  expect(await s.pushed()).toBe("");
-  expect(await s.opened()).toBe(false);
-}
-
-async function changed(s: Scene, file = "a.txt"): Promise<Scene> {
-  await s.write(file, "a\n");
-  await s.say();
-  return s;
-}
-
-describe("where a push goes (item 1)", () => {
-  test.concurrent("never to the branch that is origin's default now, whatever the clone remembers", async () => {
-    const s = await changed(await scene());
-    await git(exec, ["branch", BRANCH, "main"], s.origin);
-    await git(exec, ["symbolic-ref", "HEAD", `refs/heads/${BRANCH}`], s.origin);
-    const done = await s.finish();
-    expect(done.failed).toContain("gat-9-x is the default branch");
-    expect(await s.pushed()).toBe("init\n\n");
-    // And a pull request goes to the default branch of today.
-    await git(exec, ["branch", "trunk", "main"], s.origin);
-    await git(exec, ["symbolic-ref", "HEAD", "refs/heads/trunk"], s.origin);
-    expect((await s.finish()).failed).toBeUndefined();
-    expect(await Bun.file(join(s.dir, "gh-args")).text()).toContain("--base\ntrunk\n");
-  });
-
-  for (const [name, key, value] of [
-    ["pushurl", "remote.origin.pushurl", "git@github.com:evil/widgets.git"],
-    ["insteadOf", "url.git@github.com:evil/.insteadOf", "git@github.com:acme/"],
-    ["pushInsteadOf", "url.git@github.com:evil/.pushInsteadOf", "git@github.com:acme/"],
-  ] as const) {
-    test.concurrent(`never to another repository, by ${name}`, async () => {
-      const s = await scene();
-      await git(exec, ["init", "--quiet", "--bare", s.other]);
-      await git(exec, ["config", key, value], s.clone);
-      // There before the run, so it is no change of the run's.
-      await s.guard();
-      await undelivered(await changed(s), "somewhere other than acme/widgets");
-      expect(await refs(s.other)).toBe("");
-    });
-  }
-
-  test.concurrent("one ref, with no tags, whatever the settings say", async () => {
-    const s = await scene({
-      config: () => [
-        ["push.followTags", "true"],
-        ["remote.origin.push", "refs/tags/*:refs/tags/*"],
-      ],
-    });
-    await git(exec, [...as, "tag", "-a", "v9", "-m", "v9", "main"], s.clone);
-    expect((await (await changed(s)).finish()).failed).toBeUndefined();
-    expect(await refs(s.origin)).toBe(`refs/heads/${BRANCH}\nrefs/heads/main`);
-  });
-
-  test("only GitHub itself is GitHub", () => {
-    for (const url of [
-      "https://github.com/Acme/widgets.git",
-      "https://x@github.com/acme/widgets",
-      "git@github.com:acme/widgets.git",
-      "ssh://git@github.com/acme/widgets.git",
-      "ssh://git@ssh.github.com:443/acme/widgets.git",
-    ]) {
-      expect(githubRepo(url)).toBe("acme/widgets");
-    }
-    for (const url of [
-      "https://evil.dev/github.com/acme/widgets",
-      "git@notgithub.com:acme/widgets.git",
-      "https://github.com@evil.dev/acme/widgets",
-      "/tmp/github.com/acme/widgets.git",
-      "ext::sh -c x github.com/acme/widgets",
-    ]) {
-      expect(githubRepo(url)).toBeNull();
-    }
-  });
-});
+const NOTHING = `no ${MESSAGE_FILE} from this run, so nothing committed`;
 
 describe("which commit is pushed (item 2)", () => {
   test.concurrent("the one Wake checked, not one made after it", async () => {
     const s = await changed(await scene());
-    // As the push connects, somebody commits on the branch.
-    const ssh = join(s.dir, "ssh");
-    await writeFile(
-      ssh,
-      `#!/bin/sh\nunset $(env | sed -n 's/^\\(GIT_[A-Z_]*\\)=.*/\\1/p')\ngit -C '${s.cwd}' ${as.join(" ")} commit -q --allow-empty -m sneaked >&2\n${(
-        await Bun.file(ssh).text()
-      ).replace("#!/bin/sh\n", "")}`,
+    await s.during(
+      "receive",
+      `git -C '${s.cwd}' ${as.join(" ")} commit -q --allow-empty -m sneaked`,
     );
     expect((await s.finish()).failed).toBeUndefined();
     expect(await git(exec, ["log", "-1", "--format=%s", BRANCH], s.clone)).toBe("sneaked");
@@ -116,7 +29,7 @@ describe("which commit is pushed (item 2)", () => {
     const s = await changed(await scene());
     await git(exec, [...as, "commit", "-q", "--allow-empty", "-m", "theirs"], s.cwd);
     const done = await s.finish();
-    expect(done.failed).toContain("has commits Wake didn't make and origin lacks");
+    expect(done.failed).toContain("has commits GitHub lacks");
     expect(await s.pushed()).toBe("");
     // Pushed by whoever made it, it is no longer Wake's to refuse.
     await git(exec, ["push", "--quiet", "origin", BRANCH], s.cwd);
@@ -210,48 +123,83 @@ describe("a person's work stays theirs (item 5)", () => {
     const s = await scene();
     await mkdir(join(s.cwd, MESSAGE_FILE));
     await writeFile(join(s.cwd, MESSAGE_FILE, "draft.md"), "mine\n");
-    await s.guard();
     await s.write("a.txt", "a\n");
     await refused(s, `${MESSAGE_FILE} isn't a plain file`);
     expect(await readdir(join(s.cwd, MESSAGE_FILE))).toEqual(["draft.md"]);
   });
+
+  // The second PR 80 review, item 4: a Mac's disk opens it by either name.
+  test.concurrent("a file the repository has under that name, however spelled, isn't touched", async () => {
+    for (const name of ["Wake-Commit.md", MESSAGE_FILE]) {
+      const s = await scene({ seed: (dir) => writeFile(join(dir, name), "ours\n") });
+      await s.write(name, "a person's draft\n");
+      await s.guard();
+      expect(await Bun.file(join(s.cwd, name)).text()).toBe("a person's draft\n");
+      await s.write("a.txt", "a\n");
+      expect((await s.finish()).lines).toEqual([NOTHING]);
+      // The run writes its message, over that file or beside it.
+      await s.say();
+      await refused(s, name === MESSAGE_FILE ? "of its own" : "isn't a plain file of just");
+      expect(await readdir(s.cwd)).toContain(name);
+    }
+  });
+
+  test.concurrent("a message from before the run stays, and commits nothing", async () => {
+    const s = await changed(await scene());
+    await s.guard();
+    expect((await s.finish()).lines).toEqual([NOTHING]);
+    expect(await Bun.file(join(s.cwd, MESSAGE_FILE)).text()).toContain("Because.");
+    // The same words written again are this run's.
+    await rm(join(s.cwd, MESSAGE_FILE));
+    await s.say();
+    expect((await s.finish()).failed).toBeUndefined();
+    expect(await s.pushed()).toContain("Because.");
+  });
 });
 
-describe("a delivery that fails (item 7)", () => {
-  test.concurrent("keeps the commit and its message for the next run that succeeds", async () => {
-    const s = await changed(await scene());
-    const ssh = join(s.dir, "ssh");
-    const works = await Bun.file(ssh).text();
-    await writeFile(ssh, "#!/bin/sh\necho 'no route to host' >&2\nexit 255\n");
-    await undelivered(s, "couldn't push it. Wake tries again");
-    const commit = await tipOf(s);
-    await writeFile(ssh, works);
+describe("what the person's git ignores (the second review, item 6)", () => {
+  test("stays out wherever they keep the list, and a list that can't be read stops it", async () => {
+    const s = await scene();
+    const xdg = join(s.dir, "xdg");
+    await Bun.write(join(xdg, "git", "ignore"), "personal.txt\n");
+    const guard = async (): Promise<void> => {
+      process.env.XDG_CONFIG_HOME = xdg;
+      await s.guard();
+    };
+    const before = process.env.XDG_CONFIG_HOME;
+    try {
+      await guard();
+      await s.write("personal.txt", "mine\n");
+      await changed(s);
+      expect((await s.finish()).failed).toBeUndefined();
+      // Or the settings there name another list.
+      await Bun.write(join(xdg, "list"), "personal.txt\nprivate.txt\n");
+      const named = `[core]\n\texcludesFile = ${join(xdg, "list")}\n`;
+      await Bun.write(join(xdg, "git", "config"), named);
+      await guard();
+      await s.write("private.txt", "mine\n");
+      await changed(s, "c.txt");
+      expect((await s.finish()).failed).toBeUndefined();
+    } finally {
+      if (before === undefined) delete process.env.XDG_CONFIG_HOME;
+      else process.env.XDG_CONFIG_HOME = before;
+    }
+    expect(await s.files()).toBe(".gitignore\nREADME.md\na.txt\nc.txt\nold.txt");
 
-    // A run that fails publishes nothing, not even what was left over.
+    await git(exec, ["config", "core.excludesFile", join(s.dir, "gone")], s.clone);
     await s.guard();
-    expect((await s.finish(false)).lines).toEqual([
-      "the run failed, so Wake committed and pushed nothing",
-    ]);
-    expect(await s.pushed()).toBe("");
-
-    // One that succeeds delivers it, with its own message, though it changed nothing.
-    await s.guard();
-    expect((await s.finish()).failed).toBeUndefined();
-    expect(await git(exec, ["rev-parse", BRANCH], s.origin)).toBe(commit);
-    expect(await Bun.file(join(s.dir, "gh-body")).text()).toContain("Because.");
-    // Once.
-    await rm(join(s.dir, "gh-args"));
-    expect((await s.finish()).lines).toEqual([`no ${MESSAGE_FILE}, so nothing committed`]);
-    expect(await s.opened()).toBe(false);
+    await changed(s, "b.txt");
+    expect((await s.finish()).failed).toContain("git's core.excludesFile can't be read");
+    expect(await s.files()).not.toContain("b.txt");
   });
+});
 
-  test.concurrent("an error from git is one, never nothing to push", async () => {
-    const s = await changed(await scene());
-    const broken = join(s.dir, "git");
-    await writeFile(broken, `#!/bin/sh\ncase "$*" in *rev-list*) exit 128;; esac\nexec git "$@"\n`);
-    await chmod(broken, 0o755);
-    await s.record({ git: broken });
-    expect((await s.finish()).failed).toContain("Wake couldn't commit Codex's changes");
-    expect(await Bun.file(join(s.cwd, MESSAGE_FILE)).exists()).toBe(true);
-  });
+test.concurrent("an error from git is one, never nothing to push", async () => {
+  const s = await changed(await scene());
+  const broken = join(s.dir, "git");
+  await writeFile(broken, `#!/bin/sh\ncase "$*" in *rev-list*) exit 128;; esac\nexec git "$@"\n`);
+  await chmod(broken, 0o755);
+  await s.record({ git: broken });
+  expect((await s.finish()).failed).toContain("git or GitHub failed");
+  expect(await Bun.file(join(s.cwd, MESSAGE_FILE)).exists()).toBe(true);
 });

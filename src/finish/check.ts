@@ -26,7 +26,7 @@ export function shown(path: string): string {
 }
 
 /** A name as a Mac's file system compares it: case and invisible characters don't count. */
-function folded(path: string): string {
+export function folded(path: string): string {
   return path
     .normalize("NFC")
     .replace(/\p{Cf}/gu, "")

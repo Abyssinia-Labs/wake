@@ -6,9 +6,19 @@
 // and none of the person's settings but a few that only say how files are
 // read. It shares the clone's objects and nothing else. It sits in Wake's
 // own folder, since a run may write the temporary one.
-import { mkdtemp, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { cleanEnv, cleanGit, lastLine, spawn } from "../clean-git";
+import {
+  access,
+  constants,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  stat,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
+import { isAbsolute, join, resolve } from "node:path";
+import { cleanEnv, cleanGit, type GitAt, lastLine, spawn } from "../clean-git";
 import type { FenceRecord } from "../run-fence";
 import { Refused, SAFE_GIT } from "../run-tools";
 
@@ -21,6 +31,9 @@ const INERT = [
   "core.eol",
 ];
 
+/** A run's record while Wake finishes it: every git and gh started with it ends when the run is stopped. */
+export type Run = FenceRecord & Pick<GitAt, "signal">;
+
 export type PrivateGit = {
   /** Git in the private folder, on the worktree's files; throws when it fails. */
   git: (args: string[], o?: { stdin?: string; env?: Record<string, string> }) => Promise<Buffer>;
@@ -32,18 +45,67 @@ export type PrivateGit = {
   remove: () => Promise<void>;
 };
 
-export async function openPrivateGit(r: FenceRecord, wakeDir: string): Promise<PrivateGit> {
-  const dir = await mkdtemp(join(wakeDir, "commit-"));
+type Bare = { dir: string; gitDir: string; remove: () => Promise<void> };
+
+/** What git finds of its own when it starts: nothing of the person's. */
+const alone = (r: GitAt, dir: string): Record<string, string> => ({
+  PATH: r.path,
+  HOME: dir,
+  LC_ALL: "C",
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_ATTR_NOSYSTEM: "1",
+  GIT_TERMINAL_PROMPT: "0",
+  GIT_NO_LAZY_FETCH: "1",
+});
+
+/** An empty git folder in Wake's own, in the clone's object format. */
+export async function bareGit(r: GitAt, wakeDir: string, prefix: string): Promise<Bare> {
+  const format = (await cleanGit(r, ["rev-parse", "--show-object-format"])) ?? "sha1";
+  const dir = await mkdtemp(join(wakeDir, prefix));
   const remove = (): Promise<void> => rm(dir, { recursive: true, force: true });
+  const gitDir = join(dir, "git");
+  const made = await spawn(
+    [r.git, "init", "--quiet", "--bare", "--template=", `--object-format=${format}`, gitDir],
+    { cwd: dir, env: alone(r, dir), signal: r.signal },
+  );
+  if (made.code === 0) return { dir, gitDir, remove };
+  await remove();
+  throw new Error(`git init failed: ${lastLine(made.stderr)}`);
+}
+
+export async function openPrivateGit(r: Run, wakeDir: string): Promise<PrivateGit> {
+  const bare = await bareGit(r, wakeDir, "commit-");
   try {
-    return await open(r, dir, remove);
+    return await open(r, bare);
   } catch (error) {
-    await remove();
+    await bare.remove();
     throw error;
   }
 }
 
-async function open(r: FenceRecord, dir: string, remove: () => Promise<void>): Promise<PrivateGit> {
+/**
+ * The person's own ignore or attributes file, as their git finds it. A file
+ * their ignore list names must never be published, so a list Wake can't find
+ * or read stops the commit (the second PR 80 review, item 6).
+ */
+async function personsFile(r: Run, key: string, name: string): Promise<string> {
+  const set = await cleanGit(r, ["config", "--type=path", "--get", key]);
+  // Set to nothing, which is git's way to have none.
+  if (set === "") return "";
+  if (r.xdg && !isAbsolute(r.xdg)) throw new Refused("$XDG_CONFIG_HOME isn't a whole path");
+  const file = set ?? join(r.xdg || join(cleanEnv(r).HOME ?? "", ".config"), "git", name);
+  try {
+    await access(resolve(r.cwd, file), constants.R_OK);
+  } catch (error) {
+    const none = error instanceof Error && "code" in error && error.code === "ENOENT";
+    // Most people have none in the usual place; one they named should be there.
+    if (set !== null || !none) throw new Refused(`git's ${key} can't be read on this machine`);
+  }
+  return file;
+}
+
+async function open(r: Run, { dir, gitDir, remove }: Bare): Promise<PrivateGit> {
   // One read for all of them; the last value of a key is the one that counts.
   const listed = (await cleanGit(r, ["config", "--null", "--list"])) ?? "";
   const config = new Map(
@@ -62,37 +124,17 @@ async function open(r: FenceRecord, dir: string, remove: () => Promise<void>): P
     ["core.excludesFile", "ignore"],
     ["core.attributesFile", "attributes"],
   ] as const) {
-    const file =
-      (await cleanGit(r, ["config", "--type=path", "--get", key])) ??
-      join(cleanEnv(r).HOME ?? "", ".config", "git", name);
-    lists.push("-c", `${key}=${file}`);
+    lists.push("-c", `${key}=${await personsFile(r, key, name)}`);
   }
 
-  const gitDir = join(dir, "git");
   const index = join(dir, "index");
-  const alone = {
-    PATH: r.path,
-    HOME: dir,
-    LC_ALL: "C",
-    GIT_CONFIG_GLOBAL: "/dev/null",
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_ATTR_NOSYSTEM: "1",
-    GIT_TERMINAL_PROMPT: "0",
-    GIT_NO_LAZY_FETCH: "1",
-  };
-  const format = (await cleanGit(r, ["rev-parse", "--show-object-format"])) ?? "sha1";
-  const made = await spawn(
-    [r.git, "init", "--quiet", "--bare", "--template=", `--object-format=${format}`, gitDir],
-    { cwd: dir, env: alone },
-  );
-  if (made.code !== 0) throw new Error(`git init failed: ${lastLine(made.stderr)}`);
   for (const name of ["exclude", "attributes"]) {
     const text = await readFile(join(r.commonDir, "info", name), "utf8").catch(() => "");
     await Bun.write(join(gitDir, "info", name), text);
   }
 
   const env = {
-    ...alone,
+    ...alone(r, dir),
     GIT_DIR: gitDir,
     GIT_WORK_TREE: r.cwd,
     GIT_INDEX_FILE: index,
@@ -112,6 +154,7 @@ async function open(r: FenceRecord, dir: string, remove: () => Promise<void>): P
       {
         cwd: r.cwd,
         env: { ...env, ...o.env },
+        signal: r.signal,
         ...(o.stdin === undefined ? {} : { stdin: o.stdin }),
       },
     );

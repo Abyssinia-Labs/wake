@@ -19,6 +19,8 @@ const TIMED_OUT: Result = { code: 124, stdout: "", stderr: "It took too long, so
 export const exec: Exec = async (cmd, options) => {
   const proc = Bun.spawn(cmd, {
     cwd: options?.cwd,
+    // One with a time limit is ended with all it started (proc-end.ts).
+    detached: options?.timeoutMs !== undefined,
     ...(options?.env ? { env: { ...process.env, ...options.env } } : {}),
     stdout: "pipe",
     stderr: "pipe",

@@ -1,8 +1,10 @@
-// The worktrees Wake made, so `wakectl prune` removes those and nothing
+// The worktrees and folders Wake made, so tidying removes those and nothing
 // else: a clone's .claude/worktrees/ also holds Claude Code's own worktrees
 // and whatever the person keeps there.
-import { readFile } from "node:fs/promises";
+import { readFile, rmdir } from "node:fs/promises";
+import { dirname } from "node:path";
 import { writeJson } from "./config";
+import { oneAtATime } from "./turns";
 
 async function read(path: string): Promise<string[]> {
   try {
@@ -40,4 +42,31 @@ export async function rememberBranch(path: string, clone: string, branch: string
   const key = `${clone}#${branch}`;
   const known = await read(path);
   if (!known.includes(key)) await writeJson(path, [...known, key].slice(-2000));
+}
+
+/** Keeps that Wake itself made `desk`, the folder a check's worktree sits in (check-worktree.ts). */
+export async function rememberDesk(path: string, desk: string): Promise<void> {
+  await oneAtATime(path, async () => await writeJson(path, [...(await read(path)), desk]));
+}
+
+/** Whether `cwd` is a check's worktree: one in a folder that Wake's own record says it made for that. */
+export async function onDesk(path: string, cwd: string): Promise<boolean> {
+  return (await read(path)).includes(dirname(cwd));
+}
+
+/**
+ * Removes the folder a check's worktree was in, once that is gone. Only one
+ * on the record, whatever a folder is called, and only when nothing else is
+ * in it: `rmdir`, never what is inside.
+ */
+export async function removeDesk(path: string, cwd: string): Promise<void> {
+  if (!(await onDesk(path, cwd))) return;
+  const desk = dirname(cwd);
+  await rmdir(desk);
+  await oneAtATime(path, async () =>
+    writeJson(
+      path,
+      (await read(path)).filter((one) => one !== desk),
+    ),
+  );
 }

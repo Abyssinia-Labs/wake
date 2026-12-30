@@ -26,7 +26,7 @@ import { soon } from "./proc-end";
 import type { RunOptions } from "./run";
 import type { RunPlace } from "./run-place";
 import { STOPPED } from "./stop";
-import { answerReason, evidenceLine, NO_ANSWER, readAnswer } from "./verdict";
+import { answerLine, answerReason, NO_ANSWER, readAnswer } from "./verdict";
 
 /** What ending the agent and removing a check's folder may take on top. */
 const CLEAN_UP_MS = 60_000;
@@ -86,13 +86,13 @@ export function refusedAtOnce(summons: Summons, app: PairedApp, o: RunOptions): 
     : null;
 }
 
-/** Why it may not start its agent after all: a stop, the time, or consent taken back while it got ready. */
+/** Why a run may not start its agent after all: a stop, and for an incident the time, or consent taken back while it got ready. */
 export async function refusedAtLast(
   summons: Summons,
   app: PairedApp,
   o: RunOptions,
 ): Promise<string | null> {
-  if (!incidentRole(summons)) return null;
+  if (!incidentRole(summons)) return o.signal?.aborted ? STOPPED : null;
   const config = (await o.readConfig?.()) ?? o.config;
   if (o.signal?.aborted) return STOPPED;
   if (o.left && o.left() <= 0) return "It took too long to get ready.";
@@ -125,12 +125,12 @@ export async function outcomeOfCheck(
   { clone, cwd, desk }: RunPlace,
   o: RunOptions,
 ): Promise<Outcome> {
-  const { id, commit = "", staging } = summons;
-  const answer = readAnswer(result.said, result.seen, { commit, ...(staging ? { staging } : {}) });
+  const { id, commit = "" } = summons;
+  const answer = readAnswer(result.said, commit);
   if (!answer || !(await stillAt(o.deps.exec, clone, cwd, commit))) {
     return { id, outcome: "failed", reason: NO_ANSWER };
   }
-  o.onEvent?.(evidenceLine(answer));
+  o.onEvent?.(answerLine(answer));
   const folders = [cwd, ...(desk ? [desk] : [])];
   return { id, outcome: "done", reason: answerReason(answer, commit, folders) };
 }
@@ -149,7 +149,7 @@ export async function cleanUp(
   const run = inTime(o.last ?? o.deps.exec, () => end - Date.now(), "Cleaning up took too long.");
   try {
     if (role === "check") {
-      await removeCheck(run, clone, cwd);
+      await removeCheck(run, clone, cwd, o.paths.desks);
       await forgetWorktree(o.paths.made, cwd);
     } else {
       const { repo = "", commit = "", branch = "" } = summons;

@@ -12,7 +12,7 @@ import { type ClaudeResult, type ClaudeRun, rules, type Spawn, spawnClaude } fro
 import { asData } from "../incident-rules";
 import { runEnv, runGit } from "../launchers";
 import { modelArgs } from "../models";
-import { callFailed, checkFence, type Seen, see } from "./codex-check";
+import { checkFence } from "./codex-check";
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
@@ -35,10 +35,17 @@ export function codexFence(o: ClaudeRun): string[] {
   const entries: [string, string][] = [
     [":root", "read"],
     ...(o.readDenials ?? []).map((path): [string, string] => [path, "none"]),
-    [":workspace_roots", "write"],
     [":tmpdir", "write"],
-    // Codex guards the .git of the folder it starts in; a check's is one below.
-    ...(o.check ? [[join(o.check.folder, ".git"), "read"] as [string, string]] : []),
+    // A check writes in the candidate, one below the folder it starts in, so
+    // nothing of its own is left there. Codex guards only the .git of the
+    // folder it starts in.
+    ...(o.check
+      ? ([
+          [":workspace_roots", "read"],
+          [o.check.folder, "write"],
+          [join(o.check.folder, ".git"), "read"],
+        ] as [string, string][])
+      : ([[":workspace_roots", "write"]] as [string, string][])),
   ];
   const table = entries.map(([path, access]) => `${tomlString(path)}=${tomlString(access)}`);
   const off =
@@ -139,13 +146,13 @@ export async function runCodex(o: ClaudeRun, spawn: Spawn = spawnClaude): Promis
   // Codex can finish a turn (and exit zero) after a refused MCP call.
   // Only a successful retry on the same server and tool resolves it.
   const blocked = new Set<string>();
-  const seen: Seen = { commands: [], calls: [] };
   const env = runEnv(o.bin, runGit(o));
   const done = await spawn(codexArgs(o), {
     cwd: o.cwd,
     ...(env ? { env } : {}),
     stdin: codexPrompt(o),
     timeoutMs: o.timeoutMs,
+    ...(o.check ? { leaveNothing: true } : {}),
     ...(o.signal ? { signal: o.signal } : {}),
     onLine: (line) => {
       try {
@@ -156,11 +163,17 @@ export async function runCodex(o: ClaudeRun, spawn: Spawn = spawnClaude): Promis
           }
           if (event.type === "item.completed" && isRecord(event.item)) {
             const call = event.item;
-            see(seen, call);
             if (call.type === "agent_message" && typeof call.text === "string") last = call.text;
             if (call.type === "mcp_tool_call") {
               const key = JSON.stringify([call.server, call.tool]);
-              if (callFailed(call)) blocked.add(key);
+              const result = isRecord(call.result) ? call.result : {};
+              if (
+                call.status === "failed" ||
+                call.error != null ||
+                result.isError === true ||
+                result.is_error === true
+              )
+                blocked.add(key);
               else if (call.status === "completed" && call.server && call.tool) blocked.delete(key);
             }
           }
@@ -187,5 +200,5 @@ export async function runCodex(o: ClaudeRun, spawn: Spawn = spawnClaude): Promis
       ok: false,
       reason: "A Codex tool call failed. Check the connection and tool approvals before retrying.",
     };
-  return { ok: true, ...(last === undefined ? {} : { said: last }), ...(o.check ? { seen } : {}) };
+  return { ok: true, ...(last === undefined ? {} : { said: last }) };
 }

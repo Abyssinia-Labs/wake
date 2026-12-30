@@ -6,8 +6,10 @@ import { join, relative } from "node:path";
 import { prepareCheck } from "./check-worktree";
 import { checkClone } from "./clone-guard";
 import { approveLine } from "./commands/repos";
+import { plainGit } from "./commit";
 import { type Config, type PairedApp, type Paths, repoApproved } from "./config";
 import type { AgentTool, Summons } from "./contract";
+import type { Exec } from "./exec";
 import { prepareFix, tipOf } from "./fix-worktree";
 import { incidentOf, incidentRole } from "./incidents";
 import { installDependencies } from "./install";
@@ -72,13 +74,17 @@ export async function settlePlace(
   }
   await checkClone(exec, clone, o.paths.clones);
   const root = worktreeRoot(tool, clone);
+  // An incident's git (commit.ts); the install, and any other run's, as they were.
+  const plain = incidentRole(summons) ? await plainGit(exec, clone) : {};
+  const git: Exec = (cmd, how) => exec(cmd, { ...how, env: { ...plain, ...how?.env } });
   if (check) {
-    const { cwd, desk, defaultBranch } = await prepareCheck(exec, {
+    const { cwd, desk, defaultBranch } = await prepareCheck(git, {
       clone,
       commit: check,
       base: summons.base ?? "",
       root,
       id: o.deps.newId(),
+      desks: o.paths.desks,
     });
     await rememberWorktree(o.paths.made, cwd);
     await install(cwd, o);
@@ -87,7 +93,7 @@ export async function settlePlace(
   const branch = summons.branch ?? "";
   const prepared =
     incidentRole(summons) === "fix"
-      ? await fixPlace(summons, app, { clone, branch, root }, o)
+      ? await fixPlace(git, summons, app, { clone, branch, root }, o)
       : await prepareWorktree(exec, {
           clone,
           branch,
@@ -117,13 +123,14 @@ async function install(
 
 /** An incident's fix starts from the version that broke, on a branch nobody else had a hand in. */
 async function fixPlace(
+  git: Exec,
   summons: Summons,
   app: PairedApp,
   where: { clone: string; branch: string; root: string },
-  o: { paths: Paths; deps: RunDeps },
+  o: { paths: Paths },
 ): Promise<Prepared> {
   const { repo = "", commit = "" } = summons;
   const fix = { incident: incidentOf(app, summons), repo, commit, branch: where.branch };
   const tip = await tipOf(o.paths.fixes, fix);
-  return await prepareFix(o.deps.exec, { ...where, commit, tip });
+  return await prepareFix(git, { ...where, commit, tip });
 }

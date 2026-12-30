@@ -1,11 +1,11 @@
 // A check of a fix (WAK-32) on real git, with the agent faked: its own folder
 // at one commit, a new session, nothing pushed, and one clear answer.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { readdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rmdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { writeJson } from "./config";
 import { exec, git } from "./exec";
-import { madeWorktrees, rememberWorktree } from "./made";
+import { madeWorktrees, rememberDesk, rememberWorktree } from "./made";
 import { findFence } from "./run-fence";
 import { pushAfterRun, realGuard } from "./run-guard";
 import { fetchArgs, ghCall, pushArgs, Refused, sameRepo } from "./run-tools";
@@ -67,7 +67,7 @@ describe("a check", () => {
     expect(outcome).toEqual({
       id: "check",
       outcome: "done",
-      reason: `yes ${fixed}: "saves twice" failed without the fix (exit 1) and passed with it, by bun test live.test.ts. Saving works again.`,
+      reason: `yes ${fixed} evidence=none: The test is "saves twice" (bun test live.test.ts). Saving works again.`,
     });
     expect(pushed).toBe(false);
     expect(await there(desk)).toBe(false);
@@ -120,13 +120,13 @@ describe("a check", () => {
     expect((await start(renamed, "codex", never)).reason).toContain("has had its 2 checks");
     // The next fix is another commit, with checks of its own.
     const next = await start(check(newest), "codex", async () => answered("no", newest));
-    expect(next.reason).toStartWith(`no ${newest}: `);
+    expect(next.reason).toStartWith(`no ${newest} evidence=none: `);
   });
 
-  test("without an answer Wake can stand behind it failed, and so it does if HEAD moved", async () => {
+  test("without a clear answer it failed, and so it does if HEAD moved", async () => {
     const outcome = await start(check(fixed), "codex", async () => answered("yes", newest));
     expect(outcome.outcome).toBe("failed");
-    expect(outcome.reason).toContain("without a yes or a no");
+    expect(outcome.reason).toContain("without a clear yes or no");
     const moved = await start(check(fixed), "codex", async (run) => {
       await git(exec, ["checkout", "-q", "--detach", newest], join(run.cwd, "candidate"));
       return answered("yes");
@@ -134,20 +134,21 @@ describe("a check", () => {
     expect(moved.outcome).toBe("failed");
   });
 
-  test("where the app gave a staging address, a yes needs the replay", async () => {
+  // The second PR 81 review, points 1 and 2: Wake took these for a failing test and a replay.
+  test("nothing its agent seemed to do makes its yes more than its own word", async () => {
     const staging = "https://pr-7.staging.app.example";
-    const asked = check(fixed, { staging, tools: ["replayEvent"] });
-    const outcome = await start(asked, "codex", async (run) => {
-      expect(run.check).toMatchObject({ staging, tools: ["replayEvent"] });
-      return answered("yes");
-    });
-    expect(outcome.outcome).toBe("failed");
-    const replayed = await start(asked, "codex", async () => {
-      const said = answered("yes", fixed, { tool: "replayEvent", result: "saved" });
-      const calls = [{ server: "example", tool: "replayEvent", ok: true }];
-      return { ...said, seen: { commands: said.seen?.commands ?? [], calls } };
-    });
-    expect(replayed.reason).toContain("Replayed on staging with replayEvent.");
+    const said: string[] = [];
+    const outcome = await start(
+      check(fixed, { staging, tools: ["getIncident", "replayEvent"] }),
+      "codex",
+      async (run) => {
+        expect(run.check).toMatchObject({ staging, tools: ["getIncident", "replayEvent"] });
+        return answered("yes");
+      },
+      { options: { onEvent: (line) => said.push(line) } },
+    );
+    expect(outcome.reason).toStartWith(`yes ${fixed} evidence=none: `);
+    expect(`${outcome.reason} ${said.join(" ")}`).not.toMatch(/failed without|passed|replayed/i);
   });
 
   test("a change that isn't made from the version that broke is none to check", async () => {
@@ -170,6 +171,16 @@ describe("a check", () => {
       options: { signal: stopper.signal },
     });
     expect(outcome).toEqual({ id: "check", outcome: "failed", reason: "Stopped by its owner." });
+  });
+
+  test("doesn't start inside a repository, whose instructions Codex would take", async () => {
+    await mkdir(join(dir, "codex", ".git"), { recursive: true });
+    try {
+      const outcome = await start(check(fixed), "codex", never);
+      expect(outcome.reason).toContain("inside a git repository");
+    } finally {
+      await rmdir(join(dir, "codex", ".git"));
+    }
   });
 
   test("its folder goes even when its install never got to run", async () => {
@@ -236,20 +247,66 @@ describe("a check", () => {
     expect(await git(exec, ["for-each-ref"], origin)).toBe(before);
   });
 
-  test("a folder left by a Wake that stopped mid-check is tidied, changes and all", async () => {
-    const desk = join(dir, `check-${live.slice(0, 12)}-00000000`);
-    const folder = join(desk, "candidate");
-    await git(exec, ["worktree", "add", "-q", "--detach", folder, live], clone);
-    await rememberWorktree(paths.made, folder);
-    const guard = realGuard(paths.fences, paths.home);
-    const repo = { name: REPO, branch: "wake-check-x", defaultBranch: "main", clone, check: live };
-    await guard({ tool: "codex", app: app("codex"), cwd: folder, repo });
-    await writeFile(join(folder, "live.txt"), "taken out");
-    const o = { paths, history: [], inUse: new Set([folder]) };
-    const deps = { exec, now: Date.now(), herdrOpen: async () => false, fences: paths.fences };
-    expect((await tidyWorktrees(o, deps)).removed).toEqual([]);
-    const tidied = await tidyWorktrees({ ...o, inUse: new Set() }, deps);
-    expect(tidied.removed.map((one) => one.why)).toEqual(["its check is over"]);
-    expect(await there(desk)).toBe(false);
+  describe("a folder left by a Wake that stopped mid-check", () => {
+    /** A worktree in a folder named as a check's, by a fence record as Wake writes one. */
+    async function left(id: string, name = "candidate"): Promise<{ desk: string; folder: string }> {
+      const desk = join(dir, `check-${live.slice(0, 12)}-${id}`);
+      const folder = join(desk, name);
+      await git(exec, ["worktree", "add", "-q", "--detach", folder, live], clone);
+      await rememberWorktree(paths.made, folder);
+      const guard = realGuard(paths.fences, paths.home);
+      const repo = {
+        name: REPO,
+        branch: "wake-check-x",
+        defaultBranch: "main",
+        clone,
+        check: live,
+      };
+      await guard({ tool: "codex", app: app("codex"), cwd: folder, repo });
+      await writeFile(join(folder, "live.txt"), "taken out");
+      return { desk, folder };
+    }
+    const tidy = async (inUse: string[] = []) =>
+      await tidyWorktrees(
+        { paths, history: [], inUse: new Set(inUse) },
+        { exec, now: Date.now(), herdrOpen: async () => false, fences: paths.fences },
+      );
+
+    test("is tidied, changes and all, once no run is in it", async () => {
+      const { desk, folder } = await left("00000000");
+      await rememberDesk(paths.desks, desk);
+      expect((await tidy([folder])).removed).toEqual([]);
+      const tidied = await tidy();
+      expect(tidied.removed.map((one) => one.why)).toEqual(["its check is over"]);
+      expect(await there(desk)).toBe(false);
+      expect(await Bun.file(paths.desks).json()).toEqual([]);
+    });
+
+    // The second PR 81 review, point 3: the name alone took the folder around it, and all in there.
+    test("is never known by its name: without Wake's own record its changes stay", async () => {
+      const { desk, folder } = await left("11111111");
+      expect((await tidy()).kept).toEqual([{ path: folder, why: "it has uncommitted changes" }]);
+      await git(exec, ["checkout", "-q", "--", "."], folder);
+      // Clean and finished with, it goes; the folder around it isn't Wake's to remove.
+      const sibling = await left("11111111", "sibling");
+      const o = { paths, history: [], inUse: new Set([sibling.folder]) };
+      const later = Date.now() + 30 * 24 * 60 * 60_000;
+      const deps = { exec, now: later, herdrOpen: async () => false, fences: paths.fences };
+      const tidied = await tidyWorktrees(o, deps);
+      expect(tidied.removed.map((one) => one.path)).toEqual([folder]);
+      expect(await Bun.file(join(sibling.folder, "live.txt")).text()).toBe("taken out");
+      expect(await there(desk)).toBe(true);
+    });
+
+    test("stays while anything else is in it, on the record or not", async () => {
+      const { desk, folder } = await left("22222222");
+      await rememberDesk(paths.desks, desk);
+      const other = join(desk, "notes.txt");
+      await writeFile(other, "somebody's");
+      const tidied = await tidy();
+      expect(tidied.kept).toHaveLength(1);
+      expect(await there(folder)).toBe(false);
+      expect(await Bun.file(other).text()).toBe("somebody's");
+    });
   });
 });

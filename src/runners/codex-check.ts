@@ -1,5 +1,4 @@
-// What a check's Codex may use, on top of its sandbox (codex.ts), and what
-// Wake saw it do. The sandbox keeps the shell from the network and from
+// What a check's Codex may use, on top of its sandbox (codex.ts). The sandbox keeps the shell from the network and from
 // git's folder, but an MCP server, a ChatGPT connector, a plugin or a
 // browser runs outside it with the person's own sign-in: a GitHub one could
 // push to the branch or merge it. So a check has the tools its summons
@@ -22,6 +21,8 @@ const FEATURES = [
   "browser_use_external",
   "in_app_browser",
   "computer_use",
+  // Commands of the person's that Codex runs as it works, outside the sandbox.
+  "hooks",
   "image_generation",
   "memories",
   "multi_agent",
@@ -94,41 +95,14 @@ export function checkFence(
     o.schema,
     ...[
       ...FEATURES.map((name) => `features.${name}=false`),
-      // An agent of its own would run commands Wake doesn't see.
       "agents.enabled=false",
       'web_search="disabled"',
+      "notify=[]",
+      // The folder it starts in is all there is of a project, and it has no documents.
+      "project_root_markers=[]",
       "project_doc_max_bytes=0",
       ...off.map((name) => `mcp_servers.${name}.enabled=false`),
       ...on.map((name) => `mcp_servers.${name}.enabled_tools=${JSON.stringify(o.tools)}`),
     ].flatMap((setting) => ["-c", setting]),
   ];
-}
-
-/** A command Codex ran to its end, and an app's tool it called, as its own events say. */
-export type CommandRun = { command: string; exit: number };
-export type AppCall = { server: string; tool: string; ok: boolean };
-export type Seen = { commands: CommandRun[]; calls: AppCall[] };
-
-/** Whether an `mcp_tool_call` item did what it was called for. */
-export function callFailed(item: Record<string, unknown>): boolean {
-  const result = (item.result ?? {}) as Record<string, unknown>;
-  return (
-    item.status === "failed" ||
-    item.error != null ||
-    result.isError === true ||
-    result.is_error === true
-  );
-}
-
-/** Adds one completed item of Codex's to what Wake saw. */
-export function see(seen: Seen, item: Record<string, unknown>): void {
-  if (item.type === "command_execution") {
-    if (typeof item.command !== "string" || !Number.isInteger(item.exit_code)) return;
-    seen.commands.push({ command: item.command, exit: Number(item.exit_code) });
-  }
-  if (item.type === "mcp_tool_call") {
-    if (typeof item.server !== "string" || typeof item.tool !== "string") return;
-    const ok = item.status === "completed" && !callFailed(item);
-    seen.calls.push({ server: item.server, tool: item.tool, ok });
-  }
 }

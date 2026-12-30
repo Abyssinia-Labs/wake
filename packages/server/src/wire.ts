@@ -4,12 +4,14 @@
 // for that place's agent only; a key that opens nothing, or whose agent
 // was revoked, is UNPAIRED.
 import type { Changes } from "./changes";
+import { overdue } from "./deadlines";
 import { WakeError } from "./errors";
 import { isIncident, outcomeOf } from "./incidents";
 import { hashSecret, KEY_SHAPE } from "./keys";
 import type { Limits } from "./limits";
 import { cleanReason, type Inclusion, isRunReport } from "./shape";
 import type { PlaceRow, SummonsRow, Tool, WakeStore } from "./store";
+import { end } from "./upkeep";
 import { type PendingSummons, pendingOf } from "./views";
 
 /**
@@ -110,7 +112,10 @@ export async function pending(
     ? await c.store.summonsesOf(place.agent, "open", INCIDENTS_LIMIT, true)
     : [];
   const rows = await c.store.summonsesOf(place.agent, "open", PENDING_LIMIT, false);
-  return [...urgent, ...rows].map((row) => pendingOf(row, c.app));
+  const now = c.now();
+  return [...urgent, ...rows]
+    .filter((row) => !overdue(row, now))
+    .map((row) => pendingOf(row, c.app));
 }
 
 /** A place whose Wake asks for incidents: `summon` makes one only while the agent has such a place. */
@@ -129,7 +134,14 @@ export async function claim(
   const row = await c.store.summonsById(id);
   if (!row || row.agent !== place.agent) return { claimed: false };
   if (isIncident(row.kind) && !asks.incidents) return { claimed: false };
+  if (row.state !== "open") return { claimed: false };
   const now = c.now();
+  // Past its time, whether or not a sweep has come by: it ends here, and nobody runs it.
+  const late = overdue(row, now);
+  if (late) {
+    await end(c, row, late, true);
+    return { claimed: false };
+  }
   const won = await c.store.moveSummons(id, ["open"], {
     state: "claimed",
     place: place.id,
@@ -188,8 +200,8 @@ export async function finish(
   const now = c.now();
   const row = await c.store.summonsById(id);
   if (!row) return false;
-  const said = reason === undefined ? undefined : cleanReason(reason).trim();
-  const how = outcomeOf(row, outcome, said);
+  const how = outcomeOf(row, outcome, reason);
+  const said = how.reason === undefined ? "" : cleanReason(how.reason).trim();
   const ended = await c.store.moveSummons(
     id,
     ["claimed"],
@@ -197,7 +209,7 @@ export async function finish(
       state: how.outcome,
       finishedAt: now,
       updatedAt: now,
-      ...(how.reason ? { reason: how.reason } : {}),
+      ...(said ? { reason: said } : {}),
     },
     place.id,
   );

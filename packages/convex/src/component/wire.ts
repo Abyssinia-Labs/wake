@@ -6,7 +6,7 @@
 import { ConvexError, type Infer, v } from "convex/values";
 import type { Doc } from "./_generated/dataModel.js";
 import { type MutationCtx, mutation, type QueryCtx, query } from "./_generated/server.js";
-import { LEASE_MS } from "./deadlines.js";
+import { deadlineOf, endingOf, LEASE_MS } from "./deadlines.js";
 import { endSummons, takePrompt } from "./ends.js";
 import { INCIDENT_KINDS, isIncident, outcomeOf } from "./incidents.js";
 import { hashSecret, KEY_SHAPE } from "./keys.js";
@@ -165,6 +165,12 @@ async function take(
   if (!row || row.agent !== place.agent || row.state !== "open") return { claimed: false };
   if (isIncident(row.kind) !== incident) return { claimed: false };
   const now = Date.now();
+  // Past its time, though the job that ends it is late: it ends here, and nobody runs it.
+  if ((deadlineOf(row) ?? now) < now) {
+    const { state, reason } = endingOf(row);
+    await endSummons(ctx, row, state, reason, now);
+    return { claimed: false };
+  }
   const prompt = await takePrompt(ctx, row);
   // The lease: a day without a word from the run, and it fails (upkeep.ts).
   await scheduleDue(ctx, row._id, now + LEASE_MS, {
@@ -243,11 +249,11 @@ export const finish = mutation({
     const row = await claimedBy(ctx, place, args.id);
     if (!row) return false;
     const now = Date.now();
-    // People read the reason in the host, so control characters go.
-    const reason = args.reason === undefined ? undefined : cleanReason(args.reason);
     // A check is done only with an answer for its commit (incidents.ts).
-    const how = outcomeOf(row, args.outcome, reason);
-    await endSummons(ctx, row, how.outcome, how.reason, now);
+    const how = outcomeOf(row, args.outcome, args.reason);
+    // People read the reason in the host, so control characters go.
+    const reason = how.reason === undefined ? undefined : cleanReason(how.reason);
+    await endSummons(ctx, row, how.outcome, reason, now);
     await seen(ctx, place, now);
     return true;
   },

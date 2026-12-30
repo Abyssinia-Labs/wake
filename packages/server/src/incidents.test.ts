@@ -140,14 +140,38 @@ for (const kind of STORES) {
       });
     });
 
+    // The second PR 81 review: it stayed claimable until a sweep came by.
+    test("past its hour it is neither listed nor claimed, sweep or no sweep", async () => {
+      const { wake, key, advance } = await ready();
+      const id = await wake.summon(fix());
+      const ordinary = await wake.summon(ask());
+      advance(70 * 60_000);
+      expect((await wake.pending(key, YES)).map((one) => one.id)).toEqual([ordinary]);
+      expect(await wake.claim(key, id, YES)).toEqual({ claimed: false });
+      expect((await wake.forSubject("inc-1"))[0]?.state).toBe("failed");
+      expect((await wake.claim(key, ordinary, YES)).claimed).toBe(true);
+      // Claimed in time, a second claim ends nothing.
+      expect(await wake.claim(key, ordinary, YES)).toEqual({ claimed: false });
+      expect((await wake.forSubject("ticket-1"))[0]?.state).toBe("claimed");
+    });
+
     test("a check is done only with a yes or a no for its own commit", async () => {
       const { wake, key } = await ready();
       for (const [reason, state] of [
-        [`yes ${FIX}: test "saves" failed without the fix`, "done"],
-        [`no ${FIX}: it breaks login`, "done"],
-        [`yes ${BASE}: fine`, "failed"],
-        [`unsure ${FIX}: no idea`, "failed"],
-        [`It said: yes ${FIX}: fine`, "failed"],
+        [`yes ${FIX} evidence=none: The test is "saves".`, "done"],
+        [`no ${FIX} evidence=none: it breaks login`, "done"],
+        [`yes ${BASE} evidence=none: fine`, "failed"],
+        [`unsure ${FIX} evidence=none: no idea`, "failed"],
+        [`It said: yes ${FIX} evidence=none: fine`, "failed"],
+        // It says what it rests on, and nothing else is known yet.
+        [`yes ${FIX}: fine`, "failed"],
+        [`yes ${FIX} evidence=proved: fine`, "failed"],
+        // One line, with a reason in it, and all of it an answer.
+        [`yes ${FIX} evidence=none: fine\nno ${FIX} evidence=none: broken`, "failed"],
+        [`yes ${FIX} evidence=none: fine\u2028no`, "failed"],
+        [`yes ${FIX} evidence=none: `, "failed"],
+        [`yes ${FIX} evidence=none:   `, "failed"],
+        [`yes ${FIX} evidence=none: \u200b`, "failed"],
         [undefined, "failed"],
       ] as const) {
         const subject = `check-${reason}`;
@@ -163,7 +187,11 @@ for (const kind of STORES) {
     test("settling a check never answers it", async () => {
       const { wake } = await ready();
       await wake.summon(check());
-      await wake.settle({ subject: "check-1", state: "done", reason: `yes ${FIX}: looks fine` });
+      await wake.settle({
+        subject: "check-1",
+        state: "done",
+        reason: `yes ${FIX} evidence=none: fine`,
+      });
       expect((await wake.forSubject("check-1"))[0]?.state).toBe("dropped");
     });
   });

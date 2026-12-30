@@ -202,9 +202,9 @@ you allow:
   from the default branch, on a branch nobody else has touched. Like any run
   it opens a pull request and never merges it.
 - The check starts fresh, in a folder of its own at the exact commit. It
-  can't commit or push, and its folder is thrown away afterwards. It says
-  yes only for a test that Wake saw fail without the fix and pass with it;
-  otherwise it says no, or gives no answer.
+  can't commit or push, and its folder is thrown away afterwards. Its yes
+  or no is a second agent's opinion, and tells the app so: Wake proves none
+  of it.
 - Taking a repository out of `wakectl repos` takes its consent away too.
   Approving it again doesn't bring it back.
 
@@ -313,12 +313,26 @@ git's folder read-only, no network, Wake's run tools refusing, never
 `--approve-for-me`, none of the rules that let Codex run a command outside
 its sandbox, and every MCP server, connector, plugin, subagent, web search
 and browser of your Codex off, but the tools of the app's own that the app
-names. It starts outside the change, so an `AGENTS.md`, a skill or Codex
-settings in there are files to read and never its instructions, and the
-app's own words reach it marked as data. Its answer is one JSON object,
-which Wake holds against the commands it saw Codex run; Wake reads no yes
-out of prose. If Wake can't read which servers your Codex has, it runs no
-check.
+names. It starts outside the change and outside any repository, so an
+`AGENTS.md`, a skill or Codex settings in one are files to read and never
+its instructions, and the app's own words reach it marked as data. Your own
+global Codex instructions (`~/.codex/AGENTS.md`) do reach it, as they reach
+every session of yours; your hooks don't run. Its answer is one JSON object,
+and Wake reads no yes out of prose. That yes is the agent's opinion, sent as
+`evidence=none`: Wake doesn't claim to have seen the test fail or pass. If
+Wake can't read which servers your Codex has, it runs no check.
+
+**An incident's commit is taken as it is.** Wake asks origin which branches
+and tags it has, and takes only a commit on one of them, by its whole id.
+It checks that out with no hook, no submodule and none of your git filters,
+so a file you keep in git-lfs is its pointer there.
+
+**One listener, and nothing left behind.** A second `wakectl listen` on the
+same settings says which process listens already, and stops. Each headless
+run has a process group of its own: at its time limit, at `wakectl stop` and
+when the listener stops, Wake asks all of it to end and then kills what is
+left. A run that a crashed listener left going is ended when Wake starts
+again. A run in herdr is on your screen, and stays there.
 
 **What an app can claim.** An app names itself when it pairs, and a run
 may use the MCP server of that name. So Wake pairs one domain per name,

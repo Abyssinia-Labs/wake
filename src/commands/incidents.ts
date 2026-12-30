@@ -3,7 +3,7 @@
 // until this machine's owner says so, one repository at a time, on top of
 // `wakectl repos allow`; the listener reads the config every half minute,
 // so taking it back holds from the next incident.
-import { type Config, loadConfig, repoApproved, saveConfig } from "../config";
+import { type Config, changeConfig, loadConfig, repoApproved } from "../config";
 import { isRepo } from "../contract";
 import { MOST_ATTEMPTS } from "../incidents";
 import { say } from "../log";
@@ -75,8 +75,7 @@ export async function incidents(
   if ((action !== "allow" && action !== "remove") || !repo) throw new Error(USAGE);
   if (!isRepo(repo)) throw new Error(`${repo} isn't owner/name, as on GitHub.`);
   const domain = domainOf(config, app);
-  const next = nextIncidents(config, action, domain, repo);
-  await saveConfig(next, { consents: true });
+  const next = changeConfig((now) => nextIncidents(now, action, domain, repo));
   const name = bold(repo.toLowerCase());
   if (action === "remove") {
     return say(`${mark.ok()} ${bold(domain)}'s incidents no longer start runs in ${name} here`);

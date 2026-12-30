@@ -5,14 +5,13 @@
 // remote and in no merged pull request. One a run is in stays, one a herdr
 // tab still shows, and one a follow-up may still continue (run.ts).
 import { stat } from "node:fs/promises";
-import { removeDesk } from "./check-worktree";
 import { checkClone } from "./clone-guard";
 import { untrustCodexFolder } from "./codex-trust";
 import type { Paths } from "./config";
 import { type Exec, git, gitOk } from "./exec";
 import type { RunRecord } from "./history";
 import { messageOf } from "./log";
-import { forgetWorktree, madeWorktrees } from "./made";
+import { forgetWorktree, madeWorktrees, onDesk, removeDesk } from "./made";
 import { findFence } from "./run-fence";
 import { SAFE } from "./worktree";
 import { cloneOf, type GitDirs, gitDirsOf, pointersHold } from "./worktree-pointers";
@@ -122,7 +121,7 @@ async function judge(
   inUse: ReadonlySet<string>,
   deps: TidyDeps,
   fetched: Map<string, string | null>,
-  idleDays: number,
+  o: { idleDays: number; desks: string },
 ): Promise<{
   remove: boolean;
   why: string;
@@ -143,7 +142,7 @@ async function judge(
   const dirs = await trustedDirs(path, deps);
   if (typeof dirs === "string") return { remove: false, why: dirs };
   // A check's folder outlived its check (Wake stopped mid-run): its edits were only ever a trial.
-  if (deps.fences && (await findFence(deps.fences, path))?.check) {
+  if (await onDesk(o.desks, path)) {
     return {
       remove: true,
       why: "its check is over",
@@ -214,10 +213,10 @@ async function judge(
   );
   if (unpushed > 0)
     return { remove: false, why: `${unpushed} commit${unpushed === 1 ? "" : "s"} on no remote` };
-  if (idle < idleDays * 24 * HOUR) return { remove: false, why: "used in the last week" };
+  if (idle < o.idleDays * 24 * HOUR) return { remove: false, why: "used in the last week" };
   return {
     remove: true,
-    why: `pushed, and untouched for ${idleDays} days`,
+    why: `pushed, and untouched for ${o.idleDays} days`,
     branch,
     repo,
     commonDir: dirs.commonDir,
@@ -244,7 +243,10 @@ export async function tidyWorktrees(
       continue;
     }
     try {
-      const verdict = await judge(path, o.history, o.inUse, deps, fetched, o.idleDays ?? IDLE_DAYS);
+      const verdict = await judge(path, o.history, o.inUse, deps, fetched, {
+        idleDays: o.idleDays ?? IDLE_DAYS,
+        desks: o.paths.desks,
+      });
       if (!verdict.remove || !verdict.repo || !verdict.commonDir) {
         if (!/^(a run is in it|used in the last week|merged, and)/.test(verdict.why)) {
           tidied.kept.push({ path, why: verdict.why });
@@ -257,8 +259,8 @@ export async function tidyWorktrees(
         [...inClone, "worktree", "remove", ...(verdict.dirty ? ["--force"] : []), path],
         verdict.repo,
       );
-      await removeDesk(path);
       await forgetWorktree(o.paths.made, path);
+      await removeDesk(o.paths.desks, path);
       await untrustCodexFolder(path);
       // A squash-merged branch is in its pull request, not in an ancestor: -D, as GitHub has it.
       if (verdict.branch && verdict.branch !== "HEAD") {

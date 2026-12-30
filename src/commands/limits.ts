@@ -3,7 +3,7 @@
 // how many one app may start in a day. Each writes the
 // config the listener reads every half minute, so it takes with no
 // restart. At most two runs at once is the pattern's ("What a run may do").
-import { type Config, loadConfig, saveConfig } from "../config";
+import { type Config, changeConfig, loadConfig } from "../config";
 import { say } from "../log";
 import { bold, cyan, dim, mark } from "../ui";
 
@@ -78,8 +78,7 @@ export async function limits(which: string | undefined, given: string | undefine
   const config = await loadConfig();
   if (which === undefined) return say(limitsLines(config).join("\n"));
   if (given === undefined) throw new Error(USAGE);
-  const next = nextLimits(config, which, given);
-  await saveConfig(next);
+  const next = changeConfig((now) => nextLimits(now, which, given));
   say(
     which === "runs"
       ? `${mark.ok()} At most ${bold(String(next.maxRuns))} run${next.maxRuns === 1 ? "" : "s"} at once, from the next claim`

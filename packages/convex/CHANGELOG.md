@@ -10,8 +10,9 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
 
 - **Ask for a fix when something breaks, and for a check of it.** `summon` takes two new kinds:
   `incident`, which Claude Code works on from `commit`, and `incident-check`, which Codex answers
-  with `yes <commit>: why` or `no <commit>: why` as the summons's `reason`. A check also names the
-  version that broke (`base`) and may name the app's `tools` it may call and a `staging` address.
+  with `yes <commit> evidence=none: why`, or the same with `no`, as the summons's `reason`. That is
+  an agent's opinion, not proof: never ship on it alone. A check also names the version that broke
+  (`base`) and may name the app's `tools` it may call and a `staging` address.
   The new fields are optional, so there is nothing to migrate and an app that sends neither kind
   changes nothing.
 - **`exposeApi` returns `incidents`, `claimIncident` and `takesIncidents`: export them to use
@@ -25,6 +26,8 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
 - **`summon` keeps the kinds `incident` and `incident-check` for incidents.** If you already used
   either name, it is now refused with `INVALID_SUMMONS` without a `repo` and a whole `commit`; any
   other kind that begins `incident-` or `incident_` is refused too.
+- **A summons past its deadline can't be claimed.** A claim ends it, even when the scheduled job
+  that would is late.
 - **An incident nobody claims within an hour fails, and `settle` never answers a check.** A settled
   check ends `dropped`, and one that finishes without a yes or a no for its commit ends `failed`.
 

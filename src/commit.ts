@@ -22,7 +22,9 @@ export async function fetchOrigin(run: Exec, clone: string): Promise<{ defaultBr
     const heads = `+refs/heads/*:${ORIGIN_HEADS}*`;
     const tags = `+refs/tags/*:${ORIGIN}/tags/*`;
     // An empty refmap: the person's own refs/remotes and tags stay as they are.
+    // A submodule's address is the change's to name, so Wake fetches none.
     const how = ["--quiet", "--prune", "--no-tags", "--refmap=", "--no-write-fetch-head"];
+    how.push("--no-recurse-submodules");
     await git(run, [...SAFE, "fetch", ...how, "origin", heads, tags], clone);
     const head = await git(run, [...SAFE, "ls-remote", "--symref", "origin", "HEAD"], clone);
     const defaultBranch = head.match(/^ref: refs\/heads\/(\S+)\tHEAD$/m)?.[1];
@@ -34,15 +36,59 @@ export async function fetchOrigin(run: Exec, clone: string): Promise<{ defaultBr
 /** Refuses a commit that is on no branch and no tag of origin's, by the last `fetchOrigin`. */
 export async function onOrigin(run: Exec, clone: string, commit: string): Promise<void> {
   if (!isCommit(commit)) throw new Shareable(NO_COMMIT);
-  // -t, not -e with ^{commit}: an annotated tag's own id isn't a commit's.
-  const type = await run(["git", "cat-file", "-t", commit], { cwd: clone });
-  if (type.code === 0 && type.stdout.trim() === "commit") {
-    const has = ["for-each-ref", "--count=1", "--contains", commit, ORIGIN];
+  // The commit has to be that id itself: a clone with SHA-1 ids reads 64 hex
+  // digits as a name, and somebody's tag of that name leads elsewhere.
+  const found = await run(["git", "rev-parse", "--verify", "--quiet", `${commit}^{commit}`], {
+    cwd: clone,
+  });
+  if (found.code === 0 && found.stdout.trim() === commit) {
+    // Only what the fetch above wrote, and pruned: anything else under `ORIGIN` came from elsewhere.
+    const fetched = [ORIGIN_HEADS, `${ORIGIN}/tags/`];
+    const has = ["for-each-ref", "--count=1", "--contains", commit, ...fetched];
     if ((await git(run, has, clone)) !== "") return;
   }
   throw new Shareable(
     `${commit} isn't on a branch of origin, nor one of its tags, so Wake won't run on it.`,
   );
+}
+
+/**
+ * The environment that keeps Wake's own git in an incident's run to what the
+ * commits hold: no filter the person has set up runs on files somebody else
+ * wrote (a `.gitattributes` in the change picks one), and none changes what
+ * is checked out. A file git-lfs keeps elsewhere stays the pointer the
+ * commit has. No hook runs, and no submodule is fetched or checked out.
+ */
+export async function plainGit(run: Exec, clone: string): Promise<Record<string, string>> {
+  const listed = await run(
+    ["git", "config", "--null", "--name-only", "--get-regexp", "^filter\\."],
+    {
+      cwd: clone,
+    },
+  );
+  // 1 is git's "none".
+  if (listed.code > 1) throw new Shareable("Wake couldn't read the clone's git filters.");
+  const names = listed.stdout
+    .split("\0")
+    .flatMap((key) => key.match(/^filter\.(.+)\.[^.]+$/s)?.[1] ?? []);
+  const settings: [string, string][] = [
+    ["submodule.recurse", "false"],
+    ["fetch.recurseSubmodules", "false"],
+    ["core.hooksPath", "/dev/null"],
+    ...[...new Set(names)].flatMap((name): [string, string][] => [
+      [`filter.${name}.smudge`, ""],
+      [`filter.${name}.clean`, ""],
+      [`filter.${name}.process`, ""],
+      [`filter.${name}.required`, "false"],
+    ]),
+  ];
+  return Object.fromEntries([
+    ["GIT_CONFIG_COUNT", String(settings.length)],
+    ...settings.flatMap(([key, value], i) => [
+      [`GIT_CONFIG_KEY_${i}`, key],
+      [`GIT_CONFIG_VALUE_${i}`, value],
+    ]),
+  ]);
 }
 
 export const NO_COMMIT =

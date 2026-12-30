@@ -137,13 +137,34 @@ test("one no machine takes in an hour fails, and says why", async () => {
   });
 });
 
+// The second PR 81 review: one whose job was late stayed claimable.
+test("past its hour it isn't claimed, though nothing has ended it yet", async () => {
+  const { t, key } = await ready();
+  const id = await t.mutation(api.summonses.summon, fix());
+  // The clock alone moves: its job hasn't run.
+  vi.setSystemTime(Date.now() + 70 * 60_000);
+  expect(await t.mutation(api.wire.claimIncident, { key, id })).toEqual({ claimed: false });
+  const [row] = await t.query(api.summonses.forSubject, { subject: "inc-1" });
+  expect(row?.state).toBe("failed");
+});
+
 test("a check is done only with a yes or a no for its own commit", async () => {
   const { t, key } = await ready();
   for (const [reason, state] of [
-    [`yes ${FIX}: test "saves" failed without the fix`, "done"],
-    [`no ${FIX}: it breaks login`, "done"],
-    [`yes ${BASE}: fine`, "failed"],
-    [`It said: yes ${FIX}: fine`, "failed"],
+    [`yes ${FIX} evidence=none: The test is "saves".`, "done"],
+    [`no ${FIX} evidence=none: it breaks login`, "done"],
+    [`yes ${BASE} evidence=none: fine`, "failed"],
+    [`unsure ${FIX} evidence=none: no idea`, "failed"],
+    [`It said: yes ${FIX} evidence=none: fine`, "failed"],
+    // It says what it rests on, and nothing else is known yet.
+    [`yes ${FIX}: fine`, "failed"],
+    [`yes ${FIX} evidence=proved: fine`, "failed"],
+    // One line, with a reason in it, and all of it an answer.
+    [`yes ${FIX} evidence=none: fine\nno ${FIX} evidence=none: broken`, "failed"],
+    [`yes ${FIX} evidence=none: fine\u2028no`, "failed"],
+    [`yes ${FIX} evidence=none: `, "failed"],
+    [`yes ${FIX} evidence=none:   `, "failed"],
+    [`yes ${FIX} evidence=none: \u200b`, "failed"],
     [undefined, "failed"],
   ] as const) {
     const subject = `check-${reason}`;
@@ -164,7 +185,7 @@ test("a check is done only with a yes or a no for its own commit", async () => {
 test("settling a check never answers it", async () => {
   const { t } = await ready();
   await t.mutation(api.summonses.summon, check());
-  const reason = `yes ${FIX}: looks fine`;
+  const reason = `yes ${FIX} evidence=none: looks fine`;
   await t.mutation(api.summonses.settle, { subject: "check-1", state: "done", reason });
   const [row] = await t.query(api.summonses.forSubject, { subject: "check-1" });
   expect(row?.state).toBe("dropped");

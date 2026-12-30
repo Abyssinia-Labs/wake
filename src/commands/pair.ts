@@ -8,7 +8,7 @@
 // same agent again replaces it.
 import { access } from "node:fs/promises";
 import { hostname } from "node:os";
-import { type Config, domainKey, loadConfig, type PairedApp, saveConfig } from "../config";
+import { type Config, changeConfig, domainKey, loadConfig, type PairedApp } from "../config";
 import { AGENT_TOOLS, type AgentTool } from "../contract";
 import { daemonFor } from "../daemon";
 import { exec } from "../exec";
@@ -87,34 +87,46 @@ export async function pair(domain: string, code: string, toolFlag?: string): Pro
   }
   const key = pairingKey(host, paired.agent);
   const config = await loadConfig();
-  const taken = nameTakenBy(config, host, paired.app);
-  if (taken) {
-    await forgetPlace(discovery, paired.placeKey).catch(() => undefined);
+  const refuseTaken = (now: Config): void => {
+    const taken = nameTakenBy(now, host, paired.app);
+    if (!taken) return;
     throw new Error(
       `${host} calls itself ${paired.app}, the name ${taken} is paired under, so Wake didn't pair it. If ${host} really is ${paired.app}, run wakectl forget ${taken} first.`,
     );
+  };
+  try {
+    refuseTaken(config);
+  } catch (error) {
+    await forgetPlace(discovery, paired.placeKey).catch(() => undefined);
+    throw error;
   }
   const owner = await mcpOwner(tool, paired.app, host);
-  // The same agent paired before, under this key or the old domain-only one.
-  for (const [old, app] of pairingsOf(config, host)) {
-    if (app.agent.id === paired.agent.id && old !== key) {
-      delete config.apps[old];
-      await keychain.delete(old);
-    }
-  }
   await keychain.set(key, paired.placeKey);
-  config.apps[key] = {
-    domain: host,
-    app: paired.app,
-    agent: paired.agent,
-    ...(discovery.transport === "convex"
-      ? { convexUrl: discovery.convexUrl }
-      : { transport: discovery.transport }),
-    httpBase: discovery.httpBase,
-    pairedAt: Date.now(),
-    ...(tool ? { tool } : {}),
-  };
-  await saveConfig(config);
+  // The same agent paired before, under this key or the old domain-only one.
+  const replaced = (now: Config): string[] =>
+    pairingsOf(now, host)
+      .filter(([old, app]) => app.agent.id === paired.agent.id && old !== key)
+      .map(([old]) => old);
+  let gone: string[] = [];
+  changeConfig((now) => {
+    // Asked again: another pairing may have taken the name in the meantime.
+    refuseTaken(now);
+    gone = replaced(now);
+    const others = Object.entries(now.apps).filter(([old]) => !gone.includes(old));
+    const app: PairedApp = {
+      domain: host,
+      app: paired.app,
+      agent: paired.agent,
+      ...(discovery.transport === "convex"
+        ? { convexUrl: discovery.convexUrl }
+        : { transport: discovery.transport }),
+      httpBase: discovery.httpBase,
+      pairedAt: Date.now(),
+      ...(tool ? { tool } : {}),
+    };
+    return { ...now, apps: { ...Object.fromEntries(others), [key]: app } };
+  });
+  for (const old of gone) await keychain.delete(old);
 
   say(
     `${mark.ok()} Paired with ${bold(paired.app)} as ${bold(paired.agent.name)}, run by ${bold(TOOL_NAMES[tool])}`,
@@ -164,12 +176,13 @@ export async function forget(domain: string): Promise<void> {
       });
       await keychain.delete(key);
     }
-    delete config.apps[key];
+    changeConfig((now) => {
+      const { [key]: _gone, ...apps } = now.apps;
+      if (Object.values(apps).some((one) => one.domain === app.domain)) return { ...now, apps };
+      // The app is gone from here, and the consent to start runs by itself with it.
+      const { [app.domain]: _consent, ...incidents } = now.incidents;
+      return { ...now, apps, incidents };
+    });
     say(`${mark.ok()} Forgot ${bold(app.agent.name)} on ${bold(app.domain)}`);
-    // The app is gone from here, and the consent to start runs by itself with it.
-    if (!Object.values(config.apps).some((one) => one.domain === app.domain)) {
-      delete config.incidents[app.domain];
-    }
   }
-  await saveConfig(config);
 }

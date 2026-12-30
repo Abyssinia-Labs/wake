@@ -19,7 +19,7 @@ afterAll(() => rm(home, { recursive: true, force: true }));
 const DAY = 24 * 60 * 60_000;
 const now = Date.now();
 const clone = join(home, "clone");
-const paths = { made: join(home, "worktrees.json") } as Paths;
+const paths = { made: join(home, "worktrees.json"), desks: join(home, "desks.json") } as Paths;
 const fences = join(home, "fences");
 const who = ["-c", "user.name=Wake", "-c", "user.email=wake@example.com"];
 const history: RunRecord[] = [];

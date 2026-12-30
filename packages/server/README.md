@@ -211,13 +211,15 @@ const repo = "acme/widgets";
 // Claude Code writes the fix, from what is live or the release that was rolled back.
 await wake.summon({ agent: claude, owner, askedBy: owner, subject: "INC-7", kind: "incident", target, repo, branch: "inc-7-fix", commit: liveCommit, prompt });
 // Codex checks one commit of it against what broke: no branch, and a subject per commit, since a
-// live summons is joined. `tools` are your MCP tools it may call, and with `staging` a yes needs a
-// replay there by one of them.
+// live summons is joined. `tools` are your MCP tools it may call, and `staging` is where it is asked
+// to replay the failure with them.
 await wake.summon({ agent: codex, owner, askedBy: owner, subject: `INC-7:${fixCommit}`, kind: "incident-check", target, repo, commit: fixCommit, base: liveCommit, tools: ["getIncident", "replayEvent"], staging, prompt });
 ```
 
-The check ends `done` with the reason `yes <commit>: why` or
-`no <commit>: why`; `failed` means there is no answer. `hooks.ended` hears
+The check ends `done` with the reason `yes <commit> evidence=none: why` or
+`no <commit> evidence=none: why`; `failed` means there is no answer. A yes
+is a second agent's opinion, and Wake has proved none of it: never ship on
+it alone. `hooks.ended` hears
 both. `summon` throws `NO_INCIDENT_PLACE` while no machine of the agent's
 runs a Wake that takes incidents: tell its owner to update it. The spec's [Incidents](../../docs/spec/wake-v1.md#incidents) has the
 rules, what the prompt should say and what a machine refuses.

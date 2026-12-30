@@ -73,6 +73,9 @@ export function newHome(): void {
     paused: at("paused"),
     worktrees: at("worktrees"),
     made: at("worktrees.json"),
+    desks: at("desks.json"),
+    listener: at("listener.lock"),
+    groups: at("groups.json"),
     branches: at("branches.json"),
     fences: at("fences"),
     clones: at("clones.json"),
@@ -111,26 +114,12 @@ export const check = (sha: string, over: Partial<Summons> = {}): Summons => {
   return { ...rest, id: "check", kind: "incident-check", base: live, ...over };
 };
 
-/** What a checker says and Wake sees of it: a yes that names its test, and the test's two runs. */
-export function answered(verdict: string, sha = fixed, staging: unknown = null): ClaudeResult {
-  const command = "bun test live.test.ts";
-  const said = {
-    commit: sha,
-    verdict,
-    reason: "Saving works again.",
-    evidence: {
-      test: "saves twice",
-      command,
-      without_fix: { exit_code: 1, result: "1 fail" },
-      with_fix: { exit_code: 0, result: "1 pass" },
-      staging,
-    },
-  };
-  const run = (exit: number) => ({ command: `/bin/zsh -lc 'cd candidate && ${command}'`, exit });
+/** What a checker says: a yes names its test. */
+export function answered(verdict: string, sha = fixed): ClaudeResult {
+  const test = { name: "saves twice", command: ["bun", "test", "live.test.ts"] };
   return {
     ok: true,
-    said: JSON.stringify(said),
-    seen: { commands: [run(0), run(1), run(0)], calls: [] },
+    said: JSON.stringify({ commit: sha, verdict, reason: "Saving works again.", test }),
   };
 }
 

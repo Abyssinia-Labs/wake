@@ -102,6 +102,10 @@ test("no project's documents reach a check, and of the app's tools only those it
     'web_search="disabled"',
     "features.memories=false",
     "agents.enabled=false",
+    // The person's own hooks run outside the sandbox, and a folder around it has instructions.
+    "features.hooks=false",
+    "notify=[]",
+    "project_root_markers=[]",
     'mcp_servers.example.enabled_tools=["getIncident","replayEvent"]',
     'shell_environment_policy.set.GIT_NO_REPLACE_OBJECTS="1"',
   ]) {
@@ -111,6 +115,10 @@ test("no project's documents reach a check, and of the app's tools only those it
   expect(args[args.indexOf("--cd") + 1]).toBe("/w/check-0123");
   // Below the folder Codex starts in, so its own guard of .git doesn't reach it.
   expect(args.join(" ")).toContain('"/w/check-0123/candidate/.git"="read"');
+  // It writes in the candidate alone, so nothing of its own is left around it.
+  expect(args.join(" ")).toContain('":workspace_roots"="read"');
+  expect(args.join(" ")).toContain('"/w/check-0123/candidate"="write"');
+  expect(codexArgs(base).join(" ")).toContain('":workspace_roots"="write"');
   // No tool named: the app's server is off like the rest.
   const none = codexArgs({ ...base, check: { ...asked, tools: [] } });
   expect(none).toContain("mcp_servers.example.enabled=false");
@@ -135,6 +143,9 @@ test("a check is told what it compares and what counts, and nothing of an ordina
   expect(prompt).not.toContain("origin/main");
   expect(prompt).toContain("only these: getIncident, replayEvent.");
   expect(prompt).not.toContain("staging, at");
+  // It is asked for an opinion, and told of no proof Wake would make of it.
+  expect(prompt).not.toMatch(/compares|evidence:|exit_code/);
+  expect(prompt).toContain("a list of the program and each argument");
   expect(prompt).not.toMatch(/wakectl push|open a pull request/i);
   const staging = "https://pr-7.staging.app.example";
   expect(codexPrompt({ ...check, check: { ...asked, staging } })).toContain(`at ${staging}`);
@@ -148,16 +159,17 @@ test("a fix is told where it starts, and when it is the last attempt", () => {
   expect(fix(2)).toContain("It is the last");
 });
 
-test("the last thing Codex said comes back, with the commands and tools Wake saw", async () => {
+test("the last thing Codex said comes back, and nothing about what it seemed to do", async () => {
   const done = (item: Record<string, unknown>): string =>
     JSON.stringify({ type: "item.completed", item });
   let env: NodeJS.ProcessEnv | undefined;
+  let left: boolean | undefined;
   const spawn: Spawn = async (_args, o) => {
     env = o.env;
+    left = o.leaveNothing;
     for (const line of [
       done({ type: "agent_message", text: "Looking." }),
       done({ type: "command_execution", command: "bun test a", exit_code: 1, status: "failed" }),
-      done({ type: "command_execution", command: "sleep 9", exit_code: null, status: "declined" }),
       done({ type: "mcp_tool_call", server: "example", tool: "getIncident", status: "completed" }),
       done({ type: "agent_message", text: "{}" }),
       JSON.stringify({ type: "turn.completed" }),
@@ -166,13 +178,8 @@ test("the last thing Codex said comes back, with the commands and tools Wake saw
     }
     return { code: 0, timedOut: false };
   };
-  expect(await runCodex(check, spawn)).toEqual({
-    ok: true,
-    said: "{}",
-    seen: {
-      commands: [{ command: "bun test a", exit: 1 }],
-      calls: [{ server: "example", tool: "getIncident", ok: true }],
-    },
-  });
+  expect(await runCodex(check, spawn)).toEqual({ ok: true, said: "{}" });
+  // What a check leaves running is ended with it (proc-end.ts).
+  expect(left).toBe(true);
   expect(env?.GIT_NO_REPLACE_OBJECTS).toBe("1");
 });

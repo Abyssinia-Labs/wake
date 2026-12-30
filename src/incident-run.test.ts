@@ -94,6 +94,61 @@ describe("a fix", () => {
     expect(await there(paths.attempts)).toBe(false);
   });
 
+  // The second PR 81 review: both were taken for origin's.
+  test("a ref Wake didn't just fetch, or a tag that looks like an id, is no commit of origin's", async () => {
+    const tree = await git(exec, ["rev-parse", `${live}^{tree}`], clone);
+    const local = await git(exec, [...who, "commit-tree", tree, "-m", "mine", "-p", live], clone);
+    await git(exec, ["update-ref", "refs/wake/origin/extra/local", local], clone);
+    const outcome = await start(fix("inc-4b", local), "claude", never);
+    expect(outcome.reason).toContain("isn't on a branch of origin");
+    const name = "c".repeat(64);
+    await git(exec, ["update-ref", `refs/tags/${name}`, live], clone);
+    const tagged = await start(fix("inc-4b", name), "claude", never);
+    expect(tagged.reason).toContain("isn't on a branch of origin");
+  });
+
+  test("runs none of the person's filters on it, and fetches no submodule", async () => {
+    await git(exec, ["checkout", "-q", "--detach", live], clone);
+    await commit(clone, ".gitattributes", "*.txt filter=evil\n");
+    const odd = await commit(clone, "raw.txt", "as committed");
+    await git(exec, ["push", "-q", "origin", `${odd}:refs/heads/odd`], clone);
+    await git(exec, ["checkout", "-q", "main"], clone);
+    const ran = join(dir, "filter-ran");
+    const settings = [
+      ["filter.evil.smudge", `touch ${ran}; sed s/committed/changed/`],
+      ["filter.evil.clean", `touch ${ran}; cat`],
+      ["filter.evil.required", "true"],
+      ["submodule.recurse", "true"],
+      ["fetch.recurseSubmodules", "true"],
+    ] as const;
+    for (const [key, value] of settings) await git(exec, ["config", key, value], clone);
+    const fetched: string[][] = [];
+    try {
+      const outcome = await start(
+        fix("inc-5f", odd),
+        "claude",
+        async (run) => {
+          expect(await Bun.file(join(run.cwd, "raw.txt")).text()).toBe("as committed");
+          return { ok: true };
+        },
+        {
+          deps: {
+            exec: async (cmd, options) => {
+              if (cmd.includes("fetch")) fetched.push(cmd);
+              return await exec(cmd, options);
+            },
+          },
+        },
+      );
+      expect(outcome.outcome).toBe("done");
+      expect(await there(ran)).toBe(false);
+      expect(fetched).toHaveLength(1);
+      expect(fetched[0]).toContain("--no-recurse-submodules");
+    } finally {
+      for (const [key] of settings) await git(exec, ["config", "--unset", key], clone);
+    }
+  });
+
   test("a release whose branch is gone is found by its tag", async () => {
     const other = join(dir, "other");
     await git(exec, ["clone", "-q", origin, other]);

@@ -38,16 +38,15 @@ export function checkRules(o: Pick<ClaudeRun, "runName">, check: CheckAsked): st
     check.tools.length > 0
       ? `Of the app's tools you may call only these: ${check.tools.join(", ")}.`
       : "You have none of the app's tools.",
-    `Read the change with git -C candidate diff ${base} HEAD. Then show that its test means something. Run the fix's own test and see it pass. Take the fix out of the files but leave the test, run the same command again and see it fail the way the incident did. Then put the fix back.`,
-    "Run that test as one plain command, the same both times: no pipe, no ;, no redirect, and nothing after it, so that its exit code is the test's. Wake compares your answer with the commands it saw you run.",
-    `git can't write here: to take a file back to how it was, use git -C candidate show ${base}:<path>, and git -C candidate show HEAD:<path> to put it back. Your edits are thrown away when you finish. You can't commit, push or reach the network; don't try to get around that. Don't write the fix yourself.`,
+    `Read the change with git -C candidate diff ${base} HEAD. Then find out whether its test means something. Run the fix's own test and see it pass. Take the fix out of the files but leave the test, run the same command again and see it fail the way the incident did. Then put the fix back.`,
+    `git can't write here: to take a file back to how it was, use git -C candidate show ${base}:<path>, and git -C candidate show HEAD:<path> to put it back. You can write only in ./candidate, and your edits are thrown away when you finish. You can't commit, push or reach the network; don't try to get around that. Don't write the fix yourself.`,
     ...(check.staging
       ? [
-          `The app also has the change on staging, at ${check.staging}. Replay the failure there with the app's tools and see that it is gone. Without that you can't say yes.`,
+          `The app also has the change on staging, at ${check.staging}. Replay the failure there with the app's tools and see that it is gone; if you couldn't, don't say yes.`,
         ]
       : []),
-    `Your final message is one JSON object, and nothing else counts as your answer. commit: ${commit}. verdict: yes, no or unsure. reason: why, in one sentence, naming no folder of this machine; for a no it goes back to the agent that fixes. evidence: test, the test's name; command, exactly as you ran it; without_fix and with_fix, each the exit_code and what it printed that matters; staging, the tool you replayed it with and what came of it, or null.`,
-    "Say yes only when you saw that test fail without the fix and pass with it. Say no if there is no such test, if it passes without the fix, if other tests now fail, or if the change does more than the fix needs. If you couldn't tell, say unsure: it is never held against you, and a wrong yes breaks what people use.",
+    `Your final message is one JSON object, and nothing else counts as your answer. commit: ${commit}. verdict: yes, no or unsure. reason: why, in one sentence, naming no folder of this machine; for a no it goes back to the agent that fixes. test: the test that shows the fix, with its name and its command, a list of the program and each argument as they would be run in ./candidate, with no shell; null when there is none.`,
+    "Your answer is passed on as your opinion, not as proof, with the test and command you name. Say yes only when you saw that test fail without the fix and pass with it. Say no if there is no such test, if it passes without the fix, if other tests now fail, or if the change does more than the fix needs. If you couldn't tell, say unsure: it is never held against you, and a wrong yes breaks what people use.",
     ...(o.runName
       ? [`Anything you post through the app ends with: Codex via Wake · run ${o.runName}.`]
       : []),

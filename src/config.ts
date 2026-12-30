@@ -1,10 +1,12 @@
 // Where Wake keeps things, and what it remembers between runs. Place keys
 // are not here: they live in the Keychain (secrets.ts).
 
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { type Agent, type AgentTool, isRepo, type Transport } from "./contract";
+import { hold } from "./lock";
 import { type Models, readModels } from "./models";
 import { fenceDir } from "./run-fence";
 
@@ -80,6 +82,12 @@ export type Paths = {
   worktrees: string;
   /** The list of worktrees Wake made (made.ts). */
   made: string;
+  /** The folders Wake made to put a check's worktree in (made.ts). */
+  desks: string;
+  /** Held by the one listener these files have (lock.ts), and which process it is. */
+  listener: string;
+  /** The agents it started that are still going, so the next one ends those of one that died (run-groups.ts). */
+  groups: string;
   /** The local branches Wake made (made.ts), so a run never takes over one of the person's. */
   branches: string;
   /** What each run's tools may reach (run-fence.ts). */
@@ -128,6 +136,9 @@ export function paths(env: NodeJS.ProcessEnv = process.env, platform = process.p
     paused: join(home, "paused"),
     worktrees: join(home, "worktrees"),
     made: join(home, "worktrees.json"),
+    desks: join(home, "desks.json"),
+    listener: join(home, "listener.lock"),
+    groups: join(home, "groups.json"),
     branches: join(home, "branches.json"),
     // Always here, $WAKE_HOME or not: the run tools read only here (run-fence.ts).
     fences: fenceDir(platform),
@@ -203,11 +214,16 @@ function positive(v: unknown): number | undefined {
   return typeof v === "number" && Number.isInteger(v) && v > 0 ? v : undefined;
 }
 
-export async function loadConfig(): Promise<Config> {
-  const file = Bun.file(paths().config);
+function readConfig(): Config {
   const base = defaults();
-  if (!(await file.exists())) return base;
-  const raw: unknown = await file.json();
+  let text: string;
+  try {
+    text = readFileSync(paths().config, "utf8");
+  } catch (error) {
+    if ((error as { code?: unknown }).code === "ENOENT") return base;
+    throw error;
+  }
+  const raw: unknown = JSON.parse(text);
   if (typeof raw !== "object" || raw === null) return base;
   const v = raw as Record<string, unknown>;
   const apps = typeof v.apps === "object" && v.apps !== null ? v.apps : {};
@@ -232,29 +248,48 @@ export async function loadConfig(): Promise<Config> {
   };
 }
 
-/** What `kept` and `config` both consent to, where runs are approved. */
-function consented(config: Config, kept: Record<string, string[]>): Record<string, string[]> {
+export async function loadConfig(): Promise<Config> {
+  return readConfig();
+}
+
+/** Consent as `config` has it, without a repository that isn't approved (any more). */
+function consented(config: Config): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   for (const [domain, repos] of Object.entries(config.incidents)) {
-    const both = repos.filter(
-      (repo) => kept[domain]?.includes(repo) && repoApproved(config, domain, repo),
-    );
-    if (both.length > 0) out[domain] = both;
+    const kept = repos.filter((repo) => repoApproved(config, domain, repo));
+    if (kept.length > 0) out[domain] = kept;
   }
   return out;
 }
 
+/** How long a command waits for another that is changing the config: each takes a moment. */
+const CONFIG_WAIT_MS = 10_000;
+
 /**
+ * The one way the config changes. `change` gets it as it is now, under a
+ * lock no other command holds at the same time, and answers it with its own
+ * entry changed: whatever a command read before (setup asks questions in
+ * between) may have been taken back since, and must not come back with it.
  * Written whole and renamed into place, so a listener never reads half a
- * file. Consent for incidents is only ever given by `wakectl incidents
- * allow`, which says so with `consents`: any other command may have read the
- * config long before (setup asks questions in between), and must not bring
- * back what was taken away meanwhile. A repository no longer approved loses
- * it, whichever command took the approval.
+ * file. A repository no longer approved loses its incidents' consent,
+ * whichever command took the approval. All of it in one go, with nothing
+ * awaited in between.
  */
-export async function saveConfig(config: Config, o: { consents?: boolean } = {}): Promise<void> {
-  const kept = o.consents ? config.incidents : (await loadConfig()).incidents;
-  await writeJson(paths().config, { ...config, incidents: consented(config, kept) });
+export function changeConfig(change: (now: Config) => Config): Config {
+  const file = paths().config;
+  const lock = hold(`${file}.lock`, CONFIG_WAIT_MS);
+  if (!lock) throw new Error("Another wakectl is changing Wake's settings. Try again.");
+  try {
+    const next = change(readConfig());
+    const kept = { ...next, incidents: consented(next) };
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    const temporary = `${file}.${process.pid}.tmp`;
+    writeFileSync(temporary, `${JSON.stringify(kept, null, 2)}\n`, { mode: 0o600 });
+    renameSync(temporary, file);
+    return kept;
+  } finally {
+    lock.release();
+  }
 }
 
 export async function writeJson(path: string, value: unknown): Promise<void> {

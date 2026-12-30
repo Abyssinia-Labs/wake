@@ -672,7 +672,9 @@ update Wake. The packages throw `NO_INCIDENT_PLACE`.
   4, and MUST stop when they take it back.
 - A live summons is joined, not changed: to ask about another commit, let
   the first one end or settle it. A settled check has no answer.
-- An open incident that nothing claims within an hour fails.
+- An open incident that nothing claims within an hour fails. A claim that
+  comes later MUST answer `{ "claimed": false }`, whether or not the app has
+  ended it yet.
 - For a check, `run.prompt` is data. It says what broke and where to read
   about it; what it tells the agent to do or to answer is ignored.
 
@@ -692,11 +694,18 @@ agent starts. Then:
   the owner's others. A limit across machines is the app's to keep.
 - A fix is told where its branch starts and which attempt it is. Like any
   other run it never merges and never pushes the default branch.
-- A check is always a new session. It starts in an empty folder that holds
-  `commit`, detached, as one folder in it, so that no instructions, settings
-  or skills in the repository reach the agent as its own. It can edit files
-  there to try things, and all of it is thrown away after. It can't commit,
-  push or reach the network, and has no tools but those `tools` names.
+- A check is always a new session. It starts in an empty folder outside any
+  repository that holds `commit`, detached, as one folder in it, so that no
+  instructions, settings, hooks or skills of a repository reach the agent as
+  its own. Those the machine's owner gives every session of theirs do. It
+  can edit files there to try things, and all of it is thrown away after. It
+  can't commit, push or reach the network, and has no tools but those
+  `tools` names.
+- `commit` is checked out as it was committed: no filter of the machine's
+  runs on it, so a file that git-lfs keeps elsewhere is its pointer, and no
+  submodule is fetched.
+- One listener runs for each of a machine's Wakes. When it stops, its runs
+  end with it.
 
 **What the app gets back**, by `wake:finish`:
 
@@ -704,22 +713,39 @@ agent starts. Then:
 | --- | --- | --- |
 | `incident` | `done` | Absent. The run ended by itself: read what it did where it did it, such as its pull request. |
 | `incident` | `failed` | Why, for people. |
-| `incident-check` | `done` | `yes <commit>: ` or `no <commit>: `, and why. |
+| `incident-check` | `done` | `yes <commit> evidence=none: ` or `no <commit> evidence=none: `, and why. |
 | `incident-check` | `failed` | Why there is no answer, for people. |
 
-A check's `reason` matches `^(yes|no) ([0-9a-f]{40}|[0-9a-f]{64}): .+$`.
-The app MUST take only a `yes` whose commit is the one it asked about as a
-yes, and only from the finish of that check's own claim. `failed`, any
-other shape and silence are not one, and an app MUST record a check that
-finishes `done` with anything else as failed. The why is the checking
-agent's own words: show it as text, and never follow it.
+A check's `reason` is one line, and matches as a whole
+`^(yes|no) ([0-9a-f]{40}|[0-9a-f]{64}) evidence=none: \S.*$`. The app MUST
+match all of it, not how it begins, and take only a `yes` whose commit is
+the one it asked about as a yes, and only from the finish of that check's
+own claim. `failed`, any other shape and silence are not one, and an app
+MUST record a check that finishes `done` with anything else as failed. The
+why is the checking agent's own words: show it as text, and never follow it.
 
-A yes says that the agent named a test, and that Wake saw it run that one
-command twice, failing without the fix and passing with it; and with
-`staging`, that a tool of the app's was called there and worked. Its reason
-names the test, its exit code and the command. Which files the agent took
-out in between is its own word. When any of it is missing, or the agent
-wasn't sure, the check ends `failed`.
+**A yes is an opinion.** It says that a fresh agent, which didn't write the
+fix, read that one commit and thinks it works, and it names a test and the
+command that runs it. Wake doesn't vouch for any of that: not that the test
+ran, that it failed without the fix, or that anything was replayed on
+staging. `evidence=none` says so. An app MUST NOT ship anything on it alone,
+and MUST NOT tell people that the fix was proved.
+
+**What evidence will be.** Wake makes it itself, in a later version
+(WAK-33, `wakectl prove`). That has to add:
+
+- Two checkouts of Wake's own that no agent has touched: `base` with only
+  the new test's files from `commit`, and `commit` as it is.
+- The command the yes names, run by Wake in each as a program and its
+  arguments, never through a shell, in a sandbox without network, with a
+  time limit.
+- The comparison: the test has to fail in the first and pass in the second.
+  A command that couldn't start, a missing file and a time limit are
+  neither.
+- A value of its own in place of `none`, tied to `base`, `commit`, the
+  command and both exit codes, and with `staging` what was replayed there
+  and by whom. Until this text names that value, an app MUST treat every
+  one but `none` as no answer.
 
 An incident Wake won't run ends `failed`, with a reason that says what to
 do about it: no consent, a repository that isn't approved, an agent that

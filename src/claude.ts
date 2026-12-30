@@ -10,7 +10,7 @@ import { type CheckAsked, checkRules, fixRules, type IncidentFix } from "./incid
 import { runEnv, runGit } from "./launchers";
 import { modelArgs, type ToolModel } from "./models";
 import { finishWithin } from "./proc-end";
-import type { CheckServers, Seen } from "./runners/codex-check";
+import type { CheckServers } from "./runners/codex-check";
 import { TOOL_NAMES } from "./tools";
 
 export type ClaudeRun = {
@@ -71,9 +71,8 @@ export type ClaudeRun = {
 export type ClaudeResult = {
   ok: boolean;
   reason?: string;
-  /** The last thing the agent said, which is a check's answer, and what Wake saw it do (verdict.ts). */
+  /** The last thing the agent said, which is a check's answer (verdict.ts). */
   said?: string;
-  seen?: Seen;
 };
 
 export function rules(
@@ -197,6 +196,8 @@ export type Spawn = (
     signal?: AbortSignal;
     /** The tool's environment; the listener's when absent. */
     env?: NodeJS.ProcessEnv;
+    /** For an incident: nothing the tool started goes on once it has ended. */
+    leaveNothing?: boolean;
   },
 ) => Promise<{ code: number; timedOut: boolean }>;
 
@@ -219,6 +220,8 @@ async function eachLine(
 export const spawnClaude: Spawn = async (args, o) => {
   const proc = Bun.spawn(args, {
     cwd: o.cwd,
+    // A process group of its own, which Wake can end whole (run-groups.ts).
+    detached: true,
     ...(o.env ? { env: o.env } : {}),
     stdin: new Blob([o.stdin]),
     stdout: "pipe",
@@ -232,6 +235,8 @@ export const spawnClaude: Spawn = async (args, o) => {
   const finished = Promise.all([heard, proc.exited]).then(([, code]) => code);
   const { value, timedOut } = await finishWithin(proc, finished, {
     timeoutMs: o.timeoutMs,
+    agent: true,
+    ...(o.leaveNothing ? { leaveNothing: true } : {}),
     ...(o.signal ? { signal: o.signal } : {}),
   });
   // Whatever a program Wake had to leave still says is not this run's any more.
@@ -247,6 +252,7 @@ export async function runClaude(o: ClaudeRun, spawn: Spawn = spawnClaude): Promi
     ...(env ? { env } : {}),
     stdin: o.prompt,
     timeoutMs: o.timeoutMs,
+    ...(o.incident ? { leaveNothing: true } : {}),
     ...(o.signal ? { signal: o.signal } : {}),
     onLine: (line) => {
       result = resultOf(line) ?? result;

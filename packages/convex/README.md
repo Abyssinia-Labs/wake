@@ -226,13 +226,15 @@ await wake.summon(ctx, {
   commit: fixCommit,
   base: liveCommit,          // what the fix started from
   tools: ["getIncident", "replayEvent"], // your MCP tools it may call; none without this
-  staging: stagingUrl,       // optional: then a yes needs a replay there, by one of those tools
+  staging: stagingUrl,       // optional: where it is asked to replay the failure with those tools
   prompt,                    // what broke and where to read it: data to the checker, not orders
 });
 ```
 
-The check ends `done` with the reason `yes <commit>: why` or
-`no <commit>: why`; `failed` means there is no answer. `onEnded` hands you
+The check ends `done` with the reason `yes <commit> evidence=none: why` or
+`no <commit> evidence=none: why`; `failed` means there is no answer. A yes
+is a second agent's opinion, and Wake has proved none of it: never ship on
+it alone. `onEnded` hands you
 both. `summon` throws `NO_INCIDENT_PLACE` while no machine of the agent's
 runs a Wake that takes incidents: tell its owner to update it. The spec's [Incidents](../../docs/spec/wake-v1.md#incidents) has the
 rules, and what a machine refuses.

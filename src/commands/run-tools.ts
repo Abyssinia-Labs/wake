@@ -90,12 +90,18 @@ export async function bodyFromFile(r: FenceRecord, path: string): Promise<string
   }
   let handle: Awaited<ReturnType<typeof open>>;
   try {
-    handle = await open(join(r.cwd, name), constants.O_RDONLY | constants.O_NOFOLLOW);
+    // O_NONBLOCK: opening a named pipe would otherwise wait for ever.
+    handle = await open(
+      join(r.cwd, name),
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
   } catch {
     throw new Refused(`There is no file ${name} in the run's worktree, or it is a link.`);
   }
   try {
-    if (!(await handle.stat()).isFile()) throw new Refused(`${name} isn't a file.`);
+    const found = await handle.stat();
+    if (!found.isFile()) throw new Refused(`${name} isn't a file.`);
+    if (found.nlink > 1) throw new Refused(`${name} is a hard link to another file.`);
     return await readCapped(handle);
   } finally {
     await handle.close();

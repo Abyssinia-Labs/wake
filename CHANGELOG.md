@@ -8,6 +8,27 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
 
 ## Unreleased
 
+### Added
+
+- **A Codex run that changes code ends with a pull request.** Codex can't commit in its sandbox,
+  so it leaves a message in `wake-commit.md`, and Wake commits the changes with it, pushes the
+  branch and opens the pull request. Hooks, filters and commit signing stay off. Without a message
+  nothing is committed, and a failed run's changes stay in its worktree.
+- **Wake refuses a Codex change it shouldn't commit, and says why.** Workflow files,
+  `.gitattributes`, submodules, git folders, links that leave the worktree, files that need a git
+  filter (Git LFS), and anything that looks like a secret. The app shows the reason, and the
+  changes stay in the worktree.
+
+### Fixed
+
+- **Codex runs start again with Codex's own installer.** It links its command through a second
+  link that a run wasn't allowed to read, so Codex's sandbox stopped before the run began.
+
+### Security
+
+- **A push or fetch by a run no longer goes into submodules.** Git would have run there, outside
+  the sandbox, with the settings of whatever repository the run had put in that folder.
+
 ## 0.7.2 — 2026-12-14
 
 ### Fixed

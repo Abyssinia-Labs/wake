@@ -262,11 +262,34 @@ clone whose settings that can run a command changed since it first saw it
 `--sandbox enabled`: a command runs sandboxed with no network, except
 Wake's run tools. Cursor's sandbox does not hide your credentials from a
 shell command, so for a repository where that matters, pair Claude Code or
-Codex. A Codex run has no network and reads what a Claude Code run reads;
-Codex keeps git's folder read-only, so it leaves its changes for you to
-commit, and Wake pushes anything already committed on its branch when it
-ends. Wake installs dependencies with `--ignore-scripts`, and approves a
+Codex. A Codex run has no network, reads what a Claude Code run reads, and
+can't write git's folder, so Wake finishes its work (below). Wake installs dependencies with `--ignore-scripts`, and approves a
 Cursor run's MCP servers only when the branch lists none of its own.
+
+**How a Codex run's work is committed.** When a change is ready, the run
+writes its commit message in `wake-commit.md` in the worktree's top folder.
+After the run, Wake commits everything uncommitted in the worktree with that
+message, under your git name, pushes the branch and opens the pull request
+with the same text (or adds to the one that is open). That includes edits of
+your own you left there. Without the file nothing is committed, and neither
+is anything from a run that failed. Wake runs outside the sandbox, so it
+reads the worktree with a git folder of its own: no hooks, filters, diff
+programs or signing, so the commit is unsigned, and `@names` in the message
+notify nobody. It refuses the whole change, tells the app why and leaves
+it in the worktree when the change:
+
+- touches `.github/workflows`, `.github/actions`, `.gitattributes`,
+  `.gitmodules`, a submodule or a git folder;
+- has a symbolic link that leads out of the worktree, or a hard link;
+- has what looks like a secret: a file such as `.env` or `id_ed25519`, a
+  known token format, a private key, a password in a URL, or a random value
+  under a name such as `API_KEY`, in a file or in the message;
+- has a file that needs a git filter, such as Git LFS;
+- is over 2,000 files, 10 MB in one file or 100 MB in all.
+
+It also refuses when the clone's git settings changed during the run, or the
+worktree is on another branch or in the middle of a merge. The check for
+secrets knows common shapes, not every secret: read the pull request.
 
 **What an app can claim.** An app names itself when it pairs, and a run
 may use the MCP server of that name. So Wake pairs one domain per name,

@@ -23,6 +23,7 @@ import {
   type Summons,
 } from "./contract";
 import type { Exec } from "./exec";
+import { type Finished, finishCodexRun } from "./finish/finish";
 import { herdrRunning, runInHerdr } from "./herdr";
 import type { Waiting } from "./herdr-waiting";
 import { lastRunOn, readHistory } from "./history";
@@ -30,7 +31,7 @@ import { installDependencies } from "./install";
 import { madeBranches, madeWorktrees, rememberBranch, rememberWorktree } from "./made";
 import { describeModel } from "./models";
 import { findClone } from "./repos";
-import { type Guard, type Guarded, pushAfterRun, realGuard } from "./run-guard";
+import { type Guard, type Guarded, realGuard } from "./run-guard";
 import { runName, runTitle } from "./run-name";
 import { runCodex } from "./runners/codex";
 import { runCursor } from "./runners/cursor";
@@ -62,8 +63,8 @@ export type RunDeps = {
   guard?: Guard;
   /** The local branches Wake made, as `<clone>#<branch>` (made.ts). */
   madeBranches?: () => Promise<string[]>;
-  /** Pushes a Codex run's branch after it ends, saying what it did (run-tools.ts). */
-  pushAfter?: (cwd: string) => Promise<string | null>;
+  /** Commits, pushes and opens the pull request for a Codex run after it ends (finish/finish.ts). */
+  finish?: (cwd: string, o: { ok: boolean; name: string }) => Promise<Finished>;
   /** Whether the tool is signed in; null when it doesn't say (tool-signin.ts). */
   signedIn?: (tool: AgentTool) => Promise<boolean | null>;
 };
@@ -71,7 +72,7 @@ export type RunDeps = {
 export const realDeps = (exec: Exec, fences: string = paths().fences): RunDeps => ({
   exec,
   guard: realGuard(fences),
-  pushAfter: (cwd) => pushAfterRun(exec, fences, cwd),
+  finish: (cwd, o) => finishCodexRun(exec, fences, cwd, o),
   herdrUp: () => herdrRunning(exec),
   signedIn: (tool) => toolSignedIn(exec, tool),
   claude: async (run, how) => {
@@ -324,10 +325,11 @@ async function runOne(
   } finally {
     clearInterval(beat);
   }
-  // Codex has no network in its sandbox, so Wake pushes what it committed (runners/codex.ts).
+  // Codex can neither commit nor reach the network in its sandbox, so Wake does (finish/finish.ts).
   if (tool === "codex" && defaultBranch && !o.signal?.aborted) {
-    const pushed = await o.deps.pushAfter?.(cwd);
-    if (pushed) o.onEvent?.(pushed);
+    const finished = await o.deps.finish?.(cwd, { ok: result.ok, name });
+    for (const line of finished?.lines ?? []) o.onEvent?.(line);
+    if (result.ok && finished?.failed) result = { ok: false, reason: finished.failed };
   }
   if (result.ok) return { id: summons.id, outcome: "done" };
   // A tool ended by `wakectl stop` exits like a failure; the app hears why.

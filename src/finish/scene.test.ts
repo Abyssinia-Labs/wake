@@ -1,0 +1,114 @@
+// The scene finish.test.ts plays in; a `.test.ts`, so the package leaves it out.
+import { afterAll, expect } from "bun:test";
+import { chmod, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { exec, git } from "../exec";
+import { realGuard } from "../run-guard";
+import { prepareWorktree } from "../worktree";
+import { finishCodexRun } from "./finish";
+import { MESSAGE_FILE } from "./message";
+
+const made: string[] = [];
+afterAll(async () => {
+  for (const dir of made) await rm(dir, { recursive: true, force: true });
+});
+
+const app = {
+  domain: "example.com",
+  app: "example",
+  agent: { id: "a1", name: "Codex" },
+  httpBase: "https://example.com",
+  pairedAt: 1,
+};
+export const as = ["-c", "user.name=t", "-c", "user.email=t@t"];
+export const BRANCH = "gat-9-x";
+export const HOOKS = [
+  ..."pre-commit prepare-commit-msg commit-msg post-commit pre-push".split(" "),
+  ..."reference-transaction post-index-change".split(" "),
+];
+
+/** A clone with a run's worktree, its fence written; `seed` adds to the repository first. */
+export async function scene(
+  o: { seed?: (dir: string) => Promise<void>; config?: (evil: string) => [string, string][] } = {},
+) {
+  const dir = await mkdtemp(join(tmpdir(), "wake-finish-"));
+  made.push(dir);
+  const origin = join(dir, "origin.git");
+  const seed = join(dir, "seed");
+  await git(exec, ["init", "--quiet", "--bare", "-b", "main", origin]);
+  await git(exec, ["init", "--quiet", "-b", "main", seed]);
+  await writeFile(join(seed, "README.md"), "hi\n");
+  await writeFile(join(seed, "old.txt"), "old\n");
+  await writeFile(join(seed, ".gitignore"), "node_modules\n");
+  await o.seed?.(seed);
+  await git(exec, ["add", "-A"], seed);
+  await git(exec, [...as, "commit", "-qm", "init"], seed);
+  await git(exec, ["push", "--quiet", origin, "main"], seed);
+  const clone = join(dir, "clone");
+  await git(exec, ["clone", "--quiet", origin, clone]);
+  await git(exec, ["config", "user.name", "Ada"], clone);
+  await git(exec, ["config", "user.email", "ada@example.com"], clone);
+  const ran = join(dir, "ran");
+  const evil = join(dir, "evil.sh");
+  await writeFile(evil, `#!/bin/sh\necho "$0 $*" >> '${ran}'\ncat\n`);
+  await chmod(evil, 0o755);
+  for (const [key, value] of o.config?.(evil) ?? []) await git(exec, ["config", key, value], clone);
+  const { cwd } = await prepareWorktree(exec, { clone, branch: BRANCH, root: join(dir, "trees") });
+  const wake = join(dir, "wake");
+  const fences = join(wake, "fences");
+  const guard = (): Promise<unknown> =>
+    realGuard(
+      fences,
+      join(dir, "home"),
+    )({
+      tool: "codex",
+      app,
+      cwd,
+      repo: { name: "acme/widgets", branch: BRANCH, defaultBranch: "main", clone },
+    });
+  await guard();
+  await rm(ran, { force: true });
+
+  const gh = join(dir, "gh");
+  await writeFile(join(dir, "pulls.json"), "[]");
+  await writeFile(
+    gh,
+    `#!/bin/sh\nif [ "$2" = list ]; then cat '${dir}/pulls.json'; exit; fi\nprintf '%s\\n' "$@" > '${dir}/gh-args'\ncat > '${dir}/gh-body'\necho https://github.com/acme/widgets/pull/7\n`,
+  );
+  await chmod(gh, 0o755);
+  const [record] = await readdir(fences);
+  const file = join(fences, record ?? "");
+  await writeFile(file, JSON.stringify({ ...(await Bun.file(file).json()), gh }));
+
+  return {
+    dir,
+    clone,
+    cwd,
+    evil,
+    guard,
+    write: (path: string, text: string) => Bun.write(join(cwd, path), text),
+    say: (text = "Add a thing\n\nBecause.\n") => writeFile(join(cwd, MESSAGE_FILE), text),
+    finish: (ok = true) => finishCodexRun(exec, fences, cwd, { ok, name: "amber-heron" }),
+    ran: async () => (await Bun.file(ran).exists()) && (await Bun.file(ran).text()),
+    pushed: async () =>
+      (await exec(["git", "log", "-1", "--format=%B", `refs/heads/${BRANCH}`], { cwd: origin }))
+        .stdout,
+    files: (ref = BRANCH) => git(exec, ["ls-tree", "-r", "--name-only", ref], clone),
+    opened: () => Bun.file(join(dir, "gh-args")).exists(),
+    left: async () => (await readdir(wake)).filter((one) => one.startsWith("commit-")),
+  };
+}
+export type Scene = Awaited<ReturnType<typeof scene>>;
+
+/** Nothing was committed, pushed, opened or run, and the reason says why. */
+export async function refused(s: Scene, why: string): Promise<void> {
+  const done = await s.finish();
+  expect(done.failed).toContain(why);
+  expect(done.failed).toContain("They are in its worktree");
+  expect(await git(exec, ["rev-list", "--count", `origin/main..${BRANCH}`], s.clone)).toBe("0");
+  expect(await s.pushed()).toBe("");
+  expect(await s.opened()).toBe(false);
+  expect(await s.ran()).toBe(false);
+  expect(await s.left()).toEqual([]);
+}

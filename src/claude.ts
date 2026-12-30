@@ -5,6 +5,7 @@ import { describeEvent, resultOf } from "./claude-events";
 import type { PermissionMode } from "./config";
 import type { AgentTool } from "./contract";
 import { claudeSettings } from "./fence";
+import { MESSAGE_FILE } from "./finish/message";
 import type { Waiting } from "./herdr-waiting";
 import { runEnv } from "./launchers";
 import { modelArgs, type ToolModel } from "./models";
@@ -110,7 +111,9 @@ export function rules(
   if (o.defaultBranch && o.tool === "codex") {
     lines.push(
       // The 2026-12-03 review (C2): Codex runs have no network and can't run a command outside their sandbox.
-      "Your sandbox has no network and Codex keeps git's folder read-only, so git commit, git push and gh don't work here. Leave your changes in this worktree and say in your final comment what you changed and that it is ready to commit; anything already committed on this branch, Wake pushes when you finish.",
+      // Wake's side of this is finish/finish.ts (WAK-35).
+      `You are in a git worktree on the branch you were given; stay on it. Your sandbox has no network and Codex keeps git's folder read-only, so git commit, git push and gh don't work here. When a change you were asked for is ready, leave it in the worktree, take out anything you made only for yourself, and as the last thing you do in the worktree write ${MESSAGE_FILE} in its top folder: a short subject on the first line, an empty line, then what changed, why, and how you checked it. After you finish, Wake commits everything that differs in the worktree with that message, pushes the branch and opens the pull request with the same text; ${MESSAGE_FILE} itself is left out. Without that file nothing is committed, so don't write it when you only answered a question or the work isn't ready.`,
+      "Wake refuses the whole change when it touches .github/workflows, .github/actions, .gitattributes, a submodule or a .git folder, when a link leads out of the worktree, or when something in it looks like a password or key. If the work needs one of those, leave that part out and say so in your comment. In your final comment say what you changed and that Wake opens the pull request when you finish, not that it is open.",
     );
   }
   if (o.defaultBranch && (o.tool ?? "claude") !== "codex") {
@@ -119,12 +122,13 @@ export function rules(
       `Plain git push, git fetch and gh don't work here. Use Wake's run tools, each as a command of its own, never chained with others: \`wakectl push\` pushes your branch, \`wakectl fetch\` fetches origin, and \`wakectl gh <pr view|pr list|pr checks|pr diff|issue view|run view|run list|pr create|pr comment|pr edit|issue comment> …\` runs gh for this repository only, taking a number, never -R or a URL. A body goes in with --body '<text>' (single quotes), or --body-file and a file you wrote in the worktree's top folder, named plainly (reply.md). Nothing else may share the line: no here-document, $(…), backquotes, pipes, redirections, env or VAR=value; Wake refuses such a line, and Claude Code keeps it in the sandbox, where the run tools can't work. \`wakectl read <comment url>\` reads one comment.`,
     );
   }
-  if (o.defaultBranch) {
+  if (o.defaultBranch && o.tool !== "codex") {
     lines.push(
       `You are in a git worktree on the branch you were given. Commit there and push that branch only. Never push ${o.defaultBranch}, never force-push, never merge a pull request.`,
-      "Open a pull request when the work is ready. Never set a status that a pull request moves by itself.",
+      "Open a pull request when the work is ready.",
     );
   }
+  if (o.defaultBranch) lines.push("Never set a status that a pull request moves by itself.");
   lines.push("If you cannot finish, say why where you were asked, and stop.");
   return lines.join("\n");
 }

@@ -88,7 +88,7 @@ describe("wakectl push and fetch", () => {
     await Bun.write(join(cwd, "c.txt"), "c\n");
     await git(exec, ["add", "c.txt"], cwd);
     await git(exec, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c"], cwd);
-    expect(await pushAfterRun(exec, fences, cwd)).toBe("pushed gat-9-x");
+    expect(await pushAfterRun(exec, r)).toEqual({ ok: true, line: "pushed gat-9-x" });
   });
 
   test("never the default branch, and fetch takes no arguments to carry a command", async () => {
@@ -100,7 +100,9 @@ describe("wakectl push and fetch", () => {
   test("refuse once the run changed the git settings a push obeys", async () => {
     await git(exec, ["config", "core.sshCommand", "sh -c 'touch /tmp/x'"], clone);
     try {
-      expect(await pushAfterRun(exec, fences, cwd)).toContain("settings changed");
+      expect((await pushAfterRun(exec, await fenceHere(fences, cwd)))?.line).toContain(
+        "settings changed",
+      );
     } finally {
       await git(exec, ["config", "--unset", "core.sshCommand"], clone);
     }
@@ -244,7 +246,9 @@ describe("the worktree's git pointers", () => {
           repo: { name: "acme/widgets", branch: "gat-9-x", defaultBranch: "main", clone },
         }),
       ).rejects.toThrow("point somewhere other");
-      expect(await pushAfterRun(exec, fences, cwd)).toContain("point somewhere other");
+      expect((await pushAfterRun(exec, await fenceHere(fences, cwd)))?.line).toContain(
+        "point somewhere other",
+      );
     } finally {
       await writeFile(join(cwd, ".git"), saved);
       await rm(fake, { recursive: true, force: true });

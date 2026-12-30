@@ -37,10 +37,13 @@ CLAUDE.md itself. Its shell runs in Claude Code's sandbox:
 network, except the same short list that runs outside it. Cursor's sandbox
 doesn't hide your credentials from a shell command.
 
-**Codex** runs in its `workspace-write` sandbox, which reads anywhere and
-has network on.
+**Codex** runs in its sandbox with no network, and reads what a Claude Code
+run reads. It can't write git's folder, so it leaves a message in
+`wake-commit.md`, and after the run Wake commits the changes, pushes the
+branch and opens the pull request, with git hooks, filters and signing off.
 
-For a repository where that difference matters, pair Claude Code.
+For a repository where Cursor's difference matters, pair Claude Code or
+Codex.
 
 ## What Wake refuses
 
@@ -52,6 +55,10 @@ For a repository where that difference matters, pair Claude Code.
   name, unbounded ids, labels or prompts.
 - A repository's own `.cursor/cli.json`, or a `.cursor` that is a link.
   Wake writes Cursor's limits fresh at every run.
+- A Codex run's changes when they touch workflow files, `.gitattributes`,
+  submodules or a git folder, link out of the worktree, need a git filter
+  (Git LFS) or look like they hold a secret. They stay in the worktree, and
+  the app shows why.
 - Your clone's git hooks, when it makes a worktree, and your repository's
   install scripts, when it installs dependencies.
 - MCP servers a branch lists for Cursor.

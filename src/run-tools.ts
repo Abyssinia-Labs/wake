@@ -16,7 +16,7 @@ export class Refused extends Error {
 }
 
 /** Settings no repository may change for a command that runs with the person's sign-in. */
-const SAFE_GIT = [
+export const SAFE_GIT = [
   "-c",
   "core.hooksPath=/dev/null",
   "-c",
@@ -34,13 +34,15 @@ export function pushArgs(r: FenceRecord): string[] {
     throw new Refused(`${r.branch} is the default branch; a run never pushes it.`);
   }
   const ref = `refs/heads/${r.branch}`;
+  // Not into submodules: git would run there with the settings of whatever
+  // repository the run put in the folder. Fetch the same.
   // No --set-upstream: it writes the clone's config, which the next push
   // would then find changed and refuse (run-fence.ts, configHash).
-  return [...gitBase(r), "push", "origin", `${ref}:${ref}`];
+  return [...gitBase(r), "push", "--no-recurse-submodules", "origin", `${ref}:${ref}`];
 }
 
 export function fetchArgs(r: FenceRecord): string[] {
-  return [...gitBase(r), "fetch", "origin", "--prune", "--quiet"];
+  return [...gitBase(r), "fetch", "--no-recurse-submodules", "origin", "--prune", "--quiet"];
 }
 
 type Verb = {

@@ -45,6 +45,9 @@ describe("Codex", () => {
       "comment where you were asked that you are on it, so the person knows",
     );
     expect(prompt).not.toContain(base.sessionId);
+    // WAK-35: Wake commits, pushes and opens the pull request, so the run is told how to ask for it.
+    expect(prompt).toContain("write wake-commit.md in its top folder");
+    expect(prompt).not.toContain("push that branch only");
     expect(prompt.endsWith(base.prompt)).toBe(true);
   });
 

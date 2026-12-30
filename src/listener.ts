@@ -11,6 +11,7 @@ import { dailyLedger } from "./daily-ledger";
 import { exec } from "./exec";
 import { agentName, agentOpen } from "./herdr";
 import { type RunRecord, readHistory, recordRun } from "./history";
+import { sweepLeft } from "./incident-run";
 import { incidentRefusal, incidentSlots } from "./incidents";
 import { becomeListener } from "./listener-lock";
 import { messageOf, note } from "./log";
@@ -43,6 +44,7 @@ export async function listen(): Promise<void> {
     return 0;
   });
   if (left > 0) note(`Ended ${left} run${left === 1 ? "" : "s"} an earlier listener left behind.`);
+  await sweepLeft(note);
   const deps = realDeps(exec, p.fences);
   const startedAt = Date.now();
   const live = new Map<string, LivePlace>();

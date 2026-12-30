@@ -5,10 +5,11 @@
 // which version it runs, before the picture and after it.
 import { messageOf } from "../log";
 import { soon } from "../proc-end";
-import { type AccessToken, type Account, accountOf } from "./access";
+import type { AccessToken } from "./access";
+import type { Account, Accounts } from "./accounts";
 import { type Chrome, ChromeError, findChrome, startChrome } from "./chrome";
 import { photograph, trySignIn } from "./page";
-import { type StagingSetting, targetOf } from "./staging";
+import { type SignIn, type StagingSetting, targetOf } from "./staging";
 import { type Dial, openWay } from "./staging-proxy";
 import { HIGH, type PageOptions, WIDE } from "./tab";
 import { type At, found, inTime, stillRuns, unlisted, type WhereOptions } from "./which-staging";
@@ -19,7 +20,7 @@ export type PictureOptions = WhereOptions & {
   path: string;
   /** Whether it is one for people who are signed in: only where the owner left an account. */
   signedIn: boolean;
-  account?: (origin: string) => Promise<Account | null>;
+  accounts?: Accounts;
   /** What a test needs of Chrome beside Wake's own, and which it is. */
   chrome?: { program?: string; flags: readonly string[] };
 };
@@ -43,6 +44,34 @@ function sayRefused(o: PictureOptions, at: At, asked: Set<string>, refused: read
   if (all) o.say(`${at.setting.origin}: the page asked for ${all}, which isn't listed (--also)`);
 }
 
+/** The account for an address, unless there is none, or it was refused there a while ago. */
+async function accountAt(
+  { setting: { origin, signIn } }: At,
+  o: PictureOptions,
+): Promise<NonNullable<PageOptions["account"]> | { none: string }> {
+  const { accounts } = o;
+  const kept =
+    signIn && accounts ? await soon(accounts.get(origin), o.left(), null, o.signal) : null;
+  if (!kept || !signIn) return { none: "there is no account to sign in with; give it again" };
+  try {
+    if (!accounts?.refused(origin)) return { ...kept, ...signIn };
+  } catch (error) {
+    o.say(`which accounts were refused can't be read: ${messageOf(error)}`);
+    return { none: "couldn't sign in: Wake can't tell whether its account was refused before" };
+  }
+  return {
+    none: "couldn't sign in: its account was refused less than an hour ago, so Wake doesn't try it yet",
+  };
+}
+
+function noteRefusal(o: PictureOptions, origin: string): void {
+  try {
+    o.accounts?.refuse(origin);
+  } catch (error) {
+    o.say(`that its account was refused couldn't be kept: ${messageOf(error)}`);
+  }
+}
+
 async function pictureOf(
   o: PictureOptions,
   at: At,
@@ -51,15 +80,9 @@ async function pictureOf(
   unsent: () => void,
 ): Promise<PictureSide | { none: string }> {
   if (!inTime(o)) return LATE;
-  const { origin, also = [], signIn } = at.setting;
-  let account: PageOptions["account"];
-  if (o.signedIn) {
-    const kept = signIn
-      ? await soon((o.account ?? accountOf)(origin), o.left(), null, o.signal)
-      : null;
-    if (!kept || !signIn) return { none: "there is no account to sign in with; give it again" };
-    account = { ...kept, at: signIn };
-  }
+  const { origin, also = [] } = at.setting;
+  const account = o.signedIn ? await accountAt(at, o) : undefined;
+  if (account && "none" in account) return account;
   // A Chrome and a way of its own for each address: what one may reach is no word for the other.
   const way = await openWay(new Set([origin, ...also].map(targetOf)), o.dial, {
     browser: true,
@@ -89,7 +112,10 @@ async function pictureOf(
       LATE,
       o.signal,
     );
-    if ("none" in shot) return shot;
+    if ("none" in shot) {
+      if ("refused" in shot) noteRefusal(o, origin);
+      return { none: shot.none };
+    }
     if (!(await stillRuns(o, at, commit))) {
       return { none: "it no longer says that it runs that version" };
     }
@@ -149,8 +175,8 @@ export async function lookAtPage(
 
 /** Whether the account its owner has just given opens this address; why not, or null. */
 export async function signInNow(
-  { origin, also = [], signIn = "/" }: StagingSetting,
-  account: Account,
+  { origin, also = [] }: StagingSetting,
+  account: Account & SignIn,
   access: AccessToken | null,
   how: { dial?: Dial; chrome?: PictureOptions["chrome"] } = {},
 ): Promise<string | null> {
@@ -175,14 +201,17 @@ export async function signInNow(
         may: async () => left() > 0,
         left,
         asked: (url) => asked.add(targetOf(url)),
-        account: { ...account, at: signIn },
+        account,
         ...(access ? { access } : {}),
       }),
       left(),
-      "there was no answer in time",
+      { none: "there was no answer in time" },
     );
-    const more = not === null ? [] : refusedOf(asked, way.refused);
-    return more.length > 0 ? `${not}. It asked for ${more.join(", ")}, not listed (--also)` : not;
+    if (not === null) return null;
+    const more = refusedOf(asked, way.refused);
+    return more.length > 0
+      ? `${not.none}. It asked for ${more.join(", ")}, not listed (--also)`
+      : not.none;
   } catch (error) {
     return error instanceof ChromeError ? error.message : "Chrome couldn't open it";
   } finally {

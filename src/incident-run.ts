@@ -24,15 +24,28 @@ import { messageOf } from "./log";
 import { forgetWorktree } from "./made";
 import { soon } from "./proc-end";
 import { NO_LIST, processes } from "./processes";
+import { sweepProfiles } from "./prove/chrome-profile";
 import { proveAnswer } from "./prove/for-check";
 import { lookAnswer, stagingOf } from "./prove/look-for-check";
 import type { RunOptions } from "./run";
 import type { RunPlace } from "./run-place";
 import { STOPPED } from "./stop";
-import { answerLine, answerReason, NO_ANSWER, readAnswer } from "./verdict";
+import { answerLine, answerReason, NO_ANSWER, readAnswer, unseenReason } from "./verdict";
 
 /** What ending the agent and removing a check's folder may take on top. */
 const CLEAN_UP_MS = 60_000;
+
+const SWEEP_MS = 5_000;
+/** Removes the browser folders of Wakes that are gone; that they stay is no reason to do nothing else. */
+export async function sweepLeft(say: (line: string) => void): Promise<void> {
+  try {
+    const gone = await soon(sweepProfiles(), SWEEP_MS, 0);
+    if (gone > 0)
+      say(`removed ${gone} browser folder${gone === 1 ? "" : "s"} an earlier Wake left`);
+  } catch (error) {
+    say(`what an earlier Wake left of its browser stays for now: ${messageOf(error)}`);
+  }
+}
 
 /** An incident's commands: git as it is, and none that outlives the run's time. */
 export function inTime(run: Exec, left: () => number, late: string): Exec {
@@ -59,6 +72,8 @@ export async function inOneStretch(
   work: (o: RunOptions) => Promise<Outcome>,
 ): Promise<Outcome> {
   if (!incidentRole(summons)) return await work(o);
+  // What a Wake left behind that was killed: a browser's folder has its sign-in in it.
+  if (summons.kind === "incident-check") await sweepLeft((line) => o.onEvent?.(line));
   const minutes = minutesFor(o.config, summons);
   const end = Date.now() + minutes * 60_000;
   const left = (): number => end - Date.now();
@@ -157,7 +172,11 @@ export async function outcomeOfCheck(
   // A yes is the agent's word; what Wake saw itself goes to the app by a call of its own.
   const unproved =
     answer.pass && answer.test ? await proveAnswer(summons, app, answer.test, place, o) : undefined;
-  if (answer.pass) await lookAnswer(summons, app, answer, o);
+  const unseen = answer.pass ? await lookAnswer(summons, app, answer, o, o.deps.look) : undefined;
+  // It said yes to a page nobody could look at: that is one that can't tell.
+  if (unseen) {
+    return { id, outcome: "failed", reason: unseenReason(answer.picture?.path ?? "", unseen) };
+  }
   return { id, outcome: "done", reason: answerReason(answer, commit, folders, unproved) };
 }
 

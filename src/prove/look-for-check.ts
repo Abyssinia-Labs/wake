@@ -1,7 +1,7 @@
 // What Wake sees of a check's yes on staging, from the answer to the app.
-// Beside the test's proof (for-check.ts) and never instead of it: whether
-// there is one is said in this machine's log alone, and the answer is the
-// same either way.
+// Beside the test's proof (for-check.ts) and never instead of it. A request
+// that shows nothing is said in this machine's log alone. A page that the
+// check named and Wake couldn't see takes the yes with it (incident-run.ts).
 import { type Config, incidentsAllowed, type PairedApp } from "../config";
 import type { Summons } from "../contract";
 import {
@@ -14,6 +14,7 @@ import { messageOf } from "../log";
 import { soon } from "../proc-end";
 import type { RunOptions } from "../run";
 import type { Answer } from "../verdict";
+import { accountsFor } from "./accounts";
 import { deliver } from "./deliver";
 import { lookAtPage, type PictureSide, type Pictures } from "./picture";
 import { look } from "./request";
@@ -26,6 +27,8 @@ const TIDY_MS = 4_000;
 /** All of it, however many addresses there are, and what it leaves for sending it and for the answer. */
 const LOOK_MS = 5 * 60_000;
 const ANSWER_MS = 2 * 60_000;
+const LATE = "there was no time left for it";
+const HIT = "Wake hit an error on this machine";
 const TAKEN_BACK = "its owner took it back meanwhile or stopped it, or there was no time left";
 
 /** Where Wake may look for this summons, as `config` has it. */
@@ -79,23 +82,36 @@ async function sent(
   return { proof, there };
 }
 
-/** Whatever goes wrong in here, the check's answer goes out as it is: this only adds to it. */
+/** Why the page isn't seen, until it is. */
+type Page = { why: string | null };
+
+/** Whether the checker was told that it may name a page there (incident-run.ts). */
+export const mayPicture = (config: Config, app: PairedApp, summons: Summons): boolean =>
+  stagingOf(config, app, summons).some((one) => one.pictures);
+
+/**
+ * Why Wake couldn't see the page the check named, though its owner lets it;
+ * undefined otherwise. Whatever goes wrong in here, the check still ends.
+ */
 export async function lookAnswer(
   summons: Summons,
   app: PairedApp,
   named: Named,
   o: RunOptions,
   work: LookWork = REAL,
-): Promise<void> {
+): Promise<string | undefined> {
+  const page: Page = { why: LATE };
   try {
-    await lookNow(summons, app, named, o, work);
+    await lookNow(summons, app, named, o, work, page);
   } catch (error) {
+    page.why &&= HIT;
     try {
       o.onEvent?.(`looking at staging stopped: ${messageOf(error)}`);
     } catch {
       // A log that can't be written is no reason either.
     }
   }
+  return named.picture && mayPicture(o.config, app, summons) ? (page.why ?? undefined) : undefined;
 }
 
 async function lookNow(
@@ -104,6 +120,7 @@ async function lookNow(
   named: Named,
   o: RunOptions,
   work: LookWork,
+  page: Page,
 ): Promise<void> {
   const { base = "", commit = "", staging } = summons;
   const { request, picture } = named;
@@ -113,8 +130,8 @@ async function lookNow(
   // or a disk that hangs costs what it would have shown, and never the check's yes.
   const until = Date.now() + Math.min(LOOK_MS, o.left() - ANSWER_MS);
   const left = (): number => until - Date.now();
-  const late: Ready = { none: "there was no time left for it" };
-  if (left() <= 0) return say(`nothing from staging: ${late.none}`);
+  const late: Ready = { none: LATE };
+  if (left() <= 0) return say(`nothing from staging: ${LATE}`);
   const time = AbortSignal.timeout(left());
   // What is running hears it, and nothing begins after it.
   const signal = o.signal ? AbortSignal.any([time, o.signal]) : time;
@@ -135,14 +152,14 @@ async function lookNow(
     }
   };
 
-  /** One kind of proof, from the owner's setting to the app. */
+  /** One kind of proof, from the owner's setting to the app; why there is none, if there is none. */
   const one = async (
     what: string,
     may: (setting: StagingSetting) => boolean,
     make: (o: WhereOptions, still: () => Promise<boolean>) => Promise<Ready>,
     /** What to say where none of them will do. */
     without?: (all: readonly StagingSetting[]) => Ready | null,
-  ): Promise<void> => {
+  ): Promise<string | undefined> => {
     let settings: StagingSetting[] = [];
     // Which of them it was about isn't in a proof, so all of them have to be there still.
     const still = async (): Promise<boolean> =>
@@ -161,20 +178,23 @@ async function lookNow(
     };
     const work = looking().catch((error: unknown): Ready => {
       say(`looking at staging stopped: ${messageOf(error)}`);
-      return { none: "Wake hit an error on this machine" };
+      return { none: HIT };
     });
     // Whatever it began ends by the same signal: a Chrome isn't left behind, nor its folder.
     const ready =
       (await soon(work, left(), undefined, signal)) ?? (await soon(work, TIDY_MS, late));
-    if (ready === null) return;
+    if (ready === null) return undefined;
     const { there } = ready;
     // Whoever stopped the run knows, but not that something had gone out by then.
-    if (o.signal?.aborted && !there) return;
-    const no = (none: string): void =>
+    if (o.signal?.aborted && !there) return undefined;
+    const no = (none: string): string => {
       say(`${what}: ${none}${there ? `; ${there}, without a proof` : ""}`);
+      return none;
+    };
     if ("none" in ready) return no(ready.none);
     if (!(await still())) return no(TAKEN_BACK);
     await deliver(ready.proof, ready.saw, summons, app, o, { left, signal, may: still, there });
+    return undefined;
   };
 
   if (request) {
@@ -191,13 +211,16 @@ async function lookNow(
     );
   }
   if (picture && !over()) {
-    await one(
+    const accounts = accountsFor(o.paths.home, { domain: app.domain, repo: summons.repo ?? "" });
+    const none = await one(
       "no picture from staging",
       (setting) => setting.pictures === true && (!picture.signedIn || setting.signIn !== undefined),
       async (where, still) => {
         const { path, signedIn } = picture;
-        const made = await work.picture({ ...where, path, signedIn });
+        const made = await work.picture({ ...where, path, signedIn, accounts });
         if ("none" in made) return made;
+        // Seen, whatever becomes of it on its way to the app.
+        page.why = null;
         if (!(await still())) return { none: TAKEN_BACK };
         const at = await sent(made.seen, path, o, signal, still);
         if ("none" in at) return at;
@@ -210,5 +233,7 @@ async function lookNow(
           ? { none: "the page needs a sign-in, and Wake has no account for it" }
           : null,
     );
+    // Which address it was is for the log: a proof doesn't say it either.
+    page.why &&= (none ?? TAKEN_BACK).replace(/^https:\/\/\S+: /, "");
   }
 }

@@ -3,9 +3,11 @@
 // whether its owner still allows it, and only what reads goes out: a GET or
 // HEAD, the question Chrome asks before one, and a POST of what signs in.
 import { isRecord } from "../contract";
-import { type AccessToken, type Account, accessHeaders } from "./access";
+import { type AccessToken, accessHeaders } from "./access";
+import type { Account } from "./accounts";
 import { type Chrome, NoAnswer, type Said } from "./chrome";
 import type { Frames } from "./page-text";
+import type { SignIn } from "./staging";
 
 export const WIDE = 1280;
 export const HIGH = 800;
@@ -20,8 +22,8 @@ export type PageOptions = {
   may: () => Promise<boolean>;
   left: () => number;
   access?: AccessToken;
-  /** Signs in at `at` first, as the account its owner made for this. */
-  account?: Account & { at: string };
+  /** Signs in first, as the account its owner made for this. */
+  account?: Account & SignIn;
   /** Hears of each address it asks for, whether it gets there or not. */
   asked?: (origin: string) => void;
   /** Hears of each request that would have changed something, and wasn't sent. */
@@ -36,6 +38,8 @@ export type Page = {
   /** Whether it signs in now, and may send its own address a POST for that. */
   sending: (now: boolean) => void;
   crashed: () => boolean;
+  /** What the document it shows was answered with, once it was. */
+  status: () => number | null;
   /** A step that failed in a part of the page that is still there, and that Wake's word depends on. */
   unready: () => string | null;
 };
@@ -78,6 +82,7 @@ export async function openPage(chrome: Chrome, o: PageOptions): Promise<Page> {
   let loaded = Promise.withResolvers<void>();
   let crashed = false;
   let signingIn = false;
+  let status: number | null = null;
   const failed = new Map<string, string>();
   const hearOf = (url: unknown): void => {
     const to = URL.parse(word(url));
@@ -111,7 +116,7 @@ export async function openPage(chrome: Chrome, o: PageOptions): Promise<Page> {
     // All at once: a worker answers the rest only once it runs, which is the last of them.
     const rest: Promise<void>[] = [];
     if (document) rest.push(must("Page.enable", {}, session), must("DOM.enable", {}, session));
-    // For its sockets, which come through nothing else here: only the log needs them.
+    // For its sockets, which come through nothing else here, and for how a page was answered.
     rest.push(tell("Network.enable", {}, session));
     rest.push(must("Target.setAutoAttach", ATTACH, session));
     rest.push(tell("Runtime.runIfWaitingForDebugger", {}, session));
@@ -168,7 +173,12 @@ export async function openPage(chrome: Chrome, o: PageOptions): Promise<Page> {
       await tell("Fetch.continueWithAuth", { requestId, authChallengeResponse: answer }, session);
     } else if (method === "Fetch.requestPaused") await paused(params, session);
     else if (method === "Network.webSocketCreated") hearOf(params.url);
-    else if (method === "Page.javascriptDialogOpening") {
+    else if (method === "Network.responseReceived") {
+      // A frame has the number of its tab only when it is the page itself.
+      const { type, frameId, response } = params;
+      if (type !== "Document" || frameId !== targetId || !isRecord(response)) return;
+      status = typeof response.status === "number" ? response.status : null;
+    } else if (method === "Page.javascriptDialogOpening") {
       await tell("Page.handleJavaScriptDialog", { accept: false }, session);
     } else if (method === "Page.loadEventFired" && session === page) loaded.resolve();
     else if (method === "Inspector.targetCrashed") {
@@ -188,11 +198,15 @@ export async function openPage(chrome: Chrome, o: PageOptions): Promise<Page> {
   await chrome.send("Emulation.setDeviceMetricsOverride", size, page);
   const loading = (): Promise<void> => {
     loaded = Promise.withResolvers<void>();
+    status = null;
     return loaded.promise;
   };
   const sending = (now: boolean): void => {
     signingIn = now;
   };
   const unready = (): string | null => failed.values().next().value ?? null;
-  return { frames: { page, apart }, loading, sending, crashed: () => crashed, unready };
+  return {
+    ...{ frames: { page, apart }, loading, sending, unready },
+    ...{ crashed: () => crashed, status: () => status },
+  };
 }

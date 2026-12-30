@@ -73,7 +73,7 @@ const GROUPS: readonly { title: string; entries: readonly Entry[] }[] = [
       },
       {
         use: "staging sign-in <owner/name>",
-        what: "The test account Wake signs in with for a page there that needs one, asked for unseen; --url https://… --at /login",
+        what: 'The test account Wake signs in with for a page there that needs one, asked for unseen; --url https://… --at /login --shows "Sign out"',
       },
       { use: "roots [add|remove <folder>]", what: "Where Wake looks for your clones" },
       { use: "mode [headless|herdr]", what: "In the background, or a tab in herdr you can watch" },

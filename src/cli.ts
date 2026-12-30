@@ -59,6 +59,7 @@ async function main(argv: string[]): Promise<void> {
       pictures: { type: "boolean", default: false },
       also: { type: "string", multiple: true },
       at: { type: "string" },
+      shows: { type: "string" },
       days: { type: "string", default: "7" },
       json: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },

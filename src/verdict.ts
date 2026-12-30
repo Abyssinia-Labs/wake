@@ -151,6 +151,14 @@ export function answerReason(
   return `${answer.pass ? "yes" : "no"} ${commit} evidence=none: ${said}`.slice(0, MAX_REASON);
 }
 
+/** Why a check that named a page as evidence has no answer: Wake couldn't see it. */
+export const unseenReason = (path: string, why: string): string =>
+  scrubLine(
+    `No answer: the check named a page on staging, and Wake couldn't see it: ${why}. The page is ${path}.`,
+    [],
+    MAX_REASON,
+  );
+
 /** The answer whole, for this machine's log. */
 export function answerLine(answer: Answer): string {
   const test = answer.test ? `; names ${titleOf(answer.test)}` : "";

@@ -2,11 +2,14 @@
 // (`wakectl staging sign-in`), before a page there is photographed. The rule
 // is narrow on purpose: one password field and one e-mail or text field in
 // the same form, filled and sent with Enter, and nothing is ever pressed. A
-// page that wants more has no signed-in picture. The agent and the app hear
-// of the account only that there is one.
+// page that wants more has no signed-in picture. In is only who sees what its
+// owner said a signed-in page shows: a form that is gone can also be a
+// question for a code, or an error. The agent and the app hear of the
+// account only that there is one.
 import { isRecord } from "../contract";
-import type { Account } from "./access";
+import type { Account } from "./accounts";
 import type { Chrome } from "./chrome";
+import { type Frames, read } from "./page-text";
 
 const FORM_MS = 20_000;
 const DONE_MS = 20_000;
@@ -44,14 +47,19 @@ const STEP = `function (origin, step, value) {
 
 type Step = "find" | "name" | "password";
 export type SignInOptions = {
-  /** The page's own session. */
-  page: string;
+  frames: Frames;
   origin: string;
   account: Account;
   left: () => number;
 };
-/** Whether the page may send a POST to its own address now: only while it signs in. */
-type Sending = { sending: (now: boolean) => void };
+type How = {
+  /** What a page shows once somebody is signed in, and none before. */
+  shows: string;
+  /** Whether the page may send a POST to its own address now: only while it signs in. */
+  sending: (now: boolean) => void;
+};
+/** Why it isn't in; `refused` once the account was sent, so that nobody sends it over and over. */
+export type NotIn = { none: string; refused?: true };
 
 async function step(
   chrome: Chrome,
@@ -59,18 +67,19 @@ async function step(
   which: Step,
   value: string | null = null,
 ): Promise<string> {
+  const { page } = o.frames;
   try {
-    const { frameTree } = await chrome.send("Page.getFrameTree", {}, o.page);
+    const { frameTree } = await chrome.send("Page.getFrameTree", {}, page);
     const frame = isRecord(frameTree) && isRecord(frameTree.frame) ? frameTree.frame : {};
     const world = { frameId: frame.id, worldName: "wake" };
-    const made = await chrome.send("Page.createIsolatedWorld", world, o.page);
+    const made = await chrome.send("Page.createIsolatedWorld", world, page);
     const call = {
       functionDeclaration: STEP,
       executionContextId: made.executionContextId,
       arguments: [{ value: o.origin }, { value: which }, { value }],
       returnByValue: true,
     };
-    const { result } = await chrome.send("Runtime.callFunctionOn", call, o.page);
+    const { result } = await chrome.send("Runtime.callFunctionOn", call, page);
     return isRecord(result) && typeof result.value === "string" ? result.value : "gone";
   } catch {
     // Between two pages there is nothing to ask.
@@ -95,34 +104,62 @@ async function until(
   return wanted(said) ? "gone" : said;
 }
 
+const plainly = (one: string): string => one.replace(/\s+/g, " ").trim().toLowerCase();
+/** Whether one of its lines has the text, in whatever case it is drawn; null while it can't be read. */
+async function showing(chrome: Chrome, o: SignInOptions, shows: string): Promise<boolean | null> {
+  // Between two pages there is nothing to read.
+  const now = await read(chrome, o.frames).catch(() => null);
+  if (!now || "none" in now) return null;
+  return now.lines.some((line) => plainly(line).includes(plainly(shows)));
+}
+
+/** Waits for a page of the address that shows it and has no sign-in form; why there is none, or null. */
+async function isIn(chrome: Chrome, o: SignInOptions, shows: string): Promise<string | null> {
+  const end = Date.now() + Math.min(DONE_MS, o.left());
+  let form = "gone";
+  for (; Date.now() < end; await Bun.sleep(LOOK_MS)) {
+    form = await step(chrome, o, "find");
+    if (form === "none" && (await showing(chrome, o, shows))) return null;
+  }
+  if (form === "elsewhere") return "signing in led to another address";
+  if (form === "form") return "signing in didn't work: the form is still there";
+  return "after signing in no page showed the text its owner said a signed-in page shows";
+}
+
 /** Signs in on the page that is open; why it couldn't, or null. */
-export async function signIn(chrome: Chrome, o: SignInOptions & Sending): Promise<string | null> {
+export async function signIn(chrome: Chrome, o: SignInOptions & How): Promise<NotIn | null> {
   const found = await until(chrome, o, (said) => said === "form", FORM_MS);
-  if (found === "elsewhere") return ELSEWHERE;
-  if (found !== "form") return NO_FORM;
+  if (found === "elsewhere") return { none: ELSEWHERE };
+  if (found !== "form") return { none: NO_FORM };
+  const before = await showing(chrome, o, o.shows);
+  if (before === null) return { none: "its sign-in page can't be read" };
+  // It would say nothing afterwards.
+  if (before) {
+    return { none: "its sign-in page already shows the text that only a signed-in page should" };
+  }
   const both = [
     ["name", o.account.name],
     ["password", o.account.password],
   ] as const;
   for (const [field, text] of both) {
-    if ((await step(chrome, o, field)) !== "focused") return NO_FORM;
+    if ((await step(chrome, o, field)) !== "focused") return { none: NO_FORM };
     // As a keyboard would, which is what a form's own script listens for.
-    await chrome.send("Input.insertText", { text }, o.page);
-    if ((await step(chrome, o, field, text)) !== "filled")
-      return "its sign-in form can't be filled";
+    await chrome.send("Input.insertText", { text }, o.frames.page);
+    if ((await step(chrome, o, field, text)) !== "filled") {
+      return { none: "its sign-in form can't be filled" };
+    }
   }
   const enter = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" };
-  let after: string;
+  let not: string | null;
   o.sending(true);
   try {
-    await chrome.send("Input.dispatchKeyEvent", { type: "keyDown", ...enter }, o.page);
-    await chrome.send("Input.dispatchKeyEvent", { type: "keyUp", ...enter }, o.page);
-    after = await until(chrome, o, (said) => said === "none", DONE_MS);
+    await chrome.send("Input.dispatchKeyEvent", { type: "keyDown", ...enter }, o.frames.page);
+    await chrome.send("Input.dispatchKeyEvent", { type: "keyUp", ...enter }, o.frames.page);
+    not = await isIn(chrome, o, o.shows);
   } finally {
     o.sending(false);
   }
-  if (after === "elsewhere") return "signing in led to another address";
-  return after === "none" ? null : "signing in didn't work: the form is still there";
+  return not === null ? null : { none: not, refused: true };
 }
 
 /** Whether the page asks for a sign-in after all. */

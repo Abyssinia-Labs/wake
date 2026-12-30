@@ -320,11 +320,17 @@ wakectl staging allow acme/widgets --url https://staging.example.com \
 - The page can load only from its own address and from each `--also`, by the
   same rules. When it asked for another one, the log names it, so you know
   what to list. The service token goes to the staging address alone.
-- Looking changes nothing: only `GET` and `HEAD` go out. Whatever else the
-  page tries is refused, and the picture says how many times. A page that
-  loads its content with `POST`, as GraphQL often does, shows without it. A
-  WebSocket to an address you list stays open, since some pages show nothing
-  without one: what your page changes over it by itself, it changes here too.
+- A check that names a page can say yes only when Wake saw that page with the
+  fix. When it couldn't, the check ends without an answer, and the app hears
+  why.
+- The page's requests can only read: nothing but `GET` and `HEAD` goes out.
+  Whatever else it tries is refused, and the picture says how many times. A
+  page that loads its content with `POST`, as GraphQL often does, shows
+  without it.
+- **That is no promise about WebSockets.** One to an address you list stays
+  open, since some pages show nothing without it. Over it a page can change
+  what a visitor may change on staging, and with a test account (below), a
+  page can change what this test account may change on staging.
 - What is typed into a field is emptied first, file names included. What is
   only set stays, since a fix is often about it: checkboxes, radio buttons,
   sliders and the choice of a list.
@@ -344,20 +350,31 @@ wakectl staging allow acme/widgets --url https://staging.example.com \
 on staging only, with nothing real in it:
 
 ```bash
-wakectl staging sign-in acme/widgets --url https://staging.example.com --at /login
+wakectl staging sign-in acme/widgets --url https://staging.example.com \
+  --at /login --shows "Sign out"
 ```
 
-- It asks for the e-mail and the password without showing them, keeps them
-  where your place keys are, and tries them at once. The agent and the app
-  never see them. `wakectl staging remove`, or `allow` again, forgets them.
+- It asks for the e-mail and the password without showing them and tries them
+  at once. Only when they work are they kept, where your place keys are, for
+  this app, repository and address alone. When they don't, nothing changes.
+  The agent and the app never see them. `wakectl staging remove`, or `allow`
+  again, forgets them.
+- `--shows` is a short text on the page you get to by signing in, which the
+  sign-in page doesn't have. Wake counts itself signed in only once it sees
+  that text. The page in the picture then has to open normally (a status from
+  200 to 299), at the path the check named: one that leads on to another path
+  isn't photographed.
+- An account that a staging refused isn't tried again for an hour, so checks
+  can't lock it. Giving it anew with `sign-in` ends the wait.
 - The page at `--at` needs one password field and one e-mail or text field in
   the same form. Wake waits until they are there, fills them and sends them
   with Enter. It presses nothing else, so a sign-in in two steps, with a code
   or with a button first doesn't work.
 - The form often asks your backend first: list that address with `--also`.
-- From sending the form until it is gone, the page may send a `POST` to the
-  staging address itself, and to no other one. So an app that signs in at
-  another host, or needs a `POST` before the form, has no signed-in picture.
+- From sending the form until Wake sees that text, 20 seconds at most, the
+  page may send any `POST` to the staging address itself, and to no other one.
+  So an app that signs in at another host, or needs a `POST` before the form,
+  has no signed-in picture.
 - The e-mail is blanked wherever the page shows it, and a page that shows the
   password isn't photographed. All else the account sees can be in the picture.
 

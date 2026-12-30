@@ -13,7 +13,7 @@ import {
   isAccessToken,
   keepAccess,
 } from "../prove/access";
-import { commitsAt } from "../prove/request";
+import { commitNow } from "../prove/request";
 import { isOrigin, isStagingPath, type StagingSetting } from "../prove/staging";
 import { bold, cyan, dim, mark } from "../ui";
 import { domainOf, incidentsLine } from "./repos";
@@ -130,15 +130,16 @@ export async function staging(
   );
   say(
     dim(
-      "  One GET or HEAD the check names, three times, and only while that address runs the fix.\n" +
-        `  ${bold(domain)} gets the status and the beginning of what came back.`,
+      "  One GET or HEAD the check names, only while that address says it runs the fix: three times,\n" +
+        "  and three more where another listed address still runs the broken version, six at most.\n" +
+        `  ${bold(domain)} gets the status and up to 1,000 characters of what came back.`,
     ),
   );
   const token = o.access ? await accessOf(origin) : null;
-  const said = await commitsAt(one, token);
+  const said = await commitNow(one, token);
   say(
     "none" in said
-      ? `${mark.warn()} It doesn't say which commit it runs now: ${said.none}`
-      : `${mark.ok()} It says that it runs ${said.commits.join(" or ")} now`,
+      ? `${mark.warn()} Wake can't tell which commit it runs, so it would send nothing: ${said.none}`
+      : `${mark.ok()} It says that it runs ${said.commit} now`,
   );
 }

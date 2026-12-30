@@ -61,7 +61,7 @@ const GROUPS: readonly { title: string; entries: readonly Entry[] }[] = [
       },
       {
         use: "staging [allow|remove <owner/name>]",
-        what: "Where Wake looks at a fix on staging itself, as evidence; nowhere until you say",
+        what: "Where Wake asks staging about a fix itself, up to six times, and sends the app a piece of the answer; nowhere until you say",
       },
       {
         use: "  --url https://… --commit-at <path>",

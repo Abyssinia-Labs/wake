@@ -24,7 +24,8 @@ export function isOrigin(v: unknown): v is string {
  * a fragment or a space would be read as something else than what it says.
  */
 export function isStagingPath(v: unknown): v is string {
-  if (typeof v !== "string" || v.length > MAX_PATH || !/^\/[!-~]*$/.test(v)) return false;
+  if (typeof v !== "string" || v.length > MAX_PATH || !/^\/(?!\/)[!-~]*$/.test(v)) return false;
+  if (v.includes("\\")) return false;
   const url = URL.parse(v, "https://staging.invalid");
   return url?.origin === "https://staging.invalid" && `${url.pathname}${url.search}` === v;
 }

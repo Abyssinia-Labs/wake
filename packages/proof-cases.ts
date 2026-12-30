@@ -85,6 +85,11 @@ export function requestCases(
     [{ ...bare, before: null }, "shape"],
     [{ ...bare, name: "POST /api/orders" }, "shape"],
     [{ ...bare, name: "GET https://staging.example/" }, "shape"],
+    // To a browser these are other hosts, and no paths.
+    [{ ...bare, name: "GET //staging.example/orders" }, "shape"],
+    [{ ...bare, name: "GET /\\staging.example/orders" }, "shape"],
+    [{ ...bare, name: "GET /orders?next=\\\\staging.example" }, "shape"],
+    [{ ...bare, name: "GET /a//b" }, null],
     [{ ...bare, name: `GET /${"x".repeat(196)}` }, "shape"],
     [{ ...bare, name: "GET /a\nb" }, "shape"],
     [{ ...bare, detail: "x".repeat(121) }, "shape"],

@@ -267,14 +267,29 @@ wakectl staging                      # which ones
 wakectl staging remove acme/widgets  # take it back
 ```
 
-`--commit-at` is a path there that answers with the commit staging runs,
-whole or its first seven digits or more, as text or JSON. Wake tells you at
-once what it reads there. It asks again before and after each look, and sends
-nothing unless staging runs the fix both times.
+`--commit-at` is a path there that answers with the commit staging runs, and
+Wake tells you at once what it reads there. It asks again before and after
+each look, and sends nothing unless staging runs the fix both times. That
+answer has to name exactly one commit, whole or its first seven digits or
+more:
 
-- Wake makes one `GET` or `HEAD`, three times, without a body, cookies or a
-  sign-in. The agent picks the path and nothing else. A `GET` that changes
-  something in your app would do so here too.
+- Best is a short answer with the commit alone, or the commit and a stamp:
+  `d6029b0b1f3a-1798618062`, or `{ "build": "d6029b0b1f3a-1798618062" }`.
+- Two different things that could be a commit (the one before it, a
+  hash, a time written in digits in a field of its own), none at all, or more
+  than 4,096 characters: Wake can't tell, so there is no proof.
+- An answer from a cache doesn't count. `cache-control: no-store` there is the
+  safe way.
+
+What Wake does there:
+
+- It makes one `GET` or `HEAD` without a body, cookies or a sign-in: three
+  times with the fix, and three more where another address still runs the
+  broken version, so six at most. On top come the short questions which
+  version each address runs. The agent picks the path and nothing else. A
+  `GET` that changes something in your app would do so here too.
+- It reads your setting again before each request and before it sends
+  anything: `wakectl staging remove` stops a look that is under way.
 - It goes only to the addresses you list, over `https` and to public internet
   addresses: a staging inside your own network can't be used. A redirect to
   anywhere else ends it.

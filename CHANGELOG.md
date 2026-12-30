@@ -8,6 +8,18 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
 
 ## Unreleased
 
+### Added
+
+- **Wake can look at a fix on staging itself, where you allow it.** After `wakectl staging allow
+  <owner/name> --url https://staging.example.com --commit-at /api/version`, a check may name one
+  `GET` or `HEAD`, and Wake makes it while that address says it runs the fix: three times, and three
+  more where another address still runs the broken version. The app gets the status and the
+  beginning of the answer. Wake goes only to the addresses you list, over https and never into your
+  own network, and `--access` keeps a Cloudflare Access service token for one of them. Nothing
+  changes until you allow it, and it uses no tokens of your agent's plan.
+- **`wakectl status --json` says where Wake looks at staging.** `staging` lists the addresses by
+  app, beside `incidents` and `proofs`.
+
 ## 0.8.0 — 2026-12-30
 
 ### Added
@@ -31,14 +43,8 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
   folder. A test that can't run without the fix, or doesn't end the same way each time, proves
   nothing, and the answer says why. Nothing changes until you allow it; it uses no tokens and at
   most 15 of the check's 45 minutes.
-- **Wake can look at a fix on staging itself, where you allow it.** After `wakectl staging allow
-  <owner/name> --url https://staging.example.com --commit-at /api/version`, a check may name one
-  `GET` or `HEAD`, and Wake makes it three times while that address runs the fix. The app gets the
-  status and the beginning of the answer. Wake goes only to the addresses you list, over https and
-  never into your own network, and `--access` keeps a Cloudflare Access service token for one of
-  them. Nothing changes until you allow it, and it uses no tokens of your agent's plan.
 - **`wakectl status --json` says where incidents may start runs, and where Wake runs tests
-  itself.** `incidents`, `proofs` and `staging` list them by app, and
+  itself.** `incidents` and `proofs` list them by app, and
   `settings.incidentTimeoutMinutes` is the limit of an incident's run.
 - **A Codex run that changes code ends with a pull request.** Codex can't commit in its sandbox,
   so it leaves a message in `wake-commit.md`, and Wake commits the changes with it, pushes the

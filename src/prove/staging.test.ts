@@ -39,7 +39,15 @@ test("an address is https and nothing but its name, and a path is what it says",
     expect([good, isStagingPath(good)]).toEqual([good, true]);
   }
   for (const bad of [
-    ...["", "api", "//elsewhere.example/", "/\\elsewhere.example", "https://elsewhere.example/"],
+    ...[
+      "",
+      "api",
+      "//elsewhere.example/",
+      "//staging.invalid/a",
+      "/a?b=\\",
+      "/\\elsewhere.example",
+      "https://elsewhere.example/",
+    ],
     ...[
       "/a/../b",
       "/a/%2e%2e/b",
@@ -133,7 +141,7 @@ describe("a check", () => {
   const run = async (
     work: LookWork,
     config: Config = allowed,
-    now: Config = config,
+    now: Config | (() => Config) = config,
     left = 45 * 60_000,
   ) => {
     const said: string[] = [];
@@ -147,7 +155,7 @@ describe("a check", () => {
     };
     const options = {
       config,
-      readConfig: async () => now,
+      readConfig: async () => (typeof now === "function" ? now() : now),
       paths,
       deps,
       onStart: () => {},
@@ -198,8 +206,32 @@ describe("a check", () => {
     await run(work, allowed, allowed, 3 * 60_000);
     expect(left).toBeGreaterThan(50_000);
     expect(left).toBeLessThanOrEqual(60_000);
+    left = Number.NaN;
     await run(work, allowed, allowed, 60_000);
-    expect(left).toBeLessThanOrEqual(0);
+    // Too little: it isn't begun.
+    expect(left).toBeNaN();
+  });
+
+  test("ends with its time, whatever hangs", async () => {
+    const work: LookWork = () => new Promise(() => {});
+    const { said, sent } = await run(work, allowed, allowed, 2 * 60_000 + 200);
+    expect(said).toBe("nothing from staging: there was no time left for it");
+    expect(sent).toEqual([]);
+  });
+
+  test("asks its owner's settings again before each request, and before the proof is sent", async () => {
+    let now = allowed;
+    const answers: boolean[] = [];
+    const work: LookWork = async (o) => {
+      answers.push(await o.listed(one));
+      now = withStaging(incidents, DOMAIN, { ...one, commitAt: "/elsewhere" });
+      answers.push(await o.listed(one));
+      return { proof: seen };
+    };
+    const { said, sent } = await run(work, allowed, () => now);
+    expect(answers).toEqual([true, false]);
+    expect(sent).toEqual([]);
+    expect(said).toContain("its owner took it back meanwhile");
   });
 
   test("sends nothing without one, or where its owner took it back meanwhile", async () => {

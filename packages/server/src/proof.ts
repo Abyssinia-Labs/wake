@@ -47,6 +47,8 @@ export type ProofTaken = { taken: true } | { taken: false; why: ProofRefusal };
 
 const COMMIT = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
 const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+/** A path on the staging that was asked: `//host/…`, or one with a backslash, reads as another host. */
+const REQUEST = /^(?:GET|HEAD) \/(?!\/)[^\\]*$/;
 const MAX_NAME = 200;
 const MAX_DETAIL = 120;
 const MAX_OUTPUT = 2_000;
@@ -104,7 +106,7 @@ function requestSideOf(v: unknown): RequestSide | null {
 
 function readRequest(v: unknown): RequestProof | null {
   const one = fieldsOf(v, ["what", "name", "detail", "before", "after"]);
-  if (!one || !isLine(one.name, MAX_NAME) || !/^(?:GET|HEAD) \//.test(one.name)) return null;
+  if (!one || !isLine(one.name, MAX_NAME) || !REQUEST.test(one.name)) return null;
   if (one.detail !== undefined && !isLine(one.detail, MAX_DETAIL)) return null;
   const after = requestSideOf(one.after);
   const before = one.before === undefined ? undefined : requestSideOf(one.before);

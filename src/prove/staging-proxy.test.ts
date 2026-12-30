@@ -28,6 +28,7 @@ const get = (path: string, over: Partial<Ask> = {}): Promise<Answered | { none: 
     {
       origin: "https://staging.example",
       proxy: way.proxy,
+      may: async () => true,
       left: () => 5_000,
       ca: staging.ca,
       ...over,
@@ -51,7 +52,7 @@ test("only an address the public internet routes is public", () => {
 
 describe("a request", () => {
   test("goes to a listed host, to the address that was looked at, and brings nothing of its own", async () => {
-    expect(await get("/a?b=1")).toMatchObject({ status: 200, text: "at /a?b=1", hops: 0 });
+    expect(await get("/a?b=1")).toMatchObject({ status: 200, text: "at /a?b=1", cached: false });
     expect(staging.dialled).toEqual([PUBLIC]);
     const [one] = staging.seen;
     expect(one?.host).toBe("staging.example");
@@ -109,7 +110,12 @@ describe("a request", () => {
     expect(
       await ask(
         { method: "GET", path: "/" },
-        { origin: "https://staging.example", proxy: way.proxy, left: () => 5_000 },
+        {
+          origin: "https://staging.example",
+          proxy: way.proxy,
+          may: async () => true,
+          left: () => 5_000,
+        },
       ),
     ).toEqual({ none: "it couldn't be reached" });
     expect(staging.seen).toEqual([]);
@@ -127,7 +133,7 @@ describe("a redirect", () => {
           : new Response("there"),
       );
     to("/to");
-    expect(await get("/from", { access })).toMatchObject({ status: 200, text: "there", hops: 1 });
+    expect(await get("/from", { access })).toMatchObject({ status: 200, text: "there" });
     expect(staging.seen.map((one) => one.headers.get("cf-access-client-secret"))).toEqual([
       access.secret,
       access.secret,
@@ -166,8 +172,49 @@ test("an answer is read up to a limit, also one that unpacks to much more", asyn
   expect(answered).toMatchObject({ status: 200, text: "" });
   staging.answer(() => new Response(`${"word ".repeat(300_000)}`));
   const words = await get("/");
-  expect("text" in words && words.text.length).toBe(1024 * 1024 - 1);
-  expect("text" in words && words.text.endsWith("word ")).toBe(true);
+  expect("text" in words && words.text?.length).toBe(1024 * 1024 - 1);
+  expect("text" in words && words.text?.endsWith("word ")).toBe(true);
+});
+
+test("what isn't text is none, whatever it calls itself", async () => {
+  const label = { headers: { "content-type": "text/plain; charset=utf-8" } };
+  const as = async (body: string | Uint8Array<ArrayBuffer>) => {
+    staging.answer(() => new Response(body, label));
+    const answered = await get("/");
+    return "text" in answered ? answered.text : answered.none;
+  };
+  expect(await as(new Uint8Array([0x47, 0x49, 0x46, 0xff, 0xfe, 0x80]))).toBeNull();
+  expect(await as("a\0b")).toBeNull();
+  expect(await as(`${"\u0001\u0002".repeat(20)} words`)).toBeNull();
+  expect(
+    await as("\u00e4 line\n\tand a\u001b[31m colour, in a text that is long enough\r\n".repeat(3)),
+  ).toContain("line");
+  // The cut goes through a character here, which is no fault of the text.
+  const long = await as(`x${"\u00e4\u00e4\u00e4 ".repeat(200_000)}`);
+  expect(long).toEndWith("\u00e4\u00e4\u00e4 ");
+});
+
+test("an answer from a cache is known by its age, or by what the cache writes beside it", async () => {
+  for (const [headers, cached] of [
+    [{}, false],
+    [{ age: "0" }, false],
+    [{ "cf-cache-status": "MISS" }, false],
+    [{ age: "12" }, true],
+    [{ age: "soon" }, true],
+    [{ "cf-cache-status": "HIT" }, true],
+    [{ "x-cache": "Hit from cloudfront" }, true],
+  ] as const) {
+    staging.answer(() => new Response("x", { headers }));
+    expect([headers, await get("/")]).toMatchObject([headers, { cached }]);
+  }
+});
+
+test("each hop is asked for first, so one taken back in between isn't followed", async () => {
+  let asked = 0;
+  staging.answer(() => new Response(null, { status: 302, headers: { location: "/next" } }));
+  const may = async () => ++asked < 3;
+  expect(await get("/from", { may })).toEqual({ none: "it was stopped" });
+  expect(staging.seen.map((one) => one.path)).toEqual(["/from", "/next"]);
 });
 
 test("one that hangs ends with the time that is left, and one stopped at once", async () => {

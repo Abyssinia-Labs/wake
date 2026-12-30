@@ -300,8 +300,8 @@ And of a `request`:
 
 | Field | Rule |
 | --- | --- |
-| `proof.name` | The method, `GET` or `HEAD`, and the path: `GET /api/orders?limit=1`. One line, at most 200 characters, and no address. |
-| `proof.detail` | Optional: how often it was asked and on which versions, as above. |
+| `proof.name` | The method, `GET` or `HEAD`, and the path: `GET /api/orders?limit=1`. One line, at most 200 characters, and no address: a path that begins with `//` or has a backslash is `shape`. |
+| `proof.detail` | Optional: how many requests were really made and on which versions, and whether a cache answered, as above. |
 | `proof.before` | Optional: the same as `after` on the version that broke. Absent when no staging runs that version any more. |
 | `proof.after` | `{ commit, status, output? }`: on the fix. `status` is a whole number from 100 to 599, as staging answered in the end. `output` is how what came back begins, where it is text, with the limits above. |
 
@@ -888,11 +888,27 @@ Wake makes it, not the agent, and tells the app by `wake:prove` with
   service token, Wake adds the owner's own, for that address alone; neither
   the agent nor the app ever sees it.
 - It counts only while that address says that it runs the fix. The owner says
-  where it answers its commit, as text that has the commit's id or at least
-  the first seven digits of it. Wake asks before the requests and after them.
-- It is made three times, and has to end with the same status each time. All
-  of it has five minutes of the check's time, and a staging that doesn't
-  answer never costs the check its answer.
+  where it answers its commit, and Wake asks there before the requests and
+  after them. That answer is a `200` with text of at most 4,096 characters,
+  and exactly one word in it looks like a commit: 7 to 64 hex digits, with or
+  without a stamp of digits after it (`d6029b0b1f3a-1798618062`). It has to be
+  the fix's id or how that begins. None, two different ones, a longer answer
+  or one from a cache is "not known", and there is no proof. Wake asks with
+  `cache-control: no-cache` and a random `wake=` in the query of this address,
+  and takes no answer whose `age` is above 0.
+- It is made three times, exactly as named, and has to end with the same
+  status each time. One address stands for the fix, the first that runs it,
+  and one for `base`, so six requests are the most of a whole look. When one
+  of them fails, or the version is another afterwards, that side ends there
+  and no other address is tried. Where a cache says that it gave the answer,
+  `detail` says so.
+- The owner's setting is read again before every request and before the proof
+  is sent. Taken back, it stops there and nothing is sent.
+- All of it, reading the owner's settings and service token included, has one
+  end: five minutes, and never the last two of the check's time. A staging
+  that doesn't answer never costs the check its answer.
+- `output` is there only for text. What isn't valid UTF-8 or is full of
+  control characters is none, whatever its label says.
 - `before` is there only when another listed address still runs `base`.
   Wake deploys nothing, so on most projects there is `after` alone.
 

@@ -34,12 +34,14 @@ async function send(
   proof: AnyProof,
   prove: NonNullable<RunOptions["prove"]>,
   over: () => boolean,
+  may: () => Promise<boolean>,
 ): Promise<Taken | null> {
+  if (!(await may())) return null;
   const taken = await soon(prove(proof), DELIVER_MS, null);
   if (taken || over()) return taken;
   // The same one sent again changes nothing (the spec), so one lost answer costs no proof.
   await Bun.sleep(AGAIN_MS);
-  return over() ? null : await soon(prove(proof), DELIVER_MS, null);
+  return over() || !(await may()) ? null : await soon(prove(proof), DELIVER_MS, null);
 }
 
 /** Sends it, keeps it here, and says in the log what `saw` and where it went; the app's answer, or null for none. */
@@ -50,8 +52,10 @@ export async function deliver(
   app: PairedApp,
   o: RunOptions,
   over: () => boolean,
+  /** Whether its owner still allows it, asked before each time it goes out. */
+  may: () => Promise<boolean> = async () => true,
 ): Promise<Taken | null> {
-  const taken = o.prove ? await send(proof, o.prove, over) : null;
+  const taken = o.prove ? await send(proof, o.prove, over, may) : null;
   const went = taken?.taken
     ? "sent to the app"
     : `kept on this machine only (${taken ? taken.why : "the app takes none, or couldn't be reached"})`;

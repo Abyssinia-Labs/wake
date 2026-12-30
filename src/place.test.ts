@@ -3,6 +3,7 @@ import { getFunctionName } from "convex/server";
 import { ConvexError } from "convex/values";
 import type { PairedApp } from "./config";
 import type { Summons } from "./contract";
+import type { Direct } from "./merge/calls";
 import { type AppClient, connectPlace, isUnpairedError } from "./place";
 
 describe("isUnpairedError", () => {
@@ -64,18 +65,29 @@ describe("a Convex app's incidents", () => {
     } as unknown as AppClient;
     const lists: Summons[][] = [];
     const notes: string[] = [];
-    const { place } = connectPlace(
+    const unpaired: string[] = [];
+    const asked: string[] = [];
+    const direct = {
+      query: async () => {
+        throw new ConvexError("UNPAIRED");
+      },
+    } as unknown as Direct;
+    const { place, merges } = connectPlace(
       app,
       "ak_secret",
       {
         onList: (_, listed) => lists.push(listed),
-        onUnpaired: () => {},
+        onUnpaired: (domain) => unpaired.push(domain),
         note: (line) => notes.push(line),
       },
       "app.example/claude",
       () => client,
+      (url) => {
+        asked.push(url);
+        return direct;
+      },
     );
-    return { calls, heard, lists, notes, place };
+    return { asked, calls, heard, lists, notes, unpaired, place, merges };
   }
 
   test("join the rest, the app hears once that this Wake takes them, and each is claimed as what it is", async () => {
@@ -116,6 +128,32 @@ describe("a Convex app's incidents", () => {
     // This client answers every mutation as a claim: not what `wake:prove` says.
     expect(await place.prove("i1", proof)).toBeNull();
     expect(calls).toEqual([["wake:prove", { key: "ak_secret", id: "i1", proof }]]);
+  });
+
+  test("its live fixes are asked for by the same key, which the listener forgets once it opens nothing", () => {
+    const { calls, heard, notes, unpaired, merges } = connected();
+    // Connecting alone asks for none: only a machine that may merge does (merge/merges.ts).
+    expect(heard.has("wake:toMerge")).toBe(false);
+    const none: boolean[] = [];
+    merges.watch(
+      () => undefined,
+      (missing) => none.push(missing),
+    );
+    heard.get("wake:toMerge")?.error(new Error("Could not find public function"));
+    expect([none, unpaired, notes, calls]).toEqual([[true], [], [], []]);
+    heard.get("wake:toMerge")?.error(new ConvexError("UNPAIRED"));
+    expect([none, unpaired]).toEqual([[true, false], ["app.example/claude"]]);
+  });
+
+  test("the list right before a merge is the deployment's own answer, and may say the key is no good", async () => {
+    const { asked, calls, unpaired, merges } = connected();
+    expect(merges.list()).rejects.toThrow("UNPAIRED");
+    await Bun.sleep(1);
+    expect([asked, unpaired, calls]).toEqual([
+      ["https://x.convex.cloud"],
+      ["app.example/claude"],
+      [],
+    ]);
   });
 
   test("a proof whose answer never comes isn't waited for after a stop", async () => {

@@ -16,6 +16,7 @@ import type * as guards from "../guards.js";
 import type * as incidents from "../incidents.js";
 import type * as keys from "../keys.js";
 import type * as limits from "../limits.js";
+import type * as merges from "../merges.js";
 import type * as migrate from "../migrate.js";
 import type * as pictures from "../pictures.js";
 import type * as places from "../places.js";
@@ -48,6 +49,7 @@ const fullApi: ApiFromModules<{
   incidents: typeof incidents;
   keys: typeof keys;
   limits: typeof limits;
+  merges: typeof merges;
   migrate: typeof migrate;
   pictures: typeof pictures;
   places: typeof places;

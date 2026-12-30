@@ -92,6 +92,11 @@ export function statusLines({ config, state, paused, now }: StatusInput): string
         `  ${pad(bold(domain), wide)}${dim("Wake looks at a fix on")} ${someOf(origins, "stagings")}`,
       );
     }
+    for (const [domain, repos] of Object.entries(config.merges)) {
+      lines.push(
+        `  ${pad(bold(domain), wide)}${dim("Wake merges a live fix in")} ${someOf(repos, "repositories")}`,
+      );
+    }
   }
 
   const runs = state?.runs ?? [];

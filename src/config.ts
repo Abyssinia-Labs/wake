@@ -5,12 +5,15 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { approvedRepos, consented, domainKey } from "./consent";
 import { type Agent, type AgentTool, isRepo, type Transport } from "./contract";
 import { hold } from "./lock";
 import { type Models, readModels } from "./models";
 import { type ProofSetting, readProofs } from "./prove/setting";
 import { readStaging, type StagingSetting } from "./prove/staging";
 import { fenceDir } from "./run-fence";
+
+export { domainKey, incidentsAllowed, mergesAllowed, repoApproved } from "./consent";
 
 export type PairedApp = {
   /** As the person typed it to `wakectl pair`, and the Keychain's name for its key. */
@@ -63,6 +66,8 @@ export type Config = {
   proofs: Record<string, ProofSetting[]>;
   /** Where Wake may look at a fix on staging itself: nowhere until said (`wakectl staging`). */
   staging: Record<string, StagingSetting[]>;
+  /** Where Wake merges a fix once it is live, spelled as `incidents` is: nowhere until said (`wakectl merges`). */
+  merges: Record<string, string[]>;
   apps: Record<string, PairedApp>;
 };
 
@@ -178,40 +183,9 @@ export function defaults(): Config {
     incidents: {},
     proofs: {},
     staging: {},
+    merges: {},
     apps: {},
   };
-}
-
-function approvedRepos(v: unknown): Record<string, string[]> {
-  if (typeof v !== "object" || v === null || Array.isArray(v)) return {};
-  const out: Record<string, string[]> = {};
-  for (const [domain, list] of Object.entries(v)) {
-    // Each entry on its own: one bad line drops itself, not the app's list.
-    const listed: unknown[] = Array.isArray(list) ? list : [];
-    const repos = listed.filter(isRepo).map((one) => one.toLowerCase());
-    if (repos.length > 0) out[domainKey(domain)] = [...new Set(repos)];
-  }
-  return out;
-}
-
-/** Whether `domain` may run in `repo` on this machine. */
-export function repoApproved(config: Config, domain: string, repo: string): boolean {
-  return config.repos[domainKey(domain)]?.includes(repo.toLowerCase()) ?? false;
-}
-
-/** Whether `domain`'s incidents may start runs in `repo`: its owner's consent, on top of the approval. */
-export function incidentsAllowed(config: Config, domain: string, repo: string): boolean {
-  const allowed = config.incidents[domainKey(domain)]?.includes(repo.toLowerCase()) ?? false;
-  return allowed && repoApproved(config, domain, repo);
-}
-
-/** The domain as the config and the Keychain name it. */
-export function domainKey(domain: string): string {
-  return domain
-    .trim()
-    .toLowerCase()
-    .replace(/^https?:\/\//, "")
-    .replace(/\/+$/, "");
 }
 
 function strings(v: unknown): string[] | undefined {
@@ -250,6 +224,7 @@ function readConfig(): Config {
     incidents: approvedRepos(v.incidents),
     proofs: readProofs(v.proofs, domainKey, isRepo),
     staging: readStaging(v.staging, domainKey, isRepo),
+    merges: approvedRepos(v.merges),
     // Anything else in the file, bypassPermissions included, is read as the default.
     permissionMode:
       PERMISSION_MODES.find((mode) => mode === v.permissionMode) ?? base.permissionMode,
@@ -260,30 +235,6 @@ function readConfig(): Config {
 
 export async function loadConfig(): Promise<Config> {
   return readConfig();
-}
-
-/** The lists' entries that `keep` answers true for, and no domain without one. */
-function only<T>(
-  lists: Record<string, T[]>,
-  keep: (domain: string, one: T) => boolean,
-): Record<string, T[]> {
-  return Object.fromEntries(
-    Object.entries(lists)
-      .map(([domain, list]): [string, T[]] => [domain, list.filter((one) => keep(domain, one))])
-      .filter(([, list]) => list.length > 0),
-  );
-}
-
-/** The consent `config` has, without what rested on one that was taken back. */
-function consented(config: Config): Config {
-  const incidents = only(config.incidents, (domain, repo) => repoApproved(config, domain, repo));
-  const kept = { ...config, incidents };
-  const stays = (domain: string, one: { repo: string }) => incidentsAllowed(kept, domain, one.repo);
-  return {
-    ...kept,
-    proofs: only(config.proofs, stays),
-    staging: only(config.staging, stays),
-  };
 }
 
 /** How long a command waits for another that is changing the config: each takes a moment. */

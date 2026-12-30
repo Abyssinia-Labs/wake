@@ -83,7 +83,14 @@ function listen(deps: HttpPlaceDeps, extra: Partial<PlaceEvents> = {}) {
       deps,
     );
   });
-  return { lists, unpaired, done, close: () => live?.close(), place: () => live?.place };
+  return {
+    lists,
+    unpaired,
+    done,
+    close: () => live?.close(),
+    place: () => live?.place,
+    merges: () => live?.merges,
+  };
 }
 
 test("the pending stream lists summonses, with the key as a bearer token", async () => {
@@ -206,6 +213,61 @@ test("an incident is asked for by name, on the list and at the claim; nothing el
     { id: "i1", incidents: true },
     { id: "s1" },
   ]);
+});
+
+test("the live fixes are a GET with the same key, and what became of one a POST", async () => {
+  const outcome = { merged: false, why: "closed" } as const;
+  const fix = { id: "f1", pull: 12, head: "a".repeat(40) };
+  const { calls, deps } = server((call) => {
+    if (call.url.endsWith("/merges")) return Response.json([{ id: "f1" }]);
+    if (call.url.endsWith("/merged")) return Response.json({ taken: true });
+    return stream(`event: pending\ndata: ${JSON.stringify([summons])}\n\n`);
+  });
+  const run = listen(deps);
+  await run.done;
+  // Connecting alone asks for none: only a machine that may merge does.
+  expect(calls.some((call) => call.url.includes("/merge"))).toBe(false);
+  const heard = new Promise((resolve) => run.merges()?.watch(resolve, () => undefined));
+  expect(await heard).toEqual([{ id: "f1" }]);
+  expect(await run.merges()?.tell(fix, outcome)).toBe(true);
+  await run.close();
+  const [listed, told] = ["/merges", "/merged"].map((end) =>
+    calls.find((call) => call.url === `https://api.acme.dev/wake/v1${end}`),
+  );
+  expect(listed).toMatchObject({ method: "GET", auth: "Bearer ak_secret" });
+  expect(told).toMatchObject({
+    method: "POST",
+    auth: "Bearer ak_secret",
+    body: { ...fix, outcome },
+  });
+});
+
+// The third PR 88 review: a cache answered with the list from before the fix was withdrawn.
+test("the list right before a merge is never a cache's", async () => {
+  const cache = new Map<string, string>();
+  let listed = JSON.stringify([{ id: "f1" }]);
+  let age: string | null = null;
+  const asked: (RequestInit | undefined)[] = [];
+  const { deps } = server(() => stream(`event: pending\ndata: []\n\n`));
+  const run = listen({
+    ...deps,
+    fetch: (async (input: string, init?: RequestInit) => {
+      if (!input.includes("/merges")) return await deps.fetch(input, init);
+      asked.push(init);
+      const body = cache.get(input) ?? listed;
+      cache.set(input, body);
+      return new Response(body, { headers: age === null ? {} : { age } });
+    }) as typeof fetch,
+  });
+  await run.done;
+  expect(await run.merges()?.list()).toEqual([{ id: "f1" }]);
+  listed = "[]";
+  expect(await run.merges()?.list()).toEqual([]);
+  expect(asked[1]).toMatchObject({ cache: "no-store", headers: { "cache-control": "no-cache" } });
+  age = "0";
+  expect(await run.merges()?.list()).toEqual([]);
+  for (age of ["5", "1, 2"]) await expect(run.merges()?.list()).rejects.toThrow("cache");
+  await run.close();
 });
 
 test("a proof on its way ends with the signal it was sent with", async () => {

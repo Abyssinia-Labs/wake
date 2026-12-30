@@ -75,6 +75,10 @@ const GROUPS: readonly { title: string; entries: readonly Entry[] }[] = [
         use: "staging sign-in <owner/name>",
         what: 'The test account Wake signs in with for a page there that needs one, asked for unseen; --url https://… --at /login --shows "Sign out"',
       },
+      {
+        use: "merges [allow|remove <owner/name>]",
+        what: "Where Wake merges a fix once the version you approved is live; nowhere until you say. Alone, what became of the last ones",
+      },
       { use: "roots [add|remove <folder>]", what: "Where Wake looks for your clones" },
       { use: "mode [headless|herdr]", what: "In the background, or a tab in herdr you can watch" },
       { use: "permissions [mode]", what: "What a run may do unasked: acceptEdits, auto, dontAsk" },
@@ -132,6 +136,7 @@ export const COMMANDS = [
   "incidents",
   "proofs",
   "staging",
+  "merges",
   "roots",
   "limits",
   "prune",

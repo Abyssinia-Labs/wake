@@ -310,6 +310,46 @@ for (const { id } of left) {
 its check ends. Show pictures only to people who may read the repository, and
 serve them as `image/jpeg` and nothing else.
 
+**Let Wake merge a live fix: `merges`.** Once a fix is live from its own
+branch, the default branch still lacks it. With `merges`, Wake's own process,
+never an agent's run, merges the pull request at exactly the commit you name:
+
+```ts
+new Wake({
+  app: "acme",
+  store,
+  merges: {
+    // This owner's alone: approved by them at exactly `head`, live, and not settled.
+    list: ({ owner }) => liveFixes(owner), // [{ id, repo, pull, head, branch, base }]
+    merged: async ({ owner }, { id, pull, head, outcome }) => {
+      // `weight` is 0 without an outcome, and 2 or more once one settled the fix.
+      const [text, counts] = [JSON.stringify(outcome), weight(outcome)];
+      const kept = await db.all(sql`update fixes set outcome = ${text}, weight = ${counts}
+        where id = ${id} and owner = ${owner} and pull = ${pull} and head = ${head}
+          and (weight < ${counts} or outcome = ${text}) returning id`);
+      return kept.length > 0; // `merged` wins, and the same again is fine
+    },
+  },
+});
+```
+
+The key and the outcome's shape are checked already; whose fix it is, only
+you know. `branch` has to be named as a fix's
+(`<anything>-incident-fix-<n>`, in lower case), so name it that in the
+`incident` summons. Wake asks GitHub itself whether it may be merged, and
+says `merged: false` with a `why` when not
+([the reasons](../../docs/spec/wake-v1.md#waketomerge-query-and-wakemerged-mutation-both-optional)):
+then it is the owner's to do. `rights` is about that machine alone and settles
+nothing: show it, and go on listing the fix. `merged` takes the place of any
+other outcome, however late it comes, and a report about another `pull` or
+`head` than the fix has now says nothing about it. Wake looks again for as
+long as you list a fix, so end that some day. When anything in an entry
+changes, give it a new `id`.
+Without `merges` neither route is served.
+Wake calls the first only on a machine whose owner ran `wakectl merges allow`
+for that repository, so you can't tell a machine that doesn't allow it from
+one that is asleep: show the owner the pull request until an outcome comes.
+
 **Keep your own record in step: `hooks.ended`.** A summons ends in many
 ways, some of them on its own: a run's finish, your `settle`, the owner's
 no, a deadline or a lease in the sweep, a forgotten place, a revoke. If

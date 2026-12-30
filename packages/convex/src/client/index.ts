@@ -1,9 +1,10 @@
 // What a host app imports: `Wake`, to make and settle summonses and manage
 // places and devices from its own functions; `exposeApi`, which gives Wake's
 // calls (wake:pending, wake:claim, ...) their public names; `exposeWatchApi`,
-// the same for a device's calls; `exposeProve`, which takes a check's proof; and `registerRoutes`, which mounts the
-// pair, watch and forget routes. docs/spec/wake-v1.md is the protocol these
-// serve.
+// the same for a device's calls; `exposeProve`, which takes a check's proof;
+// `exposeMerges`, which lists the live fixes for Wake to merge; and
+// `registerRoutes`, which mounts the pair, watch and forget routes.
+// docs/spec/wake-v1.md is the protocol these serve.
 import {
   createFunctionHandle,
   type FunctionReference,
@@ -41,6 +42,7 @@ export {
   proofFields,
   requestProofFields,
 } from "../component/views.js";
+export * from "./merges.js";
 export type { KeepPicture, PictureHooks } from "./pictures.js";
 export {
   exposeProve,

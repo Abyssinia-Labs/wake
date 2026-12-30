@@ -33,6 +33,11 @@ export function incidentsLine(domain: string, repo: string): string {
   return `wakectl incidents allow ${repo.toLowerCase()} --app ${domainKey(domain)}`;
 }
 
+/** The command that lets Wake merge an app's live fixes in a repository (merge/merges.ts). */
+export function mergesLine(domain: string, repo: string): string {
+  return `wakectl merges allow ${repo.toLowerCase()} --app ${domainKey(domain)}`;
+}
+
 export function reposLines(config: Config): string[] {
   const entries = Object.entries(config.repos);
   if (entries.length === 0) {

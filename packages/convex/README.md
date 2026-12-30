@@ -336,6 +336,45 @@ export const sweep = internalMutation({
 check ends. Show pictures only to people who may read the repository, and
 serve them as `image/jpeg` and nothing else.
 
+**Let Wake merge a live fix.** Once a fix is live from its own branch, the
+default branch still lacks it. Export `toMerge` and `merged`, and Wake's own
+process, never an agent's run, merges the pull request at exactly the commit
+you name:
+
+```ts
+// schema.ts: a live fix, with outcome: v.optional(mergeOutcome) and settled: v.optional(v.boolean())
+export const { toMerge, merged } = exposeMerges<DataModel>(components.wake, {
+  // This owner's alone: approved by them at exactly `head`, live, and not settled.
+  list: async (ctx, { owner }) =>
+    (await liveFixes(ctx, owner)).map((fix) => ({
+      id: fix._id, repo: fix.repo, pull: fix.pull, head: fix.commit, branch: fix.branch, base: "main",
+    })),
+  merged: async (ctx, { owner }, { id, pull, head, outcome }) => {
+    const fix = await liveFix(ctx, id);
+    if (fix?.owner !== owner || fix.pull !== pull || fix.commit !== head) return false;
+    if (!takes(fix.outcome, outcome)) return false; // `merged` wins, and the same again is fine
+    await ctx.db.patch(fix._id, { outcome, settled: settles(outcome) });
+    return true;
+  },
+});
+```
+
+The component has checked the key and the outcome's shape; whose fix it is,
+only you know. `branch` has to be named as a fix's
+(`<anything>-incident-fix-<n>`, in lower case), so name it that in the
+`incident` summons. Wake asks GitHub itself whether it may be merged, and
+says `merged: false` with a `why` when not
+([the reasons](../../docs/spec/wake-v1.md#waketomerge-query-and-wakemerged-mutation-both-optional)):
+then it is the owner's to do. `rights` is about that machine alone and settles
+nothing: show it, and go on listing the fix. `merged` takes the place of any
+other outcome, however late it comes, and a report about another `pull` or
+`head` than the fix has now says nothing about it. Wake looks again for as
+long as you list a fix, so end that some day. When anything in an entry
+changes, give it a new `id`.
+Wake calls the first only on a machine whose owner ran `wakectl merges allow`
+for that repository, so you can't tell a machine that doesn't allow it from
+one that is asleep: show the owner the pull request until an outcome comes.
+
 **The rest:**
 
 | Call | When |

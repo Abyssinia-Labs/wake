@@ -15,6 +15,7 @@ import { sweepLeft } from "./incident-run";
 import { incidentRefusal, incidentSlots } from "./incidents";
 import { becomeListener } from "./listener-lock";
 import { messageOf, note } from "./log";
+import { listenerMerges } from "./merge/listener";
 import { connectPlace, type LivePlace } from "./place";
 import { sweepFolders } from "./prove/places";
 import { realDeps, runSummons } from "./run";
@@ -205,6 +206,8 @@ export async function listen(): Promise<void> {
     },
   });
 
+  const merges = listenerMerges(p, () => stopping);
+
   const disconnect = async (domain: string): Promise<void> => {
     scheduler.drop(domain);
     await live.get(domain)?.close();
@@ -281,6 +284,7 @@ export async function listen(): Promise<void> {
       note(`Listening to ${app.domain} for ${app.agent.name} (${TOOL_NAMES[tool]}).`);
     }
     scheduler.poke();
+    merges.look(config, live);
     await save();
   };
 

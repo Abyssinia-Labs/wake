@@ -18,7 +18,9 @@ packages serve them and `wakectl check` probes them; Wake calls
 
 [Incidents](#incidents) are new too: two kinds of summons, with a list and
 a claim of their own. An app that sends neither changes nothing. With them
-comes `wake:prove`, by which Wake says what it saw of a fix's test itself.
+comes `wake:prove`, by which Wake says what it saw of a fix's test itself,
+and `wake:toMerge` with `wake:merged`, by which Wake merges a fix's pull
+request once that fix is live.
 
 ## Terms
 
@@ -192,7 +194,8 @@ credential, and it MUST open these and nothing else.
 An app MUST serve `wake:pending`, `wake:claim` and `wake:finish`. It MAY
 serve `wake:started` and `wake:waiting`; Wake does without them. An app
 that summons for [incidents](#incidents) serves `wake:incidents`,
-`wake:claimIncident` and `wake:takesIncidents` too.
+`wake:claimIncident` and `wake:takesIncidents` too, and MAY serve
+`wake:prove`, and `wake:toMerge` with `wake:merged`.
 
 ### `wake:pending` (query)
 
@@ -341,6 +344,86 @@ one that lands after it is `over`.
 When the deployment has no `wake:prove`, the proof stays on the machine that
 made it, and the finish says that there is none.
 
+### `wake:toMerge` (query) and `wake:merged` (mutation), both optional
+
+The fixes that are live and whose pull requests Wake may merge, and what
+became of each ([What Wake merges](#incidents)). Only together, and only
+Wake makes these calls: no agent holds the place key.
+
+`wake:toMerge`, `{ key }` → an array, oldest first, of which Wake reads the
+first 20:
+
+| Field | Rule |
+| --- | --- |
+| `id` | The app's own id for this fix, 1 to 128 characters as a summons's `id`. |
+| `repo` | `owner/name` on GitHub. |
+| `pull` | The pull request's number. |
+| `head` | The whole id of the commit that is live, `^([0-9a-f]{40}\|[0-9a-f]{64})$`: the pull request's head when its owner approved it. |
+| `branch` | The fix's own branch, as the `incident` summons named it. It MUST match `^[a-z0-9][a-z0-9-]*-incident-fix-[1-9][0-9]{0,2}$`: Wake merges no other. |
+| `base` | The branch the pull request goes into, which is the repository's default branch. |
+
+The app MUST list only fixes of the place's agent's owner, and one only
+after that owner approved exactly `head`, signed in to the app, and once
+that version is live and well. It lists a fix no longer once an outcome that
+settles it was taken, which is any but `rights`, or once the owner took the
+approval back. How long it lists one that nothing settles is the app's to
+decide, and it SHOULD end some day: Wake looks again for as long as the fix is
+listed. An app that sees on GitHub what became of the pull request SHOULD
+settle the fix by that too.
+
+A fix is all that is listed of it. When anything in an entry changes, the app
+MUST give it a new `id`: a report names only some of it, and one about the
+entry as it was could otherwise settle the new one. Wake merges only what is on the list as it
+is now: a list it can't get or can't read is an empty one.
+
+`wake:merged`, `{ key, id, pull, head, outcome }` →
+`{ "taken": true | false }`. `pull` and `head` are those the report is about,
+as they were listed. `outcome` is `{ "merged": true, "commit": "…" }`, where `commit` is what the
+default branch got, or `{ "merged": false, "why": "…" }` with one of:
+
+| `why` | When |
+| --- | --- |
+| `head` | The pull request is at another commit than `head`, or was merged with another. |
+| `conflict` | It doesn't apply cleanly to its base. |
+| `checks` | GitHub's checks, reviews or rules hold it. Also a draft, a repository with a merge queue, and a check that failed without being required. |
+| `closed` | It was closed without a merge. |
+| `rights` | The GitHub sign-in on that machine can't see it or can't merge it. |
+| `branch` | It isn't what Wake may merge: not a fix's branch, not of that same repository, not into its default branch, or not the `branch` and `base` listed. |
+
+`merged: true` is also the answer when somebody else merged it with exactly
+that `head`: a person, or the owner's other machine.
+
+**`rights` settles nothing.** It is a word about one machine: another of the
+owner's may still merge the fix. The app takes it, shows it to the owner, and
+MUST go on listing the fix. Any other outcome takes its place.
+
+**What the app takes.** It keeps one outcome of a fix, and checks and keeps it
+in one transaction or statement, since two machines can speak at once:
+
+- A report counts only for a fix of this owner's with that `id`, and only when
+  `pull` and `head` are that fix's own. Another one under the same `id` by now
+  is not what the report is about.
+- `merged: true` takes the place of any other outcome, also after one that
+  settled the fix, from another machine or late: it is a fact of GitHub's.
+  Nothing takes its place.
+- Every other outcome but `rights` settles the fix, and takes the place of
+  `rights` alone.
+- The same outcome again is `taken` and changes nothing.
+
+Anything else is `{ "taken": false }`: a report without `pull` or `head`, and
+one of any other shape, too.
+
+**An answer that got lost** heals by itself. Wake keeps no report to send
+again. If the app took it, the fix is on the list no more; if it didn't, the
+fix still is, so Wake looks at GitHub again and says what it finds. As long as
+a fix is listed, Wake does that after a minute, then after longer and longer,
+up to an hour.
+
+Every `merged: false` is the owner's to do, and an app SHOULD say so with the
+reason and a link to the pull request.
+
+Without them a person merges.
+
 ### `wake:incidents` (query), `wake:claimIncident` and `wake:takesIncidents` (mutations)
 
 For [incidents](#incidents) alone, and only together.
@@ -436,6 +519,17 @@ it again. An app that takes no pictures doesn't serve it, and answers `404`.
 `{ "id": "…", "proof": { … } }` → `200` with `wake:prove`'s answer, a
 refusal too. An app that does not serve it answers `404`, and the proof
 stays on the machine.
+
+### `GET {httpBase}/wake/v1/merges` and `POST {httpBase}/wake/v1/merged` (optional)
+
+The first → `200` with `wake:toMerge`'s array. The second,
+`{ "id": "…", "pull": 12, "head": "…", "outcome": { … } }` → `200` with
+`wake:merged`'s answer, a `false` too. Wake asks for the list every minute and
+once more right before a merge, only where the machine's owner allowed one.
+The app MUST answer the first with `Cache-Control: no-store`. Right before a
+merge, Wake adds a query of its own to the address, which the app ignores, and
+an answer with an `Age` above 0 counts as none. An app that does not serve them answers `404`; Wake
+merges nothing for it and asks again after an hour.
 
 ## Devices that watch
 
@@ -1050,6 +1144,59 @@ wants such a failure replayed gives the check a tool of its own for that.
 An app MUST count a proof only together with a yes: the same run has to
 finish `done` with `yes <commit>` for the commit the proof is about.
 
+**What Wake merges.** Once the version of a fix that its owner approved is
+live, the default branch still lacks it, and the next release from there
+would take it back. Where the machine's owner allowed it for the repository
+(`wakectl merges`, off until they do, and only where incidents may run),
+Wake merges that pull request, with the owner's own GitHub sign-in on that
+machine. It is Wake's own process that does it, never an agent's run: no run
+can call these functions, merge, or push the default branch.
+
+The app says which fix is live. Whether it may be merged, Wake finds out
+itself, from GitHub, right before it does. It keeps nothing to decide by: as
+long as a fix is listed, each try looks anew.
+
+- The pull request is open, in the repository that was allowed, from a branch
+  of that same repository named as a fix's is, into its default branch, and
+  its head is `head`. Then Wake merges it with that expected head, so GitHub
+  refuses if it moved in between. Another head is never merged as it is now.
+- What holds it on GitHub is never passed over, also where the sign-in is an
+  administrator's and GitHub would let it: checks, reviews, rules and a merge
+  queue. Wake merges only what GitHub calls clean, and by a method the
+  branch's rules allow: a merge commit if it may, which keeps `head` itself in
+  the default branch, else a squash, else a rebase.
+- An answer of GitHub's with a part missing, or with a word Wake doesn't know,
+  is no answer: nothing is merged on it.
+- A branch with a kind of rule Wake doesn't know isn't merged into, since Wake
+  can't tell what that rule asks. That isn't an outcome: only `wakectl merges`
+  on the machine names the rule, and the app hears nothing. The kinds it knows
+  are those for pull requests, a linear history, required checks and a merge
+  queue, whose demands it reads, and those about something else than a merge:
+  creating, deleting, force-pushing or naming a branch or tag, and a review by
+  Copilot.
+- Checks that still run are waited for, up to two hours; then it is `checks`.
+- Each try begins by looking. When the answer to a merge got lost, Wake looks
+  whether it was merged with that head before it says or does anything else.
+  Until it can tell, it says nothing.
+- Right before the merge Wake asks the app for the list once more, by a
+  request of its own and not from a subscription. No answer within 15 seconds,
+  or a list without this very fix: no merge.
+- Then the owner's setting is read again. Taken back, or with Wake paused,
+  nothing is merged. It is read before a report as well, and then nothing is
+  said to the app, except that Wake itself has just merged the fix.
+- A pull request that is merged with `head` into `base` is `merged: true`,
+  whatever the default branch or the fix's branch has become since.
+- Wake asks for the list only where its owner allowed a merge. So an app
+  can't tell a machine that doesn't allow it from one that is asleep, and
+  SHOULD show its owner the pull request to merge by hand until an outcome
+  comes.
+
+An approval that is taken back in the moment between the app's answer and
+GitHub's merge comes too late. And only the head is held to: the default
+branch can get other commits between Wake's look and the merge, as with any
+merge on GitHub. Where a push to the default branch deploys, the merge starts
+that deploy, and an app SHOULD say so before.
+
 An incident Wake won't run ends `failed`, with a reason that says what to
 do about it: no consent, a repository that isn't approved, an agent that
 runs in another tool (Cursor runs neither kind, since its sandbox doesn't
@@ -1070,7 +1217,7 @@ README's Security section has the detail.
 ## Versions
 
 A new field, a new function Wake can do without (`wake:started`,
-`wake:waiting`, `wake:prove`), a new kind of summons with a list only a Wake that knows it
+`wake:waiting`, `wake:prove`, `wake:toMerge` with `wake:merged`), a new kind of summons with a list only a Wake that knows it
 asks for (`incident`), a new key and the calls only it opens (the watch key), or
 a new transport named in discovery (`http`) is additive and stays
 `wake/v1`: an app that served `wake/v1` before serves it unchanged, what a

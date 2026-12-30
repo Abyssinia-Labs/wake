@@ -38,3 +38,25 @@ test("a 429 reads as the app's rate limit, not a wrong answer", async () => {
   expect(probe.ok).toBe(false);
   expect(probe.detail).toContain("rate-limited (429)");
 });
+
+test("over HTTP, an app may leave the merges out, and may not answer them to anybody", async () => {
+  const { httpProbes } = await import("./commands/check-http");
+  const unpaired = () => Response.json({ error: "unpaired" }, { status: 401 });
+  const absent = () => new Response("", { status: 404 });
+  const probed = async (list: () => Response, merged = list) => {
+    const fetcher = (async (url: string | URL | Request) =>
+      String(url).endsWith("/merges")
+        ? list()
+        : String(url).endsWith("/merged")
+          ? merged()
+          : unpaired()) as typeof fetch;
+    const probes = await httpProbes("https://acme.dev", "ak_nobody", fetcher);
+    return probes.filter((one) => one.what.startsWith("merge")).map((one) => one.ok);
+  };
+  expect(await probed(unpaired)).toEqual([true, true]);
+  expect(await probed(absent)).toEqual([true, true]);
+  // One without the other is no way to merge anything: the missing one fails.
+  expect(await probed(unpaired, absent)).toEqual([true, false]);
+  expect(await probed(absent, unpaired)).toEqual([false, true]);
+  expect(await probed(() => Response.json([]))).toEqual([false, false]);
+});

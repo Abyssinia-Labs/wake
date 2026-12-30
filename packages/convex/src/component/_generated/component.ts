@@ -109,6 +109,15 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         Name
       >;
     };
+    merges: {
+      holder: FunctionReference<
+        "query",
+        "internal",
+        { key: string },
+        { agent: string; owner: string; scope?: string },
+        Name
+      >;
+    };
     migrate: {
       run: FunctionReference<"mutation", "internal", {}, boolean, Name>;
     };

@@ -38,3 +38,21 @@ test("a 429 reads as the app's rate limit, not a wrong answer", async () => {
   expect(probe.ok).toBe(false);
   expect(probe.detail).toContain("rate-limited (429)");
 });
+
+test("over HTTP, an app may leave the merges out, and may not answer them to anybody", async () => {
+  const { httpProbes } = await import("./commands/check-http");
+  const probed = async (merges: () => Response) => {
+    const fetcher = (async (url: string | URL | Request) =>
+      /\/merge[sd]$/.test(String(url))
+        ? merges()
+        : Response.json({ error: "unpaired" }, { status: 401 })) as typeof fetch;
+    const probes = await httpProbes("https://acme.dev", "ak_nobody", fetcher);
+    return probes.filter((one) => one.what.startsWith("merge")).map((one) => one.ok);
+  };
+  expect(await probed(() => Response.json({ error: "unpaired" }, { status: 401 }))).toEqual([
+    true,
+    true,
+  ]);
+  expect(await probed(() => new Response("", { status: 404 }))).toEqual([true, true]);
+  expect(await probed(() => Response.json([]))).toEqual([false, false]);
+});

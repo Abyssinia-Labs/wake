@@ -64,18 +64,19 @@ describe("a Convex app's incidents", () => {
     } as unknown as AppClient;
     const lists: Summons[][] = [];
     const notes: string[] = [];
-    const { place } = connectPlace(
+    const unpaired: string[] = [];
+    const { place, merges } = connectPlace(
       app,
       "ak_secret",
       {
         onList: (_, listed) => lists.push(listed),
-        onUnpaired: () => {},
+        onUnpaired: (domain) => unpaired.push(domain),
         note: (line) => notes.push(line),
       },
       "app.example/claude",
       () => client,
     );
-    return { calls, heard, lists, notes, place };
+    return { calls, heard, lists, notes, unpaired, place, merges };
   }
 
   test("join the rest, the app hears once that this Wake takes them, and each is claimed as what it is", async () => {
@@ -116,5 +117,22 @@ describe("a Convex app's incidents", () => {
     // This client answers every mutation as a claim: not what `wake:prove` says.
     expect(await place.prove("i1", proof)).toBeNull();
     expect(calls).toEqual([["wake:prove", { key: "ak_secret", id: "i1", proof }]]);
+  });
+
+  test("its live fixes are asked for by the same key, which the listener forgets once it opens nothing", () => {
+    const { calls, heard, notes, unpaired, merges } = connected();
+    // Connecting alone asks for none: only a machine that may merge does (merge/merges.ts).
+    expect(heard.has("wake:toMerge")).toBe(false);
+    let missing = 0;
+    merges.watch(
+      () => undefined,
+      () => {
+        missing += 1;
+      },
+    );
+    heard.get("wake:toMerge")?.error(new Error("Could not find public function"));
+    expect([missing, unpaired, notes, calls]).toEqual([1, [], [], []]);
+    heard.get("wake:toMerge")?.error(new ConvexError("UNPAIRED"));
+    expect([missing, unpaired]).toEqual([1, ["app.example/claude"]]);
   });
 });

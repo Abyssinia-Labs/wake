@@ -67,6 +67,10 @@ const GROUPS: readonly { title: string; entries: readonly Entry[] }[] = [
         use: "  --url https://… --commit-at <path>",
         what: "Which address, and where on it the commit it runs is; --access for a service token",
       },
+      {
+        use: "merges [allow|remove <owner/name>]",
+        what: "Where Wake merges a fix once the version you approved is live; nowhere until you say. Alone, what became of the last ones",
+      },
       { use: "roots [add|remove <folder>]", what: "Where Wake looks for your clones" },
       { use: "mode [headless|herdr]", what: "In the background, or a tab in herdr you can watch" },
       { use: "permissions [mode]", what: "What a run may do unasked: acceptEdits, auto, dontAsk" },
@@ -124,6 +128,7 @@ export const COMMANDS = [
   "incidents",
   "proofs",
   "staging",
+  "merges",
   "roots",
   "limits",
   "prune",

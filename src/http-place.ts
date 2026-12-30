@@ -7,6 +7,7 @@ import type { PairedApp } from "./config";
 import { asClaim, asSummonses, isIncidentKind, type Outcome, type RunReport } from "./contract";
 import { asTaken } from "./contract-prove";
 import { messageOf } from "./log";
+import { httpMerges } from "./merge/calls";
 import type { LivePlace, PlaceEvents } from "./place";
 import type { Place } from "./scheduler";
 import { sseParser } from "./sse";
@@ -62,11 +63,16 @@ export function connectHttpPlace(
     stop.abort();
   };
 
-  const post = async (path: string, body: unknown): Promise<Response> => {
+  /** A POST of `body`, or a GET without one. */
+  const call = async (path: string, body?: unknown): Promise<Response> => {
     const res = await deps.fetch(`${base}/${path}`, {
-      method: "POST",
-      headers: { ...auth, "content-type": "application/json" },
-      body: JSON.stringify(body),
+      ...(body === undefined
+        ? { headers: { ...auth, accept: "application/json" } }
+        : {
+            method: "POST",
+            headers: { ...auth, "content-type": "application/json" },
+            body: JSON.stringify(body),
+          }),
       redirect: "error",
       signal: AbortSignal.timeout(30_000),
     });
@@ -81,14 +87,14 @@ export function connectHttpPlace(
     domain: id,
     claim: async (summons) => {
       const urgent = incidents.has(summons);
-      const res = await post("claim", { id: summons, ...(urgent ? { incidents: true } : {}) });
+      const res = await call("claim", { id: summons, ...(urgent ? { incidents: true } : {}) });
       // A key that stopped working loses every race from here on.
       if (res.status === 401) return { claimed: false };
       if (!res.ok) throw new Error(`${app.domain} answered ${res.status} to a claim.`);
       return asClaim(await res.json());
     },
     finish: async (outcome: Outcome) => {
-      const res = await post("finish", outcome);
+      const res = await call("finish", outcome);
       if (!res.ok && res.status !== 401) {
         throw new Error(`${app.domain} answered ${res.status} to a finish.`);
       }
@@ -96,21 +102,21 @@ export function connectHttpPlace(
     // Optional in wake/v1: a 404, or anything else, and the agent says it instead.
     started: async (summons: string, run: RunReport) => {
       try {
-        return (await post("started", { id: summons, run })).ok;
+        return (await call("started", { id: summons, run })).ok;
       } catch {
         return false;
       }
     },
     waiting: async (summons: string, waiting: boolean) => {
       try {
-        return (await post("waiting", { id: summons, waiting })).ok;
+        return (await call("waiting", { id: summons, waiting })).ok;
       } catch {
         return false;
       }
     },
     prove: async (summons, proof) => {
       try {
-        const res = await post("prove", { id: summons, proof });
+        const res = await call("prove", { id: summons, proof });
         return res.ok ? asTaken(await res.json()) : null;
       } catch {
         return null;
@@ -232,6 +238,7 @@ export function connectHttpPlace(
 
   return {
     place,
+    merges: httpMerges({ call, sleep: deps.sleep, closed: stop.signal }),
     connected: () => live && !unpaired,
     close: async () => stop.abort(),
   };

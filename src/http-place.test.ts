@@ -83,7 +83,14 @@ function listen(deps: HttpPlaceDeps, extra: Partial<PlaceEvents> = {}) {
       deps,
     );
   });
-  return { lists, unpaired, done, close: () => live?.close(), place: () => live?.place };
+  return {
+    lists,
+    unpaired,
+    done,
+    close: () => live?.close(),
+    place: () => live?.place,
+    merges: () => live?.merges,
+  };
 }
 
 test("the pending stream lists summonses, with the key as a bearer token", async () => {
@@ -206,4 +213,30 @@ test("an incident is asked for by name, on the list and at the claim; nothing el
     { id: "i1", incidents: true },
     { id: "s1" },
   ]);
+});
+
+test("the live fixes are a GET with the same key, and what became of one a POST", async () => {
+  const outcome = { merged: false, why: "closed" } as const;
+  const { calls, deps } = server((call) => {
+    if (call.url.endsWith("/merges")) return Response.json([{ id: "f1" }]);
+    if (call.url.endsWith("/merged")) return Response.json({ taken: true });
+    return stream(`event: pending\ndata: ${JSON.stringify([summons])}\n\n`);
+  });
+  const run = listen(deps);
+  await run.done;
+  // Connecting alone asks for none: only a machine that may merge does.
+  expect(calls.some((call) => call.url.includes("/merge"))).toBe(false);
+  const heard = new Promise((resolve) => run.merges()?.watch(resolve, () => undefined));
+  expect(await heard).toEqual([{ id: "f1" }]);
+  expect(await run.merges()?.tell("f1", outcome)).toBe(true);
+  await run.close();
+  const [listed, told] = ["/merges", "/merged"].map((end) =>
+    calls.find((call) => call.url === `https://api.acme.dev/wake/v1${end}`),
+  );
+  expect(listed).toMatchObject({ method: "GET", auth: "Bearer ak_secret" });
+  expect(told).toMatchObject({
+    method: "POST",
+    auth: "Bearer ak_secret",
+    body: { id: "f1", outcome },
+  });
 });

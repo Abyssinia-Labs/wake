@@ -265,6 +265,38 @@ table of its own; without it such a proof is refused as `shape`. It has a
 still ran the version that broke. It says what came back and judges nothing,
 so never ship on it alone. With neither of the two the route isn't served.
 
+**Let Wake merge a live fix: `merges`.** Once a fix is live from its own
+branch, the default branch still lacks it. With `merges`, Wake's own process,
+never an agent's run, merges the pull request at exactly the commit you name:
+
+```ts
+new Wake({
+  app: "acme",
+  store,
+  merges: {
+    // This owner's alone: approved by them at exactly `head`, live, and with no outcome yet.
+    list: ({ owner }) => liveFixes(owner), // [{ id, repo, pull, head, branch, base }]
+    merged: async ({ owner }, { id, outcome }) => {
+      await db.run(sql`update fixes set outcome = ${JSON.stringify(outcome)}
+        where id = ${id} and owner = ${owner} and outcome is null`);
+      const kept = await outcomeOf(id, owner);
+      return kept !== null && sameOutcome(kept, outcome); // sent twice is fine, another one isn't
+    },
+  },
+});
+```
+
+The key and the outcome's shape are checked already; whose fix it is, only
+you know. `branch` has to be named as a fix's
+(`<anything>-incident-fix-<n>`, in lower case), so name it that in the
+`incident` summons. Wake asks GitHub itself whether it may be merged, and
+says `merged: false` with a `why` when not
+([the reasons](../../docs/spec/wake-v1.md#waketomerge-query-and-wakemerged-mutation-both-optional)):
+then it is the owner's to do. Without `merges` neither route is served.
+Wake calls the first only on a machine whose owner ran `wakectl merges allow`
+for that repository, so you can't tell a machine that doesn't allow it from
+one that is asleep: show the owner the pull request until an outcome comes.
+
 **Keep your own record in step: `hooks.ended`.** A summons ends in many
 ways, some of them on its own: a run's finish, your `settle`, the owner's
 no, a deadline or a lease in the sweep, a forgotten place, a revoke. If

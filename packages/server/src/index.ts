@@ -14,6 +14,14 @@ export { WakeError, type WakeErrorCode } from "./errors";
 export { discovery, type HandlerOptions, pairCommand, wakeHandler, watchLink } from "./handler";
 export { trustHeader } from "./http";
 export { DEFAULT_LIMITS, type Limit, type LimitRoute, type LimitsOption } from "./limits";
+export {
+  type LiveFix,
+  type MergeHolder,
+  type MergeHooks,
+  type MergeOutcome,
+  type NotMerged,
+  sameOutcome,
+} from "./merges";
 export type { Caller, CodeFor, Paired, Watched } from "./pairing";
 export {
   type AnyProof,

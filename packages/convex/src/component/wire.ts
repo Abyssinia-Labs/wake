@@ -38,7 +38,7 @@ async function seen(
   await ctx.db.patch(place._id, { ...(stale ? { lastSeenAt: now } : {}), ...also });
 }
 
-async function placeOf(ctx: QueryCtx | MutationCtx, key: string): Promise<Doc<"places">> {
+export async function placeOf(ctx: QueryCtx | MutationCtx, key: string): Promise<Doc<"places">> {
   if (!KEY_SHAPE.test(key)) throw new ConvexError("UNPAIRED");
   const keyHash = await hashSecret(key);
   const place = await ctx.db

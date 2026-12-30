@@ -6,6 +6,7 @@
 // signed in: the host checks who may, first.
 import { type Changes, localChanges } from "./changes";
 import { type LimitsOption, limitsOf } from "./limits";
+import { type LiveFix, type MergeHooks, merged, toMerge } from "./merges";
 import {
   type Caller,
   type CodeFor,
@@ -60,6 +61,8 @@ export type WakeOptions = {
   onProof?: ProofHook;
   /** Takes what a check's machine got from staging, to keep it; without it, none is taken. */
   onRequestProof?: RequestProofHook;
+  /** Lists the live fixes for Wake to merge, and keeps what became of them; without it, a person merges. */
+  merges?: MergeHooks;
   /** Rate limits on pair, watch and forget, route by route; `false` for none. */
   limits?: LimitsOption;
 };
@@ -75,6 +78,7 @@ export class Wake {
   private readonly keyPrefix: string;
   private readonly now: () => number;
   private readonly context: WakeContext;
+  private readonly merges: MergeHooks | undefined;
 
   constructor(o: WakeOptions) {
     if (!APP.test(o.app)) throw new Error(`wake/v1 app names are ${APP}; "${o.app}" is not one.`);
@@ -94,6 +98,7 @@ export class Wake {
       ...(o.onProof ? { onProof: o.onProof } : {}),
       ...(o.onRequestProof ? { onRequestProof: o.onRequestProof } : {}),
     };
+    this.merges = o.merges;
     this.watchCalls = new WatchCalls(this.context);
   }
 
@@ -281,5 +286,13 @@ export class Wake {
   /** What the machine saw of a check's fix, for `onProof` and `onRequestProof`; null when the app has neither. */
   prove(key: string, id: string, proof: unknown): Promise<ProofTaken | null> {
     return prove(this.context, key, id, proof);
+  }
+  /** The live fixes this place's Wake may merge; null when the app lists none. */
+  toMerge(key: string): Promise<LiveFix[] | null> {
+    return toMerge(this.context, this.merges, key);
+  }
+  /** What became of one; null when the app lists none. */
+  merged(key: string, id: string, outcome: unknown): Promise<{ taken: boolean } | null> {
+    return merged(this.context, this.merges, key, id, outcome);
   }
 }

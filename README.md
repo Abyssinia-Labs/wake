@@ -306,6 +306,43 @@ What Wake does there:
 - What came back is a fact, not a verdict, and comes on top of the test's
   proof. Preview addresses that change with each deploy can't be listed.
 
+**Merges: let Wake merge a fix once it is live.** An app can ship a fix from
+its own branch, once you approved it there. Your default branch doesn't have
+it then, and the next release from it would take the fix back. Wake can merge
+its pull request:
+
+```bash
+wakectl merges allow acme/widgets   # its incidents have to be allowed already
+wakectl merges                      # where it may, and what became of the last ones
+wakectl merges remove acme/widgets  # take it back
+```
+
+The app says which commit you approved is live. Wake asks GitHub the rest
+itself, with your `gh` sign-in, and merges only when all of it holds:
+
+- The pull request is open, in that repository, from an incident's fix branch
+  of the same repository, into the default branch.
+- It is at exactly the commit that is live. If anybody pushed to it since, it
+  isn't merged.
+- GitHub calls it clean. Wake never goes past a check, a review, a rule or a
+  merge queue, though GitHub lets an administrator's sign-in do that. A failed
+  check holds it even when no rule requires it. Checks that still run are
+  waited for, up to two hours.
+
+When it can't be merged, the app and `wakectl merges` say why, once, and the
+rest is yours: there is a link to the pull request. When you merge it
+yourself, or another machine of yours does, Wake finds it done.
+
+- It is Wake's listener that merges, never an agent. No run can do it, and no
+  `wakectl` command merges.
+- It makes a merge commit where the repository's rules allow one, else a
+  squash or a rebase.
+- `gh` has to be signed in on this machine by itself: the listener doesn't
+  use a `GH_TOKEN` from your shell.
+- If a push to the default branch deploys, this merge starts that deploy too.
+- It uses no tokens of your agent's plan: about two short questions to GitHub
+  for each fix, and one more a minute at most while its checks run.
+
 **Worktrees are tidied.** The listener removes the run worktrees it made
 once they are finished with: a day after their branch is merged (squash
 merges included, through `gh`), or a week after their last run once
@@ -325,7 +362,8 @@ last 200.
 JSON: the listener, each pairing's connection, the runs with their resume
 commands and any question they wait on, the approved repositories, those
 where incidents may start runs (`incidents`), Wake runs tests itself
-(`proofs`) and looks at staging (`staging`), and the settings. `repos`, `model`,
+(`proofs`), looks at staging (`staging`) and merges a live fix (`merges`), and
+the settings. `repos`, `model`,
 `doctor` and `open` (the runs this machine remembers, newest first) take
 `--json` too, in the forms that change nothing. Each run in `status --json`
 and `open --json` carries `url`, the page on the app it was summoned for,
@@ -525,6 +563,9 @@ What Wake refuses on its own:
   proofs`), or where the sandbox doesn't hold.
 - To ask any address for a fix but a staging you listed (`wakectl staging`),
   or that one while it leads into a private network.
+- To merge anything but an incident's live fix at exactly its commit, where
+  you allowed it (`wakectl merges`), and that one too while GitHub's checks,
+  reviews or rules hold it.
 - Any run, while Wake can't read or keep the day's count of them.
 - A summons for the default branch in any case (`Main`), for a branch
   checked out in a folder Wake didn't make (your own worktree, say), for a
@@ -575,7 +616,8 @@ An app that watches what its users run can ask for a fix by itself: an
 `incident` summons with the commit to start from, then an `incident-check`
 that comes back with a yes or a no
 ([Incidents](docs/spec/wake-v1.md#incidents)). An optional `wake:prove`
-brings what Wake saw of the fix's test itself.
+brings what Wake saw of the fix's test itself, and `wake:toMerge` with
+`wake:merged` lets Wake merge a fix once it is live.
 
 - **The spec**: [docs/spec/wake-v1.md](docs/spec/wake-v1.md).
 - **On Convex**: [`@abyssinia-labs/wake-convex`](packages/convex) is the

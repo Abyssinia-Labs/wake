@@ -14,6 +14,11 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
   `requestProofFields`. It judges nothing: show it beside the test's proof, and never ship on it
   alone. Without the argument it is refused and nothing changes. That needs the Wake release after
   0.8.0.
+- **`exposeMerges` lets Wake merge a fix's pull request once the fix is live.** Export its `toMerge`
+  and `merged` in `convex/wake.ts`: you list the owner's fixes that are live, and keep what became
+  of each (`mergeOutcome`, `sameOutcome`). Wake merges at exactly the commit you name, on a machine
+  whose owner allowed it. Leave them out and nothing changes. That needs the Wake release after
+  0.8.0.
 
 ## 0.6.0 — 2026-12-30
 

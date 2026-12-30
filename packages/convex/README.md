@@ -270,6 +270,40 @@ proof is refused as `shape`. It has a `status` where the test's has a
 `result`, and `before` only when a staging still ran the version that broke.
 It says what came back and judges nothing, so never ship on it alone.
 
+**Let Wake merge a live fix.** Once a fix is live from its own branch, the
+default branch still lacks it. Export `toMerge` and `merged`, and Wake's own
+process, never an agent's run, merges the pull request at exactly the commit
+you name:
+
+```ts
+// schema.ts: a live fix, with outcome: v.optional(mergeOutcome)
+export const { toMerge, merged } = exposeMerges<DataModel>(components.wake, {
+  // This owner's alone: approved by them at exactly `head`, live, and with no outcome yet.
+  list: async (ctx, { owner }) =>
+    (await liveFixes(ctx, owner)).map((fix) => ({
+      id: fix._id, repo: fix.repo, pull: fix.pull, head: fix.commit, branch: fix.branch, base: "main",
+    })),
+  merged: async (ctx, { owner }, { id, outcome }) => {
+    const fix = await liveFix(ctx, id);
+    if (fix?.owner !== owner) return false;
+    if (fix.outcome) return sameOutcome(fix.outcome, outcome); // sent twice is fine, another one isn't
+    await ctx.db.patch(fix._id, { outcome });
+    return true;
+  },
+});
+```
+
+The component has checked the key and the outcome's shape; whose fix it is,
+only you know. `branch` has to be named as a fix's
+(`<anything>-incident-fix-<n>`, in lower case), so name it that in the
+`incident` summons. Wake asks GitHub itself whether it may be merged, and
+says `merged: false` with a `why` when not
+([the reasons](../../docs/spec/wake-v1.md#waketomerge-query-and-wakemerged-mutation-both-optional)):
+then it is the owner's to do.
+Wake calls the first only on a machine whose owner ran `wakectl merges allow`
+for that repository, so you can't tell a machine that doesn't allow it from
+one that is asleep: show the owner the pull request until an outcome comes.
+
 **The rest:**
 
 | Call | When |

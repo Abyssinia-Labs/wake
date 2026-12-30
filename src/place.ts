@@ -25,10 +25,13 @@ import {
 import { asTaken, proveRef } from "./contract-prove";
 import { connectHttpPlace } from "./http-place";
 import { messageOf } from "./log";
+import { convexMerges, type MergeCalls } from "./merge/calls";
 import type { Place } from "./scheduler";
 
 export type LivePlace = {
   place: Place;
+  /** The live fixes to merge, asked for only where that is allowed (merge/merges.ts). */
+  merges: MergeCalls;
   connected(): boolean;
   close(): Promise<void>;
 };
@@ -181,6 +184,7 @@ export function connectPlace(
 
   return {
     place,
+    merges: convexMerges(client, key, refused),
     connected: () => client.connectionState().isWebSocketConnected && !unpaired,
     close: () => client.close(),
   };

@@ -1,7 +1,8 @@
 // What a host app imports: `Wake`, to make and settle summonses and manage
 // places and devices from its own functions; `exposeApi`, which gives Wake's
 // calls (wake:pending, wake:claim, ...) their public names; `exposeWatchApi`,
-// the same for a device's calls; `exposeProve`, which takes a check's proof; and `registerRoutes`, which mounts the
+// the same for a device's calls; `exposeProve`, which takes a check's proof;
+// `exposeMerges`, which lists the live fixes for Wake to merge; and `registerRoutes`, which mounts the
 // pair, watch and forget routes. docs/spec/wake-v1.md is the protocol these
 // serve.
 import {
@@ -23,6 +24,13 @@ import type { EndedSummons } from "../component/views.js";
 
 export { DEFAULT_LIMITS, type Limit, type LimitRoute } from "../component/guards.js";
 export {
+  type LiveFix,
+  type MergeOutcome,
+  mergeOutcome,
+  type NotMerged,
+  sameOutcome,
+} from "../component/merges.js";
+export {
   type AnyProof,
   type Earlier,
   type Proof,
@@ -38,6 +46,7 @@ export {
   proofFields,
   requestProofFields,
 } from "../component/views.js";
+export { exposeMerges, type MergeHolder, type MergeHooks } from "./merges.js";
 export { exposeProve, type KeepProof, type KeepRequestProof, type ProvedCheck } from "./prove.js";
 export {
   type GuardOptions,

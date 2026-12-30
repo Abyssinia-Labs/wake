@@ -1,11 +1,16 @@
 // The functions Wake calls, and the ones a device that watches calls, under
 // the names wake/v1 gives them.
+import type { GenericId } from "convex/values";
 import {
   exposeApi,
+  exposeMerges,
   exposeProve,
   exposeWatchApi,
+  type LiveFix,
+  type MergeOutcome,
   type Proof,
   type RequestProof,
+  sameOutcome,
   sameProof,
 } from "../../src/client/index.js";
 import { components } from "./_generated/api.js";
@@ -38,6 +43,26 @@ export const prove = exposeProve(
     },
   },
 );
+/** The fixes that are live, for Wake to merge, and what became of each: the first outcome is kept. */
+export const { toMerge, merged } = exposeMerges(components.wake, {
+  list: async (ctx, { owner }) => {
+    const live = await ctx.db
+      .query("fixes")
+      .filter((q) => q.and(q.eq(q.field("owner"), owner), q.eq(q.field("outcome"), undefined)))
+      .take(20);
+    return live.map((row) => ({ id: String(row._id), ...(row.fix as Omit<LiveFix, "id">) }));
+  },
+  merged: async (ctx, { owner }, { id, outcome }) => {
+    const row = await ctx.db
+      .query("fixes")
+      .filter((q) => q.eq(q.field("_id"), id))
+      .first();
+    if (row?.owner !== owner) return false;
+    if (row.outcome) return sameOutcome(row.outcome as MergeOutcome, outcome);
+    await ctx.db.patch(row._id as GenericId<"fixes">, { outcome });
+    return true;
+  },
+});
 // The example has no plans, so devices and alerts are included.
 export const { runs, answer, places, watching, push, activity } = exposeWatchApi(components.wake, {
   app: "example",

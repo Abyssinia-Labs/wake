@@ -13,6 +13,7 @@ import {
   startedRef,
   waitingRef,
 } from "../contract";
+import { mergedRef, toMergeRef } from "../contract-merge";
 import { type Proof, proveRef } from "../contract-prove";
 import { appOrigin, discover, HttpError, pairPlace } from "../http";
 import { messageOf, say } from "../log";
@@ -22,6 +23,7 @@ import { httpProbes } from "./check-http";
 import {
   expectStatus,
   expectUnpaired,
+  NO_MERGES,
   NO_PROVE,
   NOBODY,
   type Probe,
@@ -130,6 +132,21 @@ export async function checkApp(
       "wake:prove (optional) throws UNPAIRED",
       () => client.mutation(proveRef, { key: NOBODY, id: "x", proof: NO_PROOF }),
       NO_PROVE,
+    ),
+    await expectUnpaired(
+      "wake:toMerge (optional) throws UNPAIRED",
+      () => client.query(toMergeRef, { key: NOBODY }),
+      NO_MERGES,
+    ),
+    await expectUnpaired(
+      "wake:merged (optional) throws UNPAIRED",
+      () =>
+        client.mutation(mergedRef, {
+          key: NOBODY,
+          id: "x",
+          outcome: { merged: false, why: "closed" },
+        }),
+      NO_MERGES,
     ),
   );
   probes.push(...(await watchProbes(found, keys, fetcher, client)));

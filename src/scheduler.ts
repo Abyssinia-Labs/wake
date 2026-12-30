@@ -19,7 +19,9 @@ export type Place = {
   /** `wake:waiting`, with no word of the question; false when the app doesn't serve it. */
   waiting(id: string, waiting: boolean): Promise<boolean>;
   /** `wake:prove`; null when the app doesn't serve it or couldn't be reached. */
-  prove(id: string, proof: AnyProof): Promise<Taken | null>;
+  prove(id: string, proof: AnyProof, signal?: AbortSignal): Promise<Taken | null>;
+  /** Sends a picture for such a proof: the app's id for it, or null when it took none. */
+  picture(id: string, jpeg: Uint8Array, signal: AbortSignal): Promise<string | null>;
 };
 
 export type Work = (place: Place, summons: Summons, run: Run) => Promise<Outcome>;

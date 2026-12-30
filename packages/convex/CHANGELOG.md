@@ -8,6 +8,11 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
 
 ### Added
 
+- **Take a picture of a fix on staging.** Write one `PictureHooks` object and give it to both
+  `registerRoutes` and `exposeProve` as `pictures`: `store` keeps each JPEG and answers your id for
+  it, `keep` takes the proof that names them (`pictureProofFields`). Take only ids you gave for that
+  very check, and now and then remove pictures no proof names a while after their check has ended.
+  Without it Wake sends none and nothing changes. That needs the Wake release after 0.8.0.
 - **`exposeProve` takes what a fix answers on staging, when you ask for it.** Give it `{ request }`
   as a third argument, and a Wake whose owner listed your staging sends one `GET` or `HEAD` the
   checker named, with the status and the beginning of the answer. Keep it with

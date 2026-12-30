@@ -17,6 +17,7 @@ import {
   watch,
 } from "./pairing";
 import type { ProofTaken } from "./proof";
+import { type PictureTaken, type ProvingHooks, picture, prove, provingHooks } from "./proving";
 import { forOwner, forScope, forSubject } from "./reads";
 import { APP, isWebPush } from "./shape";
 import type { AlertKind, PlaceRow, Platform, WakeStore } from "./store";
@@ -31,11 +32,8 @@ import {
   claim,
   finish,
   type PlanHook,
-  type ProofHook,
   pending,
   placeOf,
-  prove,
-  type RequestProofHook,
   type RunReport,
   started,
   takesIncidents,
@@ -56,13 +54,9 @@ export type WakeOptions = {
   hooks?: WakeHooks;
   /** What an agent's plan includes, asked at each watch call; without it, everything is. */
   plan?: PlanHook;
-  /** Takes the proof of a check (the spec's `prove`), to keep it; without it, none is taken. */
-  onProof?: ProofHook;
-  /** Takes what a check's machine got from staging, to keep it; without it, none is taken. */
-  onRequestProof?: RequestProofHook;
   /** Rate limits on pair, watch and forget, route by route; `false` for none. */
   limits?: LimitsOption;
-};
+} & ProvingHooks;
 
 const SCOPE_BATCH = 200;
 
@@ -91,8 +85,7 @@ export class Wake {
       limits: limitsOf(o.limits),
       ...(o.hooks ? { hooks: o.hooks } : {}),
       ...(o.plan ? { plan: o.plan } : {}),
-      ...(o.onProof ? { onProof: o.onProof } : {}),
-      ...(o.onRequestProof ? { onRequestProof: o.onRequestProof } : {}),
+      ...provingHooks(o),
     };
     this.watchCalls = new WatchCalls(this.context);
   }
@@ -278,7 +271,15 @@ export class Wake {
   waiting(key: string, id: string, waits: boolean): Promise<void> {
     return waiting(this.context, key, id, waits);
   }
-  /** What the machine saw of a check's fix, for `onProof` and `onRequestProof`; null when the app has neither. */
+  /** A picture of a check's fix, for `onPicture`; null when the app takes none. */
+  picture(
+    key: string,
+    id: string,
+    read: () => Promise<Uint8Array | null>,
+  ): Promise<PictureTaken | null> {
+    return picture(this.context, key, id, read);
+  }
+  /** What the machine saw of a check's fix, for `onProof` and its like; null when the app has none of them. */
   prove(key: string, id: string, proof: unknown): Promise<ProofTaken | null> {
     return prove(this.context, key, id, proof);
   }

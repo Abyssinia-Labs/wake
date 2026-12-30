@@ -8,6 +8,7 @@ import { asClaim, asSummonses, isIncidentKind, type Outcome, type RunReport } fr
 import { asTaken } from "./contract-prove";
 import { messageOf } from "./log";
 import type { LivePlace, PlaceEvents } from "./place";
+import { sendPicture } from "./prove/send-picture";
 import type { Place } from "./scheduler";
 import { sseParser } from "./sse";
 
@@ -62,13 +63,14 @@ export function connectHttpPlace(
     stop.abort();
   };
 
-  const post = async (path: string, body: unknown): Promise<Response> => {
+  const post = async (path: string, body: unknown, stop?: AbortSignal): Promise<Response> => {
+    const late = AbortSignal.timeout(30_000);
     const res = await deps.fetch(`${base}/${path}`, {
       method: "POST",
       headers: { ...auth, "content-type": "application/json" },
       body: JSON.stringify(body),
       redirect: "error",
-      signal: AbortSignal.timeout(30_000),
+      signal: stop ? AbortSignal.any([late, stop]) : late,
     });
     if (res.status === 401) refuse();
     return res;
@@ -108,14 +110,15 @@ export function connectHttpPlace(
         return false;
       }
     },
-    prove: async (summons, proof) => {
+    prove: async (summons, proof, signal) => {
       try {
-        const res = await post("prove", { id: summons, proof });
+        const res = await post("prove", { id: summons, proof }, signal);
         return res.ok ? asTaken(await res.json()) : null;
       } catch {
         return null;
       }
     },
+    picture: (summons, jpeg, signal) => sendPicture(app, key, summons, jpeg, signal, deps.fetch),
   };
 
   const list = (value: unknown): void => {

@@ -25,6 +25,8 @@ export { DEFAULT_LIMITS, type Limit, type LimitRoute } from "../component/guards
 export {
   type AnyProof,
   type Earlier,
+  type PictureProof,
+  type PictureProofSide,
   type Proof,
   type ProofSide,
   type RequestProof,
@@ -35,10 +37,18 @@ export { WEB_PUSH_HOSTS } from "../component/shape.js";
 export {
   type EndedSummons,
   endedArgs,
+  pictureProofFields,
   proofFields,
   requestProofFields,
 } from "../component/views.js";
-export { exposeProve, type KeepProof, type KeepRequestProof, type ProvedCheck } from "./prove.js";
+export type { KeepPicture, PictureHooks } from "./pictures.js";
+export {
+  exposeProve,
+  type KeepPictureProof,
+  type KeepProof,
+  type KeepRequestProof,
+  type ProvedCheck,
+} from "./prove.js";
 export {
   type GuardOptions,
   handleForget,

@@ -17,6 +17,13 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
   beginning of the answer. Wake goes only to the addresses you list, over https and never into your
   own network, and `--access` keeps a Cloudflare Access service token for one of them. Nothing
   changes until you allow it, and it uses no tokens of your agent's plan.
+- **Wake can send a picture of a fix on staging, where you allow it.** With `--pictures` on
+  `wakectl staging allow`, a check may also name one page. Wake opens it in the Chrome on this
+  machine, signed in as nobody, and sends the app a picture with the fix, and one without it where
+  another address still runs the broken version. The page loads only from its address and each
+  `--also https://…` you list, and sends nothing but `GET` and `HEAD`. What is typed into a field is
+  emptied first, and a page that shows anything Wake would hide isn't photographed. Wake can't read text inside images or a canvas, so use it only for a
+  staging the app's people may see. Off until you say so.
 - **`wakectl status --json` says where Wake looks at staging.** `staging` lists the addresses by
   app, beside `incidents` and `proofs`.
 

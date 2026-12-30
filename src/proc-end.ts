@@ -8,18 +8,28 @@ import { type Child, endRun, forget, GRACE_MS, goingOn, lookNow } from "./run-gr
 /** How long the output of a killed one may still take. */
 const LAST_MS = 2_000;
 
-/** `work`'s answer, or `otherwise` once `ms` have gone; work that comes later is let go. */
-export async function soon<T, U>(work: Promise<T>, ms: number, otherwise: U): Promise<T | U> {
+/** `work`'s answer, or `otherwise` once `ms` have gone or `signal` is aborted; work that comes later is let go. */
+export async function soon<T, U>(
+  work: Promise<T>,
+  ms: number,
+  otherwise: U,
+  signal?: AbortSignal,
+): Promise<T | U> {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let stop: (() => void) | undefined;
   // Late failures have nobody left to hear them.
   work.catch(() => undefined);
   const late = new Promise<U>((resolve) => {
     timer = setTimeout(() => resolve(otherwise), Math.max(0, ms));
+    stop = () => resolve(otherwise);
+    signal?.addEventListener("abort", stop, { once: true });
+    if (signal?.aborted) stop();
   });
   try {
     return await Promise.race([work, late]);
   } finally {
     clearTimeout(timer);
+    if (stop) signal?.removeEventListener("abort", stop);
   }
 }
 

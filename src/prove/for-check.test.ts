@@ -182,3 +182,16 @@ test("a check's yes says why Wake has no proof of it, and a no needs none", asyn
   expect((await run("no")).reason).toBe(`no ${fixed} evidence=none: Saving works again.`);
   expect(sent).toEqual([]);
 });
+
+test("whatever goes wrong while a proof is made, the check keeps its answer", async () => {
+  const broken = await ask({
+    over: {
+      readConfig: async () => {
+        throw new Error("the config is no JSON");
+      },
+    },
+  });
+  expect(broken.why).toBe("Wake hit an error on its machine");
+  expect(broken.said).toContain("making a proof stopped: the config is no JSON");
+  expect(broken.sent).toEqual([]);
+});

@@ -270,6 +270,72 @@ proof is refused as `shape`. It has a `status` where the test's has a
 `result`, and `before` only when a staging still ran the version that broke.
 It says what came back and judges nothing, so never ship on it alone.
 
+**Take a picture.** Where the owner lets it, Wake opens a page of that
+staging and photographs it. The pictures come first, over a route, and then
+the proof that names them by the ids you gave:
+
+```ts
+// pictures.ts, with pictures: defineTable({ check: v.string(), file: v.id("_storage"),
+//   named: v.boolean() }).index("by_check", ["check"]).index("by_named", ["named"]) in schema.ts
+export const pictures: PictureHooks<DataModel> = {
+  store: async (ctx, { id }, jpeg) => {
+    const file = await ctx.storage.store(jpeg);
+    let kept = false;
+    try {
+      // Your own mutation: a row { check, file, named: false }, and false once the check has two.
+      kept = await ctx.runMutation(internal.pictures.remember, { check: id, file });
+      return kept ? file : null;
+    } finally {
+      // Also when that failed: no sweep finds a file without its row.
+      if (!kept) await ctx.storage.delete(file);
+    }
+  },
+  keep: async (ctx, { id, proof }) => {
+    const sent = await ctx.db.query("pictures").withIndex("by_check", (q) => q.eq("check", id)).collect();
+    const named = [proof.before, proof.after].flatMap((side) => (side ? [side.picture] : []));
+    const ours = sent.filter((one) => named.includes(one.file));
+    if (ours.length !== named.length) return false; // not one you gave for this check
+    // Keep the proof as in `prove` above (`pictureProofFields`), and then:
+    for (const one of ours) await ctx.db.patch(one._id, { named: true });
+    return true;
+  },
+};
+// http.ts: registerRoutes<DataModel>(http, components.wake, { app: "acme", pictures });
+// wake.ts: exposeProve<DataModel>(components.wake, keep, { request, pictures });
+```
+
+Give the same object to both, or a picture is stored and its proof refused.
+The route has checked the key, the running check and that it is a JPEG of at
+most a megabyte; which ids are this check's, only you know. Give each picture
+an id of its own, also when two have the same bytes.
+
+A picture's proof can fail to come: the check ends, or the network does. So
+remove, now and then, the pictures no proof names a while after their check
+has ended:
+
+```ts
+// crons.ts: crons.interval("sweep pictures", { hours: 6 }, internal.pictures.sweep, {});
+export const sweep = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const old = Date.now() - 2 * 24 * 60 * 60_000; // longer than any check lasts
+    const left = await ctx.db
+      .query("pictures")
+      .withIndex("by_named", (q) => q.eq("named", false).lt("_creationTime", old))
+      .take(50);
+    for (const one of left) {
+      // One that is gone already would stop it here each time.
+      if (await ctx.storage.getUrl(one.file)) await ctx.storage.delete(one.file);
+      await ctx.db.delete(one._id);
+    }
+  },
+});
+```
+
+`onEnded` alone isn't enough for that: a picture can arrive in the moment its
+check ends. Show pictures only to people who may read the repository, and
+serve them as `image/jpeg` and nothing else.
+
 **The rest:**
 
 | Call | When |

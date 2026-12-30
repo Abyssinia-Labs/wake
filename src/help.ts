@@ -67,6 +67,10 @@ const GROUPS: readonly { title: string; entries: readonly Entry[] }[] = [
         use: "  --url https://… --commit-at <path>",
         what: "Which address, and where on it the commit it runs is; --access for a service token",
       },
+      {
+        use: "  --pictures [--also https://…]",
+        what: "Let Wake open a page there in this machine's Chrome too, and send the app a picture of it; --also for each other address its pages load from",
+      },
       { use: "roots [add|remove <folder>]", what: "Where Wake looks for your clones" },
       { use: "mode [headless|herdr]", what: "In the background, or a tab in herdr you can watch" },
       { use: "permissions [mode]", what: "What a run may do unasked: acceptEdits, auto, dontAsk" },

@@ -22,7 +22,7 @@ import { type StagingSetting, stagingFor } from "./staging";
 import type { WhereOptions } from "./which-staging";
 
 /** What was begun when its time ended, or somebody ended it, may still take to put its things away. */
-const TIDY_MS = 5_000;
+const TIDY_MS = 4_000;
 /** All of it, however many addresses there are, and what it leaves for sending it and for the answer. */
 const LOOK_MS = 5 * 60_000;
 const ANSWER_MS = 2 * 60_000;

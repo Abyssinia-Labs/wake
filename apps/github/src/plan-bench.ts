@@ -2,6 +2,7 @@
 // GitHub that answers from a script: anyone can push, and ada is acme's
 // admin, anyone else a member. Webhooks and sessions are signed as the
 // bridge expects.
+import { onTestFinished } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { drizzleStore, WAKE_TABLES_SQL } from "@abyssinia-labs/wake-server/drizzle";
 import { PGlite } from "@electric-sql/pglite";
@@ -41,6 +42,7 @@ export type Bench = {
 
 export async function bench(): Promise<Bench> {
   const client = new PGlite();
+  onTestFinished(() => client.close());
   await client.exec(WAKE_TABLES_SQL + GITHUB_TABLES_SQL + GITHUB_KV_SQL);
   const github: Bench["github"] = [];
   const fake = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {

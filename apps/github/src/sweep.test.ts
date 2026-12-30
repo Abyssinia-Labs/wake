@@ -1,7 +1,7 @@
 // The bridge's cron sweeps (PR 69): wake-server 0.6 ends quiet claims and
 // untaken summonses, and deletes what is done with, only in a sweep, so a
 // bridge with no sweep would keep every lease and deadline dead.
-import { expect, test } from "bun:test";
+import { expect, onTestFinished, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { Wake } from "@abyssinia-labs/wake-server";
 import { drizzleStore, WAKE_TABLES_SQL } from "@abyssinia-labs/wake-server/drizzle";
@@ -18,6 +18,7 @@ const privateKey = generateKeyPairSync("rsa", { modulusLength: 2048 })
 
 test("the scheduled sweep drops a summons nobody took in a week", async () => {
   const client = new PGlite();
+  onTestFinished(() => client.close());
   await client.exec(WAKE_TABLES_SQL + GITHUB_TABLES_SQL + GITHUB_KV_SQL);
   const db = drizzle(client);
   const storage = { store: drizzleStore(db), asks: asksIn(db), kv: kvInPg(db) };

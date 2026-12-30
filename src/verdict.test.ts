@@ -23,9 +23,9 @@ describe("a yes", () => {
       why: "Saving works.",
       test: { file, name: "saves twice" },
     });
-    expect(read({ ...yes, test: { file: `./${file}`, name: null } })?.test).toEqual({
+    expect(read({ ...yes, test: { file: `./${file}`, name: " saves twice" } })?.test).toEqual({
       file,
-      name: null,
+      name: "saves twice",
     });
   });
 
@@ -69,12 +69,14 @@ describe("a yes", () => {
       { ...yes, test: { file, name: "" } },
       { ...yes, test: { file, name: 1 } },
       { ...yes, test: { file } },
-      { ...yes, test: { file: "", name: null } },
-      { ...yes, test: { file: "../other/save.test.ts", name: null } },
-      { ...yes, test: { file: "/etc/passwd", name: null } },
-      { ...yes, test: { file: "--config=evil.ts", name: null } },
+      // One test, never a whole file: a skipped one in it would go unseen.
+      { ...yes, test: { file, name: null } },
+      { ...yes, test: { file: "", name: "x" } },
+      { ...yes, test: { file: "../other/save.test.ts", name: "x" } },
+      { ...yes, test: { file: "/etc/passwd", name: "x" } },
+      { ...yes, test: { file: "--config=evil.ts", name: "x" } },
       // How to run it is the machine's owner's to say, never the agent's.
-      { ...yes, test: { file, name: null, command: ["bun", "test", file] } },
+      { ...yes, test: { file, name: "x", command: ["bun", "test", file] } },
       bare,
     ]) {
       expect(read(answer)).toBeNull();
@@ -112,6 +114,16 @@ test("the app hears that it rests on no evidence, on one short line without this
   const hidden: Answer = { pass: false, why: "it\u200b breaks\u2028login", test: null };
   expect(answerReason(hidden, SHA, [])).toBe(`no ${SHA} evidence=none: it breaks login`);
   expect(answerReason(long, SHA, [])).toStartWith(`no ${SHA} evidence=none: x`);
+  // Put together here, so that no scanner takes the test for a leak.
+  const key = `gh${"p_"}${"a1B2".repeat(9)}`;
+  for (const why of [`it sent ${key}`, `${"x ".repeat(105)}${key}`]) {
+    for (const said of [
+      answerReason({ pass: false, why, test: null }, SHA, []),
+      answerReason(answer, SHA, [], why),
+    ]) {
+      expect(said).not.toContain("a1B2");
+    }
+  }
 });
 
 test("the shape Codex is held to has every field required and no other allowed", () => {

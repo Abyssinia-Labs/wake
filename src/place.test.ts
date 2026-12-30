@@ -105,7 +105,14 @@ describe("a Convex app's incidents", () => {
   test("a proof goes to `wake:prove` with the key, and an app whose answer isn't one has none", async () => {
     const { calls, place } = connected();
     const side = { commit: "a".repeat(40), result: "failed" } as const;
-    const proof = { what: "test", name: "a.test.ts", before: side, after: side } as const;
+    const earlier = { files: [], more: 0 };
+    const proof = {
+      what: "test",
+      name: "a.test.ts > a",
+      earlier,
+      before: side,
+      after: side,
+    } as const;
     // This client answers every mutation as a claim: not what `wake:prove` says.
     expect(await place.prove("i1", proof)).toBeNull();
     expect(calls).toEqual([["wake:prove", { key: "ak_secret", id: "i1", proof }]]);

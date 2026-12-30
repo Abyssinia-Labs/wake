@@ -147,7 +147,14 @@ test("a proof goes to `prove`, whose answer is read; an app without it says noth
   const run = listen(deps);
   await run.done;
   const side = { commit: "a".repeat(40), result: "failed" } as const;
-  const proof = { what: "test", name: "a.test.ts", before: side, after: side } as const;
+  const earlier = { files: [], more: 0 };
+  const proof = {
+    what: "test",
+    name: "a.test.ts > a",
+    earlier,
+    before: side,
+    after: side,
+  } as const;
   const place = run.place();
   expect(await place?.prove("s1", proof)).toEqual({ taken: true });
   expect(await place?.prove("s1", proof)).toEqual({ taken: false, why: "over" });

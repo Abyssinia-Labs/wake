@@ -82,6 +82,12 @@ export const proofFields = {
   what: v.literal("test"),
   name: v.string(),
   detail: v.optional(v.string()),
+  earlier: v.object({
+    files: v.array(
+      v.object({ path: v.string(), how: v.union(v.literal("changed"), v.literal("removed")) }),
+    ),
+    more: v.number(),
+  }),
   before: proofSide,
   after: proofSide,
 };

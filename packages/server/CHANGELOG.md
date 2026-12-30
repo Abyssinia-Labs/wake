@@ -19,8 +19,10 @@ that serves wake/v1 over HTTP. What changed in `wakectl` is in
   needs the Wake release after 0.7.2.
 - **`onProof` takes what a machine itself saw of a fix's test.** With it, `POST /wake/v1/prove` is
   served, and a Wake whose owner allowed it sends the test the checker named, how it ended without
-  the fix and with it, and its output. The package checks that it goes with that machine's running check
-  and its two commits; you keep it (`sameProof` tells one sent twice). Count it only with that
+  the fix and with it, its output, and which earlier test files the fix changed (`earlier`). The package checks that it goes with that machine's running check
+  and its two commits; you keep it (`sameProof` tells one sent twice), in
+  one statement with the check of the claim: `claimHeld`, from `/drizzle` and `/sqlite`, is that
+  condition. Count it only with that
   check's yes. Without `onProof` nothing changes.
 
 ### Changed

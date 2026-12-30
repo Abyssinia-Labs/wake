@@ -8,6 +8,7 @@
 // (`--output-schema`), and prose, a doubled field, another commit or an
 // unsure one is no answer.
 import { isTestFile, isTestName, type NamedTest, titleOf } from "./prove/named-test";
+import { scrubLine } from "./prove/scrub";
 
 const text = { type: "string" } as const;
 function object(properties: Record<string, unknown>): Record<string, unknown> {
@@ -25,7 +26,7 @@ export const ANSWER_SCHEMA = object({
   verdict: { type: "string", enum: ["yes", "no", "unsure"] },
   reason: text,
   test: {
-    anyOf: [object({ file: text, name: { anyOf: [text, { type: "null" }] } }), { type: "null" }],
+    anyOf: [object({ file: text, name: text }), { type: "null" }],
   },
 });
 
@@ -66,8 +67,8 @@ function asTest(v: unknown): NamedTest | null {
   const one = exactly(v, ["file", "name"]);
   if (!one || typeof one.file !== "string") return null;
   const file = one.file.replace(/^\.\//, "");
-  if (!isTestFile(file) || !(one.name === null || isTestName(one.name))) return null;
-  return { file, name: one.name === null ? null : one.name.trim() };
+  // Both, always: a proof is about one test, and a whole file could hide a skipped one.
+  return isTestFile(file) && isTestName(one.name) ? { file, name: one.name.trim() } : null;
 }
 
 /** The answer `said` is, for `commit`; null for anything else. */
@@ -106,17 +107,19 @@ export function answerReason(
   unproved?: string,
 ): string {
   const named = answer.pass && answer.test ? `The test is ${titleOf(answer.test)}. ` : "";
-  const first = unproved ? `No proof: ${unproved.slice(0, MAX_UNPROVED)}. ` : "";
+  const first = unproved ? `No proof: ${unproved.slice(0, MAX_UNPROVED).trimEnd()}. ` : "";
   let told = `${first}${named}${answer.why}`
     // An app takes no invisible character in an answer.
     .replace(/\p{Cf}/gu, "")
     .replace(/[\s\p{Cc}]+/gu, " ")
     .trim();
-  // The reason goes to the app, and this machine's folders don't.
+  // The reason goes to the app, and this machine's folders and secrets don't.
   for (const folder of folders) {
     told = told.replaceAll(`${folder}/`, "").replaceAll(folder, "the worktree");
   }
-  return `${answer.pass ? "yes" : "no"} ${commit} evidence=none: ${told}`.slice(0, MAX_REASON);
+  // Before the cut: half a secret no longer looks like one.
+  const said = scrubLine(told, [], told.length + MAX_REASON);
+  return `${answer.pass ? "yes" : "no"} ${commit} evidence=none: ${said}`.slice(0, MAX_REASON);
 }
 
 /** The answer whole, for this machine's log. */

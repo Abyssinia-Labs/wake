@@ -1,10 +1,14 @@
 // The spec's `prove` on the app's side: only the machine running a check
 // says what it saw of it, about that check's own two commits, once.
 import { describe, expect, test } from "bun:test";
+import { sql } from "drizzle-orm";
 import { proofCases } from "../../proof-cases";
+import { claimHeld as pgHeld } from "./drizzle";
 import { wakeHandler } from "./handler";
 import { type Proof, sameProof } from "./proof";
-import { announce, ask, pairedKey, STORES, testWake } from "./test-db";
+import { claimHeld as sqliteHeld } from "./sqlite";
+import { announce, ask, databaseOf, pairedKey, STORES, testWake } from "./test-db";
+import type { ProofHook } from "./wire";
 
 const FIX = "a".repeat(40);
 const BASE = "b".repeat(40);
@@ -19,9 +23,9 @@ for (const kind of STORES) {
       const made = await testWake(kind, {
         onProof: (row, proof) => {
           const before = kept.get(row.id);
-          if (before) return sameProof(before, proof);
+          if (before) return sameProof(before, proof) ? "kept" : "other_proof";
           kept.set(row.id, proof);
-          return true;
+          return "kept";
         },
       });
       const key = await pairedKey(made.wake);
@@ -93,6 +97,38 @@ for (const kind of STORES) {
       expect((await send(`ak_${"0".repeat(64)}`, { id, proof: good }))[0]).toBe(401);
       expect((await send(key, { proof: good }))[0]).toBe(400);
       expect(kept.size).toBe(0);
+    });
+
+    // The PR 82 review: the claim was checked, the run ended, and then the proof was stored.
+    test("a run that ends while its proof is stored: the app's own statement keeps none", async () => {
+      const { store, run, rows } = await databaseOf(kind);
+      await run("CREATE TABLE proofs (check_id text PRIMARY KEY, proof text NOT NULL)");
+      const claimHeld = kind === "postgres" ? pgHeld : sqliteHeld;
+      let between: (() => Promise<unknown>) | null = null;
+      const onProof: ProofHook = async (row, proof) => {
+        await between?.();
+        await rows(sql`insert into proofs select ${row.id}, ${JSON.stringify(proof)}
+          where ${claimHeld(row)} on conflict do nothing`);
+        const kept = await rows(sql`select proof from proofs where check_id = ${row.id}`);
+        return kept.length > 0 ? "kept" : "over";
+      };
+      const { wake } = await testWake(kind, { onProof }, store);
+      const key = await pairedKey(wake);
+      await announce(wake, key);
+      const claimed = async (subject: string): Promise<string> => {
+        const id = await wake.summon(ask({ ...check, subject }));
+        await wake.claim(key, id, YES);
+        return id;
+      };
+      const first = await claimed("check-1");
+      expect(await wake.prove(key, first, good)).toEqual({ taken: true });
+      const second = await claimed("check-2");
+      between = () => wake.finish(key, second, "done", `yes ${FIX} evidence=none: fine`);
+      expect(await wake.prove(key, second, good)).toEqual({ taken: false, why: "over" });
+      expect(await rows(sql`select check_id from proofs`)).toHaveLength(1);
+      // Only for the place that has it, too.
+      const other = { id: await claimed("check-3"), place: "another" };
+      expect(await rows(sql`select 1 where ${claimHeld(other)}`)).toEqual([]);
     });
 
     test("an app that takes none doesn't serve it", async () => {

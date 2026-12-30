@@ -11,7 +11,7 @@ import { exec, git } from "../exec";
 import { agentName, agentOpen } from "../herdr";
 import { readHistory } from "../history";
 import { messageOf, say } from "../log";
-import { foldersOf, isAlive, readState } from "../state";
+import { isAlive, readState } from "../state";
 import { tidyWorktrees } from "../tidy";
 import { dim, mark, tildify } from "../ui";
 import { gitDirsOf } from "../worktree-pointers";
@@ -57,7 +57,7 @@ async function pruneLegacy(
 export async function prune(days: number): Promise<void> {
   const p = paths();
   const state = await readState(p.state);
-  const inUse = foldersOf(state && isAlive(state.pid) ? state.runs : []);
+  const inUse = new Set(state && isAlive(state.pid) ? state.runs.map((r) => r.cwd) : []);
   const tidied = await tidyWorktrees(
     { paths: p, history: await readHistory(p.history), inUse, idleDays: days },
     {

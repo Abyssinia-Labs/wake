@@ -476,6 +476,10 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
                 result: "passed" | "failed";
               };
               detail?: string;
+              earlier: {
+                files: Array<{ how: "changed" | "removed"; path: string }>;
+                more: number;
+              };
               name: string;
               what: "test";
             };

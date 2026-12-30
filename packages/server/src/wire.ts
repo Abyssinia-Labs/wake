@@ -41,13 +41,18 @@ export type WatchedAgent = { agent: string; owner: string; scope?: string };
 /** The host's say on an agent's plan, asked at each watch call; without it, everything is included. */
 export type PlanHook = (watched: WatchedAgent) => Plan | Promise<Plan>;
 
+/** Whether the host has the proof now, the run ended before it could, or it has another one of that run. */
+export type ProofKept = "kept" | "over" | "other_proof";
 /**
  * The host's part of `wake:prove`: keep what a check's machine saw beside
- * the check, as text for people. Answer true once it is kept or when the
- * same one is already (`sameProof`), and false when another one is: a run
- * has one proof. One that throws takes nothing, and Wake tries again.
+ * the check, as text for people. The check can end while this runs, so
+ * store the proof in one statement or transaction with the check of the
+ * claim (`claimHeld`, from `/drizzle` or `/sqlite`), or a proof turns up on
+ * a run its app has already judged. A run has one proof: answer "kept" for
+ * the same one again (`sameProof`), and "other_proof" for another. One that
+ * throws takes nothing, and Wake tries again.
  */
-export type ProofHook = (check: SummonsRow, proof: Proof) => boolean | Promise<boolean>;
+export type ProofHook = (check: SummonsRow, proof: Proof) => ProofKept | Promise<ProofKept>;
 
 export type WakeContext = {
   app: string;
@@ -265,7 +270,6 @@ export async function prove(
   const row = await c.store.summonsById(id);
   const read = proofFor(row, place.id, sent);
   if (!row || "why" in read) return { taken: false, why: "why" in read ? read.why : "not_yours" };
-  return (await c.onProof(row, read.proof))
-    ? { taken: true }
-    : { taken: false, why: "other_proof" };
+  const kept = await c.onProof(row, read.proof);
+  return kept === "kept" ? { taken: true } : { taken: false, why: kept };
 }

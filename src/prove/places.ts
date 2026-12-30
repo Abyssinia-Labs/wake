@@ -1,86 +1,67 @@
-// The places a proof needs: two checkouts of Wake's own that no agent has
-// been in, made as a check's folder is (check-worktree.ts) so that whatever
-// outlives a Wake that stopped is tidied like one, and a scratch folder for
-// what the tests write. All of it goes when the proof is over.
+// The one folder a proof is made in: the two versions as plain files, what
+// the tests write, and nothing of the clone's. No git folder and no pointer
+// to one goes with them, since a clone's holds its owner's addresses,
+// other branches and hooks. All of it goes when the proof is over, or with
+// the next listener's first tidy when Wake stopped in between.
 import { mkdir, realpath, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { addCheckout, removeCheck } from "../check-worktree";
 import { type Exec, git } from "../exec";
-import { forgetDesk, forgetWorktree, madeDesks, rememberDesk, rememberWorktree } from "../made";
-import { configHash, writeFence } from "../run-fence";
+import { forgetDesk, madeDesks, rememberDesk } from "../made";
 import { SAFE } from "../worktree";
-import { gitDirsOf } from "../worktree-pointers";
-import { gitAt } from "../worktree-remove";
+import type { Change } from "./carry";
 
-const SCRATCH = "proof-";
-/** The scratch folders of the proofs going on now. */
+const NAME = "proof-";
+/** The folders of the proofs going on now. */
 const inUse = new Set<string>();
 
 export type PlaceOptions = {
   clone: string;
+  /** Where Wake makes its folders for checks, outside every repository. */
   root: string;
-  repo: string;
-  domain: string;
-  defaultBranch: string;
   newId: () => string;
-  /** Wake's own records (config.ts). */
-  records: { desks: string; made: string; fences: string };
-  /** Told of each checkout as it is made, so that nothing tidies it meanwhile. */
-  onFolder?: (folder: string) => void;
+  /** Wake's own record of the folders it made (made.ts). */
+  desks: string;
 };
 
-/** `commit` in a checkout of its own; `made` hears of it before anything can fail after. */
-export async function checkout(
-  run: Exec,
-  o: PlaceOptions,
-  commit: string,
-  made: (cwd: string) => void,
-): Promise<string> {
-  const { clone, root, records } = o;
-  const added = await addCheckout(run, {
-    clone,
-    commit,
-    root,
-    id: o.newId(),
-    desks: records.desks,
-  });
-  const cwd = await realpath(added.cwd);
-  made(cwd);
-  o.onFolder?.(cwd);
-  const at = gitAt(await gitDirsOf(clone, cwd));
-  // The record a tidy goes by, and by which no run tool works in here.
-  await writeFence(records.fences, {
-    cwd,
-    ...at,
-    repo: o.repo,
-    branch: `wake-check-${commit.slice(0, 12)}`,
-    defaultBranch: o.defaultBranch,
-    check: commit,
-    domain: o.domain,
-    gh: null,
-    configHash: await configHash({ cwd, ...at }),
-  });
-  await rememberWorktree(records.made, cwd);
-  return cwd;
-}
-
-export async function removeCheckout(run: Exec, o: PlaceOptions, cwd: string): Promise<void> {
-  await removeCheck(run, o.clone, cwd, o.records.desks);
-  await forgetWorktree(o.records.made, cwd);
-}
-
-export async function makeScratchFolder(o: PlaceOptions): Promise<string> {
+export async function makeFolder(o: PlaceOptions): Promise<string> {
   await mkdir(o.root, { recursive: true });
-  const folder = join(await realpath(o.root), `${SCRATCH}${o.newId()}`);
+  const folder = join(await realpath(o.root), `${NAME}${o.newId()}`);
   inUse.add(folder);
   // Not recursive: one that is there already isn't Wake's.
   await mkdir(folder, { mode: 0o700 });
-  await rememberDesk(o.records.desks, folder);
+  await rememberDesk(o.desks, folder);
   return folder;
 }
 
-/** Removes a scratch folder; links in it are removed, never followed. */
-export async function removeScratch(run: Exec, desks: string, folder: string): Promise<void> {
+/**
+ * `commit` as plain files in `folder`, with `over`'s versions of some, by an
+ * index of its own: the clone's stays as it is.
+ */
+export async function exportTo(
+  run: Exec,
+  o: { clone: string; commit: string; folder: string; index: string; over?: readonly Change[] },
+): Promise<void> {
+  const gitDir = await git(
+    run,
+    ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    o.clone,
+  );
+  const own: Exec = async (cmd, how) =>
+    await run(cmd, { ...how, env: { ...how?.env, GIT_INDEX_FILE: o.index } });
+  // Its folder as the work tree, so that no .gitattributes of the clone's has a say.
+  const at = async (...args: string[]): Promise<string> =>
+    await git(own, [...SAFE, "--git-dir", gitDir, "--work-tree", o.folder, ...args], o.folder);
+  await mkdir(o.folder, { mode: 0o700 });
+  await at("read-tree", o.commit);
+  if (o.over && o.over.length > 0) {
+    const entries = o.over.flatMap((one) => ["--cacheinfo", `${one.entry},${one.path}`]);
+    await at("update-index", "--add", "--replace", ...entries);
+  }
+  await at("checkout-index", "--all", "--quiet");
+}
+
+/** Removes a proof's folder; links in it are removed, never followed. */
+export async function removeFolder(run: Exec, desks: string, folder: string): Promise<void> {
   try {
     await rm(folder, { recursive: true, force: true });
   } catch {
@@ -93,16 +74,8 @@ export async function removeScratch(run: Exec, desks: string, folder: string): P
 }
 
 /** Those a Wake that stopped left behind, by Wake's own record of them. */
-export async function sweepScratch(run: Exec, desks: string): Promise<void> {
+export async function sweepFolders(run: Exec, desks: string): Promise<void> {
   for (const one of await madeDesks(desks)) {
-    if (basename(one).startsWith(SCRATCH) && !inUse.has(one)) await removeScratch(run, desks, one);
+    if (basename(one).startsWith(NAME) && !inUse.has(one)) await removeFolder(run, desks, one);
   }
-}
-
-/** What a checkout holds beside its commit: the same before a test ran in it and after. */
-export async function stateOf(run: Exec, clone: string, cwd: string): Promise<string> {
-  const { gitDir } = await gitDirsOf(clone, cwd);
-  const at = [...SAFE, "--git-dir", gitDir, "--work-tree", cwd];
-  const head = await git(run, [...at, "rev-parse", "HEAD"], cwd);
-  return `${head}\n${await git(run, [...at, "status", "--porcelain"], cwd)}`;
 }

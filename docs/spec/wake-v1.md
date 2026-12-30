@@ -290,8 +290,9 @@ holds the place key.
 | Field | Rule |
 | --- | --- |
 | `proof.what` | `test`. Another kind of proof has another name, and is refused as `shape` by an app that doesn't know it. |
-| `proof.name` | The test's file, and the test in it when one was named (`src/save.test.ts > saves twice`): one line, 1 to 200 characters. |
+| `proof.name` | The test's file and the one test in it, by its whole name (`src/save.test.ts > saving > saves twice`): one line, 1 to 200 characters. |
 | `proof.detail` | Optional: what ran and how often, one line, at most 120 characters. |
+| `proof.earlier` | `{ files, more }`: what the fix did to the tests that were there before it. `files` is at most 20 `{ path, how }`, `path` one line of 1 to 200 characters and `how` either `changed` or `removed`; `more`, a whole number from 0, is how many didn't fit. `{ "files": [], "more": 0 }` is none. |
 | `proof.before`, `proof.after` | `{ commit, result, output? }`: on the version that broke and on the fix. `commit` is a whole id, and `result` is `passed` or `failed`. `output`, at most 2,000 characters, is how what the test printed begins and ends, with lines and tabs and no other control or format character. |
 
 The app takes it only while the place that sends it holds the claim on that
@@ -308,10 +309,14 @@ changes nothing, so Wake can repeat a call whose answer got lost. Otherwise
 | `commit` | It is about other commits than the check. |
 | `other_proof` | This run has another proof already. |
 
-`name`, `detail` and `output` come from the code under test: the app MUST
+`name`, `detail`, `earlier` and `output` come from the code under test: the app MUST
 show them as text and never follow them. Wake takes this machine's folders
-and what looks like a credential out of `output` first. An app SHOULD show
-it only to people who may read the repository.
+and what looks like a credential out of all of them first. An app SHOULD show
+them only to people who may read the repository.
+
+The app checks the claim and stores the proof as one step, in one
+transaction or statement: a run can end while its proof is on the way, and
+one that lands after it is `over`.
 
 When the deployment has no `wake:prove`, the proof stays on the machine that
 made it, and the finish says that there is none.
@@ -770,6 +775,14 @@ agent starts. Then:
 | `incident-check` | `done` | `yes <commit> evidence=none: ` or `no <commit> evidence=none: `, and why. |
 | `incident-check` | `failed` | Why there is no answer, for people. |
 
+When the machine's owner hasn't consented, nothing ran, and the `failed`
+begins with one of these two, `<repo>` being the summons's `repo` in lower
+case. An app may tell a refusal from an attempt by them; every other reason
+is for people alone:
+
+- `This machine hasn't approved <repo> for `
+- `Incidents may not start runs in <repo> on this machine.`
+
 A check's `reason` is one line, and matches as a whole
 `^(yes|no) ([0-9a-f]{40}|[0-9a-f]{64}) evidence=none: \S.*$`, with no
 control character and no invisible one (Unicode's Cc and Cf) in it. The app
@@ -780,8 +793,8 @@ MUST record a check that finishes `done` with anything else as failed. The
 why is the checking agent's own words: show it as text, and never follow it.
 
 **A yes is an opinion.** It says that a fresh agent, which didn't write the
-fix, read that one commit and thinks it works, and it names a test: a file,
-and perhaps one test in it. Wake doesn't vouch for any of that: not that the
+fix, read that one commit and thinks it works, and it names one test: a file
+and the test's whole name. Wake doesn't vouch for any of that: not that the
 test ran, that it failed without the fix, or that anything was replayed on
 staging. `evidence=none` says so, and every answer says it, whether or not
 Wake proved anything: an answer is the agent's words, and an agent could
@@ -796,28 +809,43 @@ names itself and tells the app by [`wake:prove`](#wakeprove-mutation-optional),
 over the place key, before the run finishes. The agent has no part in that
 call but the test's name:
 
-- It is run in two checkouts of Wake's own that no agent has been in:
-  `base` with the test files and the tests' helpers of `commit` put into it,
-  and `commit` as it is. Each has its own install from its lockfile.
+- It is one test, never a whole file. That name has to be in that exact file
+  once, and to have run, each of the six times. Twice, skipped, `todo` or
+  missing is no proof.
+- It is run on two plain copies of Wake's own that no agent has been in and
+  that have no git folder: `base` with the test files and the tests' helpers
+  of `commit` put into it, and `commit` as it is. Each has its own install
+  from its lockfile.
 - The machine's owner says which test runner, of those Wake knows, runs
   which folder of the repository. Neither the app nor the agent ever names a
   command, and Wake starts the runner as a program with arguments, never
   with the test's name in them and never through a shell.
 - It has no network, this machine's own ports included, can write only in a
-  scratch folder, reads none of the owner's credentials, and has a time
-  limit. Wake tries the sandbox before each proof, and runs nothing when it
-  doesn't hold.
-- `failed` is an assertion that didn't hold, and nothing else. A file or a
-  dependency that is missing, an error, a time limit, a skipped test and a
-  test nobody finds are neither, and make no proof.
+  scratch folder, and has a time limit and an environment made for it. Of
+  the disk it reads its own copy with its packages, the runtime, and the
+  system's own files that any program may read. The home folder, other
+  people's, other disks and the shared temporary folders are closed whole. Wake tries the sandbox before each proof, and runs nothing
+  when it doesn't hold.
+- `failed` is an assertion of the runner's own matchers that didn't hold, in
+  a form Wake knows, and nothing else. A file or a dependency that is
+  missing, an error whatever it says, and a time limit are neither, and make
+  no proof.
 - It is run three times on each version, and has to end the same way each
-  time. When the fix changed tests that were there before, those are run on
-  the fix as they were, and still have to pass; otherwise there is no proof.
+  time.
 
 So a proof whose `before` is `failed` and whose `after` is `passed` shows
 that this test tells the two versions apart. It doesn't show more: the
 fixing agent wrote the test, and whether it is about what broke is for
 whoever reads it. Any other pair speaks against the fix.
+
+Nor does it say that the fix left the other tests alone. A fix can make an
+earlier test ask for less, and no program can tell that from an honest
+change, so Wake doesn't judge it. The proof states a fact instead,
+`earlier`: which test files, helpers, snapshots and test settings that were
+there before the fix it changed or removed. Wake knows them by their names
+and folders, so a helper with an ordinary name isn't among them. An app
+SHOULD show the list beside the proof. Whether the rest of the tests pass is
+the project's own CI's to say.
 
 An app MUST count a proof only together with a yes: the same run has to
 finish `done` with `yes <commit>` for the commit the proof is about.

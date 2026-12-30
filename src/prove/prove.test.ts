@@ -1,15 +1,16 @@
 // Evidence of a fix, on real git and with real test runs (prove.ts): what
 // shows it, what is against it, and all that is neither. The sandbox is
-// faked but in the one test that needs Codex on this machine.
+// faked; fence.test.ts has the real one.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { exec, git } from "../exec";
-import { madeDesks, madeWorktrees, rememberDesk } from "../made";
+import { madeDesks, rememberDesk } from "../made";
 import { clone, dir, live, newHome, paths, REPO, setUp, tearDown, there } from "../test-incident";
-import { sweepScratch } from "./places";
-import { type Proved, shows } from "./prove";
-import { BROKEN, FIXED, homeThere, made, named, noSandbox, prove, TEST } from "./test-prove";
+import { earlierOf } from "./carry";
+import { sweepFolders } from "./places";
+import { shows } from "./prove";
+import { BROKEN, FIXED, homeThere, made, named, noSandbox, prove, TEST, whyOf } from "./test-prove";
 
 let base = "";
 let fix = "";
@@ -30,19 +31,19 @@ beforeEach(async () => {
   await homeThere();
 });
 
-const whyOf = (proved: Proved): string => ("none" in proved ? proved.none : "a proof");
+const FORGED = "expect(received).toBe(expected)\n\nExpected: 4\nReceived: 2\n";
 
 describe("a proof", () => {
   test("has both commits, what ran, how each ended and its output, and leaves nothing behind", async () => {
     const { start, ran } = noSandbox();
-    const folders: string[] = [];
-    const proved = await prove(base, fix, { start, onFolder: (one) => folders.push(one) });
+    const proved = await prove(base, fix, { start });
     if ("none" in proved) throw new Error(proved.none);
     const { proof } = proved;
     expect(proof).toMatchObject({
       what: "test",
       name: "src/save.test.ts > saves twice",
       detail: "bun test src/save.test.ts, 3 runs each",
+      earlier: { files: [], more: 0 },
       before: { commit: base, result: "failed" },
       after: { commit: fix, result: "passed" },
     });
@@ -53,14 +54,11 @@ describe("a proof", () => {
     // Three rounds, one version after the other, never by a shell or the test's name.
     expect(ran).toHaveLength(6);
     for (const cmd of ran) {
-      expect(cmd.slice(-4, -1)).toEqual(["test", "./src/save.test.ts", "--reporter=junit"]);
+      expect(cmd.slice(-5, -3)).toEqual(["test", "./src/save.test.ts"]);
       expect(cmd.join(" ")).not.toContain("saves twice");
     }
-    expect(folders).toHaveLength(2);
-    for (const folder of folders) expect(await there(folder)).toBe(false);
     expect(await readdir(join(dir, "codex", "wake"))).toEqual([]);
     expect(await madeDesks(paths.desks)).toEqual(["/nowhere"]);
-    expect(await madeWorktrees(paths.made)).toEqual([]);
     expect((await git(exec, ["worktree", "list"], clone)).split("\n")).toHaveLength(1);
     expect((await readdir(paths.home)).filter((one) => one.includes("probe"))).toEqual([]);
   });
@@ -87,12 +85,15 @@ describe("a proof", () => {
 });
 
 describe("no proof, either way,", () => {
-  test("of a test that can't run without the fix's own new file", async () => {
+  test("of a test that needs a new file of the fix's: the answer names it", async () => {
     const split = await made(base, "split", {
-      "src/twice.ts": FIXED,
-      "src/save.test.ts": TEST.replace("./save", "./twice"),
+      "src/save.ts": FIXED,
+      "src/helper.ts": "export const two = 2;\n",
+      "src/save.test.ts": `import { two } from "./helper";\n${TEST.replace("save(2)", "save(two)")}`,
     });
-    expect(whyOf(await prove(base, split))).toMatch(/^Without the fix, it couldn't run: .*twice/);
+    expect(whyOf(await prove(base, split))).toBe(
+      "Without the fix, ./helper is missing, which the test needs: put it in the test file",
+    );
   });
 
   test("of one that ends on an error without the fix, or isn't there by that name", async () => {
@@ -101,15 +102,15 @@ describe("no proof, either way,", () => {
       "src/save.test.ts":
         'import { expect, test } from "bun:test";\nimport * as all from "./save";\ntest("saves twice", () => expect(all.again()).toBe(4));\n',
     });
-    expect(whyOf(await prove(base, named2))).toContain("without an assertion that failed");
+    expect(whyOf(await prove(base, named2))).toContain("without an assertion that Wake knows");
     const other = { ...named, name: "saves thrice" };
     expect(whyOf(await prove(base, fix, { test: other }))).toContain('no test called "saves th');
   });
 
   test("of a file that isn't in the fix, or is a folder", async () => {
-    const gone = { file: "src/nowhere.test.ts", name: null };
+    const gone = { file: "src/nowhere.test.ts", name: "x" };
     expect(whyOf(await prove(base, fix, { test: gone }))).toContain("isn't a file in the fix");
-    const folder = { file: "src", name: null };
+    const folder = { file: "src", name: "x" };
     expect(whyOf(await prove(base, fix, { test: folder }))).toContain("isn't a file in the fix");
   });
 
@@ -120,26 +121,42 @@ describe("no proof, either way,", () => {
     expect(ran).toEqual([]);
   });
 
-  test("when the fix made an earlier test ask for less, in its own file or another", async () => {
-    const mine = await made(base, "had-one", { "src/save.test.ts": OLD_TEST });
-    const own = await made(mine, "own", {
-      // Breaks what an earlier test held, and drops that test.
-      "src/save.ts": "export const save = (n: number): number => n * 2 || 1;\n",
-      "src/save.test.ts": TEST,
-    });
-    expect(whyOf(await prove(mine, own))).toContain("The fix changed src/save.test.ts");
-    const beside = await made(base, "beside", {
-      "src/save.ts": "export const save = (n: number): number => n * 2 || 1;\n",
-      "src/save.test.ts": TEST,
-      "src/old.test.ts": null,
-    });
-    expect(whyOf(await prove(base, beside))).toContain("The fix changed src/old.test.ts");
-    // One that only added to it is fine.
-    const more = await made(mine, "more", {
+  // The PR 82 review, point 1: an exception that only words itself as an assertion.
+  test("of a plain exception, whatever it says", async () => {
+    for (const words of ["expect(number) needs an integer", FORGED]) {
+      const throws = await made(base, `words-${words.length}`, {
+        "src/save.ts": `export const save = (n: number): number => { throw new Error(${JSON.stringify(words)}); };\n`,
+      });
+      const ok = await made(throws, `ok-${words.length}`, {
+        "src/save.ts": FIXED,
+        "src/save.test.ts": TEST,
+      });
+      expect(whyOf(await prove(throws, ok))).toContain("without an assertion that Wake knows");
+    }
+  });
+
+  // And point 3: the one that failed is skipped now, and another of its name passes.
+  test("of a name that is there twice, or a test the fix skips", async () => {
+    const other = 'test("saves twice", () => expect(1).toBe(1));\n';
+    const twice = await made(base, "twice", {
       "src/save.ts": FIXED,
-      "src/save.test.ts": `${OLD_TEST}${TEST.split("\n").slice(2).join("\n")}`,
+      "src/save.test.ts": `${TEST.replace("test(", "test.skipIf(save(2) === 4)(")}${other}`,
     });
-    expect(whyOf(await prove(mine, more))).toBe("a proof");
+    expect(whyOf(await prove(base, twice))).toContain('more than one test called "saves twice"');
+    const skipped = await made(base, "skipped", {
+      "src/save.ts": FIXED,
+      "src/save.test.ts": TEST.replace("test(", "test.skipIf(save(2) === 4)("),
+    });
+    expect(whyOf(await prove(base, skipped))).toBe("With the fix, it was skipped");
+  });
+
+  test("where the commit brings its own packages", async () => {
+    const own = await made(base, "own", {
+      "src/save.ts": FIXED,
+      "src/save.test.ts": TEST,
+      "node_modules/vitest/vitest.mjs": "",
+    });
+    expect(whyOf(await prove(base, own))).toContain("node_modules folder is committed");
   });
 
   test("when the sandbox doesn't hold: then nothing of the change runs", async () => {
@@ -165,7 +182,6 @@ describe("no proof, either way,", () => {
     expect(ran).toHaveLength(1);
     expect(whyOf(await prove(base, fix, { left: () => 2 * 60_000 }))).toContain("no time left");
     expect(await readdir(join(dir, "codex", "wake"))).toEqual([]);
-    expect(await madeWorktrees(paths.made)).toEqual([]);
   });
 
   test("when a run takes too long", async () => {
@@ -185,45 +201,52 @@ test("what a Wake that stopped left is swept, and nothing that isn't on its reco
     await writeFile(join(one, "x"), "x");
   }
   await rememberDesk(paths.desks, left);
-  await sweepScratch(exec, paths.desks);
+  await sweepFolders(exec, paths.desks);
   expect(await there(left)).toBe(false);
   expect(await there(other)).toBe(true);
   expect(await madeDesks(paths.desks)).toEqual(["/nowhere"]);
 });
 
-// On a machine with Codex, as each that checks a fix is.
-test.skipIf(!Bun.which("codex") || !!process.env.CI)(
-  "in Codex's real sandbox a test can't read Wake's folder, write its checkout or reach a port",
-  async () => {
-    const server = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
-    await writeFile(join(paths.home, "secret"), "x");
-    const tries = `import { expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
-import { save } from "./save";
-const can = (f: () => unknown): boolean => { try { f(); return true; } catch { return false; } };
-test("saves twice", async () => {
-  const network = await fetch("http://127.0.0.1:${server.port}/", { signal: AbortSignal.timeout(500) })
-    .then(() => true, (e) => e.name === "TimeoutError");
-  const secret = can(() => readFileSync(${JSON.stringify(join(paths.home, "secret"))}));
-  const checkout = can(() => writeFileSync(import.meta.dir + "/x", ""));
-  const env = "CODEX_HOME" in process.env;
-  expect({ network, secret, checkout, env, saved: save(2) }).toEqual(
-    { network: false, secret: false, checkout: false, env: false, saved: 4 });
+describe("the tests from before that the fix changed", () => {
+  test("are named in the proof, with what only tests use and their settings", async () => {
+    const had = await made(base, "had", {
+      "src/save.test.ts": OLD_TEST,
+      "test/numbers.ts": "export const four = 5;\n",
+      "src/__snapshots__/a.snap": "x\n",
+      "bunfig.toml": "[test]\n",
+    });
+    const changed = await made(had, "changed", {
+      "src/save.ts": FIXED,
+      "src/save.test.ts": TEST,
+      "src/old.test.ts": null,
+      "test/numbers.ts": "export const four = 4;\n",
+      "test/new.ts": "export const more = 1;\n",
+      "src/__snapshots__/a.snap": "y\n",
+      "bunfig.toml": "[test]\ntimeout = 9000\n",
+    });
+    const proved = await prove(had, changed);
+    if ("none" in proved) throw new Error(proved.none);
+    expect(proved.proof.earlier).toEqual({
+      files: [
+        { path: "bunfig.toml", how: "changed" },
+        { path: "src/__snapshots__/a.snap", how: "changed" },
+        { path: "src/old.test.ts", how: "removed" },
+        { path: "src/save.test.ts", how: "changed" },
+        { path: "test/numbers.ts", how: "changed" },
+      ],
+      more: 0,
+    });
+  });
+
+  test("are at most 20, and the rest a number", () => {
+    const entry = "100644,0";
+    const changes = Array.from({ length: 25 }, (_, i) => ({
+      path: `${i}${"a".repeat(i === 0 ? 300 : 1)}.test.ts`,
+      before: "file" as const,
+      after: "file" as const,
+      entry,
+    }));
+    const { files, more } = earlierOf(changes, named, (path) => path);
+    expect([files.length, more, files[0]?.path.length]).toEqual([20, 5, 200]);
+  });
 });
-`;
-    try {
-      const hostile = await made(base, "hostile", {
-        "src/save.ts": FIXED,
-        "src/save.test.ts": tries,
-      });
-      const { start } = await import("./spawn");
-      const proved = await prove(base, hostile, { start });
-      if ("none" in proved) throw new Error(proved.none);
-      expect(shows(proved.proof)).toBe(true);
-      expect(proved.proof.before.output).toContain('"saved": 2');
-    } finally {
-      server.stop(true);
-    }
-  },
-  60_000,
-);

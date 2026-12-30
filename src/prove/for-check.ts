@@ -58,14 +58,14 @@ export async function proveAnswer(
   work: ProveWork = proveTest,
 ): Promise<string | undefined> {
   const { repo = "", commit = "", base = "" } = summons;
-  const { clone, desk, defaultBranch } = place;
+  const { clone, desk } = place;
   // As its owner has it now: they may have taken it back since the check began.
   const config = (await o.readConfig?.()) ?? o.config;
   const settings = (config.proofs[app.domain] ?? []).filter(
     (one) => one.repo === repo.toLowerCase(),
   );
   const say = (line: string): void => o.onEvent?.(line);
-  if (!desk || !defaultBranch || !o.left) return undefined;
+  if (!desk || !o.left) return undefined;
   if (settings.length === 0) {
     say(`this yes has no proof; to let Wake run its test: ${proofsLine(app.domain, repo)}`);
     return undefined;
@@ -82,21 +82,14 @@ export async function proveAnswer(
         ...how,
         env: { ...(cmd[0] === "git" ? { ...plain, ...EXACT_GIT } : {}), ...how?.env },
       });
-  const folders: string[] = [];
   const proved = await work({
     exec: asIs(o.deps.exec),
     last: asIs(last),
     clone,
     root: dirname(desk),
     repo,
-    domain: app.domain,
-    defaultBranch,
     newId: o.deps.newId,
-    records: { desks: o.paths.desks, made: o.paths.made, fences: o.paths.fences },
-    onFolder: (folder) => {
-      folders.push(folder);
-      o.onFolders?.([...folders]);
-    },
+    desks: o.paths.desks,
     base,
     commit,
     test,

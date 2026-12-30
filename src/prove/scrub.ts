@@ -90,3 +90,10 @@ export function scrub(text: string, folders: readonly string[], most: number): s
   }
   return ends(out.replace(/\n{3,}/g, "\n\n").trim(), most);
 }
+
+/** The same for something that is one line: a name, a path or a reason. */
+export function scrubLine(text: string, folders: readonly string[], most: number): string {
+  // Past what a scrubbed text gains, so that the cut below is the only one.
+  const line = scrub(text, folders, MOST_READ).replace(/\s+/g, " ");
+  return line.length > most ? `${line.slice(0, Math.max(0, most - 1))}…` : line;
+}

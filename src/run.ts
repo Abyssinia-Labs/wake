@@ -136,9 +136,8 @@ export type RunOptions = {
   /** What is left of an incident's time, and commands for after it (incident-run.ts). */
   left?: () => number;
   last?: Exec;
-  /** Sends what Wake saw of a check's test (`wake:prove`), and hears of the folders it works in for that. */
+  /** Sends what Wake saw of a check's test (`wake:prove`). */
   prove?: (proof: Proof) => Promise<Taken | null>;
-  onFolders?: (folders: string[]) => void;
   /** The clone whose branch this run has to itself; null when there was none. */
   held?: string | null;
 };

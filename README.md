@@ -221,20 +221,30 @@ wakectl proofs                                                    # where it may
 wakectl proofs remove acme/widgets                                # take it back
 ```
 
-Wake makes two checkouts no agent has been in: the version that broke, with
-the fix's test files put into it, and the fix. It installs each one's
-dependencies, runs the test three times in both and compares. The app gets
-the two commits, what ran, how each ended and the beginning and end of its
-output. That proves the fix only when an assertion fails without it every
-time and everything in the file passes with it every time. A test that can't
-run without the fix, ends on another error, is skipped, ends now this way
-and now that, or takes over five minutes makes no proof, and neither does a
-fix that made an earlier test ask for less. The answer then says why.
+Wake makes two plain copies no agent has been in: the version that broke,
+with the fix's test files put into it, and the fix. It installs each one's
+dependencies, runs the file the test is in three times in both, and
+compares how that one test ended. The app gets the two commits, what ran,
+how each ended and the beginning and end of its output. That proves the fix
+only when the test fails on one of the runner's own `expect` matchers every
+time without it, and passes every time with it. A test that can't run
+without the fix, ends on another error, is skipped, is there twice, ends now
+this way and now that, or takes over five minutes makes no proof. The answer
+then says why.
 
 - The test runs in Codex's sandbox, without network, this machine's own ports
-  included, and can't read your home folder but for the toolchains in it. It writes only
-  in a folder that goes afterwards. Wake tries the sandbox first and runs
+  included. Your home folder is closed to it whole, and so are other people's,
+  other disks, the shared temporary folders and the repository's git folder.
+  It reads its own copy with its packages, Bun or Node, and the system files
+  that any program may read. It writes only in a folder that goes afterwards,
+  and gets none of your environment. Wake tries all of that first and runs
   nothing if it doesn't hold.
+- On a Mac, Bun reads no `.env` file in there, and programs a Bun test starts
+  get no environment of their own. A test that needs either makes no proof.
+- A fix can make an earlier test ask for less, and Wake can't judge that. The
+  proof names the test files, helpers, snapshots and test settings from before
+  the fix that it changed or removed, for you to read. Your own CI runs the
+  rest of the tests.
 - You say which runner; neither the app nor the agent names a command.
 - It takes from the check's 45 minutes, at most 15 of them, and no tokens.
 - What leaves your machine has your folders and anything that looks like a

@@ -15,12 +15,12 @@ import { incidentRefusal, incidentSlots } from "./incidents";
 import { becomeListener } from "./listener-lock";
 import { messageOf, note } from "./log";
 import { connectPlace, type LivePlace } from "./place";
-import { sweepScratch } from "./prove/places";
+import { sweepFolders } from "./prove/places";
 import { realDeps, runSummons } from "./run";
 import { endAll, endLeftovers } from "./run-groups";
 import { type Place, Scheduler } from "./scheduler";
 import { keychain } from "./secrets";
-import { foldersOf, type ListenerState, type RunState, writeState } from "./state";
+import { type ListenerState, type RunState, writeState } from "./state";
 import { takeStops } from "./stop";
 import { tidyWorktrees } from "./tidy";
 import { programOf, TOOL_NAMES, toolInstalled, toolOf } from "./tools";
@@ -171,11 +171,6 @@ export async function listen(): Promise<void> {
           },
           report: (run) => place.started(summons.id, run),
           prove: (proof) => place.prove(summons.id, proof),
-          onFolders: (folders) => {
-            const known = runs.get(summons.id);
-            if (known) runs.set(summons.id, { ...known, folders });
-            void save();
-          },
           // What it asks stays here, in the state file and the log; the app hears only that it waits.
           onWaiting: (waiting) => {
             const known = runs.get(summons.id);
@@ -323,12 +318,12 @@ export async function listen(): Promise<void> {
   setInterval(tick, RECONCILE_MS);
 
   const tidy = async (): Promise<void> => {
-    await sweepScratch(exec, p.desks);
+    await sweepFolders(exec, p.desks);
     const done = await tidyWorktrees(
       {
         paths: p,
         history: await readHistory(p.history),
-        inUse: foldersOf(runs.values()),
+        inUse: new Set([...runs.values()].map((run) => run.cwd)),
       },
       {
         exec,

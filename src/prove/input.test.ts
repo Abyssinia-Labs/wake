@@ -8,7 +8,7 @@ import { nextIncidents } from "../commands/incidents";
 import { nextProofs, proofsLine, proofsLines } from "../commands/proofs";
 import { changeConfig, defaults, loadConfig } from "../config";
 import { asTaken, PROOF_OUTPUT } from "../contract-prove";
-import { isTestFile, isTestName, isTestSide } from "./named-test";
+import { isTestFile, isTestName, isTestSetting, isTestSide } from "./named-test";
 import { scrub } from "./scrub";
 import { readProofs, settingFor } from "./setting";
 
@@ -42,6 +42,21 @@ test("a test's file stays in the repository and can't pass for an option", () =>
   for (const name of ["", " ", "a\nb", "a\u200bb", 1]) expect(isTestName(name)).toBe(false);
   expect(["a.test.ts", "test/setup.ts", "src/__snapshots__/a.snap"].every(isTestSide)).toBe(true);
   expect(["src/a.ts", "src/latest/a.ts", "contest.ts"].some(isTestSide)).toBe(false);
+  for (const file of [
+    "vitest.config.ts",
+    "packages/web/vitest.workspace.mts",
+    "vite.config.js",
+    "jest.config.json",
+    "bunfig.toml",
+    "package.json",
+    "src/setupTests.ts",
+    "vitest.setup.ts",
+  ]) {
+    expect([file, isTestSetting(file)]).toEqual([file, true]);
+  }
+  for (const file of ["src/invite.ts", "src/setup.ts", "bun.lock", "src/vitest.md"]) {
+    expect([file, isTestSetting(file)]).toEqual([file, false]);
+  }
 });
 
 describe("the owner's setting", () => {

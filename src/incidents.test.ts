@@ -158,3 +158,17 @@ describe("attempts", () => {
     expect(attemptKey(app("codex"), other)).not.toBe(attemptKey(app("codex"), check));
   });
 });
+
+test("a refusal for want of consent begins as the spec has it, which apps go by", () => {
+  const summons = {
+    kind: "incident",
+    repo: "Acme/Widgets",
+    commit: SHA,
+  } as Summons;
+  const why = (over: Partial<Config>) =>
+    incidentRefusal({ ...config, ...over }, app("claude"), summons);
+  expect(why({ repos: {} })).toStartWith("This machine hasn't approved acme/widgets for ");
+  expect(why({ incidents: {} })).toStartWith(
+    "Incidents may not start runs in acme/widgets on this machine.",
+  );
+});

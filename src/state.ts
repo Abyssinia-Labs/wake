@@ -26,14 +26,7 @@ export type RunState = {
    * absent in an older state file.
    */
   herdr?: boolean;
-  /** Folders beside its own that Wake works in for it (prove/places.ts); absent when there are none. */
-  folders?: string[];
 };
-
-/** Every folder the runs are in, which nothing may tidy away. */
-export function foldersOf(runs: Iterable<RunState>): Set<string> {
-  return new Set([...runs].flatMap((run) => [run.cwd, ...(run.folders ?? [])]));
-}
 
 export type ListenerState = {
   pid: number;

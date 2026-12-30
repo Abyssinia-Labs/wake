@@ -33,7 +33,13 @@ export type { Probe };
 
 const nowhere = { commit: "0".repeat(40), result: "passed" } as const;
 /** A proof of the right shape, about nothing. */
-const NO_PROOF: Proof = { what: "test", name: "a.test.ts", before: nowhere, after: nowhere };
+const NO_PROOF: Proof = {
+  what: "test",
+  name: "a.test.ts > a",
+  earlier: { files: [], more: 0 },
+  before: nowhere,
+  after: nowhere,
+};
 
 export async function checkApp(
   domain: string,

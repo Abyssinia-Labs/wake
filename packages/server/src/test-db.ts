@@ -3,6 +3,7 @@
 // the test moves. Every scenario runs on both (WAK-9).
 import { Database, type SQLQueryBindings } from "bun:sqlite";
 import { PGlite } from "@electric-sql/pglite";
+import type { SQL } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { drizzle as sqliteProxy } from "drizzle-orm/sqlite-proxy";
 import { drizzleStore, WAKE_TABLES_SQL } from "./drizzle";
@@ -14,15 +15,22 @@ import { Wake, type WakeOptions } from "./wake";
 export const STORES = ["postgres", "sqlite"] as const;
 export type StoreKind = (typeof STORES)[number];
 
+type TestDatabase = {
+  store: WakeStore;
+  run: (sql: string) => Promise<void>;
+  /** The rows of a query put together with Drizzle, as an app's own would be. */
+  rows: (query: SQL) => Promise<unknown[]>;
+};
+
 /** A fresh database of `kind` with the tables made, its store, and a way to run SQL on it. */
-export async function databaseOf(
-  kind: StoreKind,
-): Promise<{ store: WakeStore; run: (sql: string) => Promise<void> }> {
+export async function databaseOf(kind: StoreKind): Promise<TestDatabase> {
   if (kind === "postgres") {
     const client = new PGlite();
     await client.exec(WAKE_TABLES_SQL);
+    const db = drizzle(client);
     return {
-      store: drizzleStore(drizzle(client)),
+      store: drizzleStore(db),
+      rows: async (query) => (await db.execute(query)).rows,
       run: async (sql) => {
         await client.exec(sql);
       },
@@ -30,20 +38,19 @@ export async function databaseOf(
   }
   const sqlite = new Database(":memory:");
   for (const statement of WAKE_SQLITE_TABLES) sqlite.run(statement);
-  const store = sqliteStore(
-    sqliteProxy(async (sql, params, method) => {
-      const query = sqlite.query(sql);
-      const bound = params as SQLQueryBindings[];
-      if (method === "run") {
-        query.run(...bound);
-        return { rows: [] };
-      }
-      const rows = query.values(...bound);
-      return { rows: method === "get" ? (rows[0] ?? []) : rows };
-    }),
-  );
+  const db = sqliteProxy(async (sql, params, method) => {
+    const query = sqlite.query(sql);
+    const bound = params as SQLQueryBindings[];
+    if (method === "run") {
+      query.run(...bound);
+      return { rows: [] };
+    }
+    const rows = query.values(...bound);
+    return { rows: method === "get" ? (rows[0] ?? []) : rows };
+  });
   return {
-    store,
+    store: sqliteStore(db),
+    rows: async (query) => await db.all(query),
     run: async (sql) => {
       sqlite.run(sql);
     },

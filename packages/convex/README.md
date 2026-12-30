@@ -257,7 +257,10 @@ export const prove = exposeProve<DataModel>(components.wake, async (ctx, { id, p
 The component has checked the key, the running check and both commits. It
 counts only once that check ends `done` with a yes, and only when `before`
 is `failed` and `after` is `passed`; anything else speaks against the fix.
-Its name and output come from the code under test: show them as text.
+`earlier` names the tests, helpers, snapshots and test settings from before
+the fix that it changed or removed: show it beside the proof, since a fix can
+make a test ask for less. All of it comes from the code under test: show it
+as text.
 
 **The rest:**
 

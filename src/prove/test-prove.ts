@@ -6,6 +6,7 @@ import { rememberDesk } from "../made";
 import { clone, dir, paths, REPO, who } from "../test-incident";
 import type { NamedTest } from "./named-test";
 import { type Proved, type ProveOptions, proveTest } from "./prove";
+import { HOLDS } from "./sandbox";
 import type { Start } from "./spawn";
 
 export const BROKEN = "export const save = (n: number): number => n;\n";
@@ -35,8 +36,6 @@ export async function made(on: string, branch: string, files: Files): Promise<st
   return sha;
 }
 
-const HELD = '{"secret":false,"checkout":false,"sees":true,"scratch":true,"env":false,';
-
 export type Faked = { start: Start; ran: string[][] };
 
 /** Runs what the sandbox would, without one; the probe is told that it held unless `open`. */
@@ -45,7 +44,7 @@ export function noSandbox(open = false, before?: (cmd: string[]) => void): Faked
   const start: Start = async (cmd, o) => {
     const inside = cmd.slice(cmd.indexOf("--") + 1);
     if (inside.includes("-e")) {
-      const stdout = `${HELD}"network":${open}}\n`;
+      const stdout = `${JSON.stringify({ ...HOLDS, network: open })}\n`;
       return { code: 0, timedOut: false, stdout, stderr: "", cut: false };
     }
     ran.push(cmd);
@@ -74,10 +73,8 @@ export async function prove(
     clone,
     root: join(dir, "codex", "wake"),
     repo: REPO,
-    domain: "app.example",
-    defaultBranch: "main",
     newId: () => `${String(ids++).padStart(8, "0")}-aaaa-4333-8444-555555555555`,
-    records: { desks: paths.desks, made: paths.made, fences: paths.fences },
+    desks: paths.desks,
     base,
     commit,
     test: named,
@@ -86,9 +83,14 @@ export async function prove(
     left: () => 30 * 60_000,
     say: () => {},
     start: noSandbox().start,
+    // There on every machine that checks, and not on the one that runs these.
+    which: (program) => (program === "codex" ? "/codex" : Bun.which(program)),
     ...over,
   });
 }
 
 /** Has Wake's home be there, as it is for a listener that paired. */
 export const homeThere = async (): Promise<void> => await rememberDesk(paths.desks, "/nowhere");
+
+/** Why there is no proof, for a test that expects one or the other. */
+export const whyOf = (proved: Proved): string => ("none" in proved ? proved.none : "a proof");

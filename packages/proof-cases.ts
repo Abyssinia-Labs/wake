@@ -13,15 +13,34 @@ export function proofCases(
     what: "test",
     name: "src/save.test.ts > saves twice",
     detail: "bun test src/save.test.ts, 3 runs each",
+    earlier: { files: [{ path: "test/numbers.ts", how: "changed" }], more: 0 },
     before,
     after,
   };
   const { detail: _detail, ...bare } = good;
+  const { earlier: _earlier, ...older } = good;
+  const file = (path: string, how = "removed") => ({ path, how });
+  const files = (n: number) => Array.from({ length: n }, (_, i) => file(`${i}.test.ts`));
+  const earlier = (over: object) => ({ ...good, earlier: { ...good.earlier, ...over } });
   return [
     [good, null],
     [bare, null],
     // One against the fix is a proof too.
     [{ ...good, before: { ...before, result: "passed" } }, null],
+    [earlier({ files: [] }), null],
+    [earlier({ files: files(20), more: 3 }), null],
+    // Without it nobody would hear that a test was changed.
+    [older, "shape"],
+    [earlier({ files: files(21) }), "shape"],
+    [earlier({ files: [file("a", "weakened")] }), "shape"],
+    [earlier({ files: [file("")] }), "shape"],
+    [earlier({ files: [file("a\nb")] }), "shape"],
+    [earlier({ files: [file("x".repeat(201))] }), "shape"],
+    [earlier({ files: [{ ...file("a"), why: "x" }] }), "shape"],
+    [earlier({ files: "none" }), "shape"],
+    [earlier({ more: -1 }), "shape"],
+    [earlier({ more: 1.5 }), "shape"],
+    [earlier({ more: undefined }), "shape"],
     [{ ...good, before: after, after: before }, "commit"],
     [{ ...good, after: { ...after, commit: base } }, "commit"],
     [{ ...good, after: { ...after, commit: commit.slice(0, 12) } }, "shape"],

@@ -25,7 +25,8 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
   allow <owner/name> --test bun` (or `vitest`, and `--in <folder>` for part of a repository), a
   check's yes has Wake run the test it names three times on the version that broke and three times
   on the fix, in a sandbox without network. The app gets both commits, how each ended and its
-  output. A test that can't run without the fix, or doesn't end the same way each time, proves
+  output, and which earlier test files the fix changed. The sandbox reads nothing in your home
+  folder. A test that can't run without the fix, or doesn't end the same way each time, proves
   nothing, and the answer says why. Nothing changes until you allow it; it uses no tokens and at
   most 15 of the check's 45 minutes.
 - **`wakectl status --json` says where incidents may start runs, and where Wake runs tests

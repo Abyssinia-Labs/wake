@@ -3,13 +3,13 @@
 // the commit first (carry.ts), and never as something a runner would read as
 // an option or a pattern for more than that file.
 import { constants } from "node:fs";
-import { lstat, mkdir, open, rm } from "node:fs/promises";
+import { lstat, mkdir, open, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { FileRun } from "./judge";
 import { firstError, testEnds } from "./report";
-import { codexEnv, makeScratch, type Sandbox, sandboxed } from "./sandbox";
+import { codexEnv, makeScratch, type Sandbox, sandboxed, testEnv } from "./sandbox";
 import type { Runner } from "./setting";
-import type { Ended, Start } from "./spawn";
+import type { Start } from "./spawn";
 
 const MOST_REPORT = 4 * 1024 * 1024;
 
@@ -19,7 +19,8 @@ export type Checkout = {
   folder: string;
 };
 
-export type Tools = { bun: string; node: string | null; path: string };
+/** Where the programs really are, links followed. */
+export type Tools = { bun: string; node: string | null };
 
 /** What the proof says it ran, for people. */
 export function commandOf(runner: Runner, file: string): string {
@@ -31,13 +32,16 @@ export function runtimeOf(runner: Runner, tools: Tools): string {
   return runner === "vitest" ? (tools.node ?? tools.bun) : tools.bun;
 }
 
+/** The PATH a test has: its runtime, and what every machine has. */
+export const pathOf = (runtime: string): string => `${dirname(runtime)}:/usr/bin:/bin`;
+
 async function isPlain(path: string, kind: "file" | "folder"): Promise<boolean> {
   const found = await lstat(path).catch(() => null);
   return kind === "file" ? (found?.isFile() ?? false) : (found?.isDirectory() ?? false);
 }
 
 /** Every folder from the runner's up to the checkout's top. */
-function upwards({ root, folder }: Checkout): string[] {
+export function upwards({ root, folder }: Checkout): string[] {
   const all = [join(root, folder)];
   while (all.at(-1) !== root) all.push(dirname(all.at(-1) ?? root));
   return all;
@@ -72,6 +76,21 @@ async function viteFolders(at: Checkout): Promise<string[]> {
   return made;
 }
 
+/**
+ * What the runner printed, without its remarks on the folders above the
+ * checkout, which it looks for settings in and may not read (sandbox.ts).
+ */
+function without(printed: string, root: string): string {
+  const above = /^error: Cannot read directory "(.*?)\/?": PermissionDenied$/;
+  return printed
+    .split("\n")
+    .filter((line) => {
+      const folder = line.match(above)?.[1];
+      return folder === undefined || !root.startsWith(`${folder}/`);
+    })
+    .join("\n");
+}
+
 /** The report, unless the run left something else in its place. */
 async function reportOf(path: string): Promise<string | null> {
   if (!(await isPlain(path, "file"))) return null;
@@ -84,6 +103,7 @@ async function reportOf(path: string): Promise<string | null> {
   }
 }
 
+/** `run` has the exact file's tests and any other's the runner took along (judge.ts). */
 export type RunFile = (o: {
   at: Checkout;
   /** From the repository's top folder. */
@@ -102,43 +122,50 @@ export function runFileWith(
     await rm(scratch, { recursive: true, force: true });
     await makeScratch(scratch);
     const report = join(scratch, "report.xml");
-    const broken = (why: string, ended?: Ended) => ({
-      run: { broken: why },
-      output: ended ? `${ended.stdout}${ended.stderr}` : "",
-    });
+    const broken = (why: string, output = "") => ({ run: { broken: why }, output });
+    const runtime = runtimeOf(o.runner, o.tools);
     let cmd: string[];
     let writable: string[] = [];
     if (o.runner === "bun") {
       const inFolder = at.folder === "" ? file : file.slice(at.folder.length + 1);
+      // Bun takes in no environment where it can't list the folders above, so its tests get it here.
+      const env = join(scratch, "env.js");
+      const all = JSON.stringify(testEnv(scratch, pathOf(runtime)));
+      await writeFile(env, `Object.assign(process.env, ${all});\n`);
       // `./` makes it that file, and not every file with that in its name.
-      cmd = [o.tools.bun, "test", `./${inFolder}`, "--reporter=junit"];
+      cmd = [runtime, "test", `./${inFolder}`, `--preload=${env}`, "--reporter=junit"];
       cmd.push(`--reporter-outfile=${report}`);
     } else {
       const vitest = await vitestOf(at);
       if (!vitest) return broken("Vitest isn't installed there");
       writable = await viteFolders(at);
-      cmd = [runtimeOf(o.runner, o.tools), vitest, "run", join(at.root, file), "--retry=0"];
+      // Only a filter: it runs `a.test.tsx` for `a.test.ts` too, so the report says which file each test is in.
+      cmd = [runtime, vitest, "run", join(at.root, file), "--retry=0"];
       cmd.push("--reporter=default", "--reporter=junit", `--outputFile.junit=${report}`);
     }
     const inside = { cwd: join(at.root, at.folder), scratch, writable, cmd };
-    const ended = await start(sandboxed(o.box, inside, o.tools.path), {
+    const ended = await start(sandboxed(o.box, inside, pathOf(runtime)), {
       cwd: o.box.desk,
-      env: codexEnv(),
+      env: codexEnv(o.box),
       timeoutMs,
       ...(signal ? { signal } : {}),
     });
-    const output = `${ended.stdout}${ended.stderr}`;
-    if (ended.timedOut)
-      return broken(`it took over ${Math.round(timeoutMs / 1000)} seconds`, ended);
-    if (ended.cut) return broken("it printed more than Wake reads", ended);
+    const [stdout, stderr] = [without(ended.stdout, at.root), without(ended.stderr, at.root)];
+    const output = `${stdout}${stderr}`;
+    if (ended.timedOut) {
+      return broken(`it took over ${Math.round(timeoutMs / 1000)} seconds`, output);
+    }
+    if (ended.cut) return broken("it printed more than Wake reads", output);
     const xml = await reportOf(report);
-    const tests = xml === null ? null : testEnds(o.runner, xml, ended.stderr);
+    const tests = xml === null ? null : testEnds(o.runner, xml, stderr, at);
     if (!tests || tests.length === 0) {
-      return broken(firstError(`${ended.stderr}\n${ended.stdout}`) || "it has no tests", ended);
+      return broken(firstError(`${stderr}\n${stdout}`) || "it has no tests", output);
     }
     // Vitest reports a file that didn't load as one test with the file's name.
-    const unloaded = tests.find((one) => file.endsWith(one.name) && one.end === "threw");
-    if (unloaded) return broken(unloaded.said, ended);
+    const unloaded = tests.find(
+      (one) => one.file === file && file.endsWith(one.name) && one.end === "threw",
+    );
+    if (unloaded) return broken(unloaded.said, output);
     return { run: { tests, exit: ended.code }, output };
   };
 }

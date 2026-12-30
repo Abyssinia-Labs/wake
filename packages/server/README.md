@@ -232,19 +232,30 @@ it saw while the check still runs. Keep it beside the check:
 new Wake({
   app: "acme",
   store,
+  // Your own table: proofs (check_id text primary key, proof text).
   onProof: async (check, proof) => {
-    const kept = await proofOf(check.id); // your own table, one row a check
-    if (kept) return sameProof(kept, proof); // sent twice is fine, another one isn't
-    await keepProof(check.id, proof);
-    return true;
+    await db.run(sql`insert into proofs select ${check.id}, ${JSON.stringify(proof)}
+      where ${claimHeld(check)} on conflict do nothing`);
+    const kept = await proofOf(check.id);
+    if (!kept) return "over"; // the run ended first
+    return sameProof(kept, proof) ? "kept" : "other_proof"; // sent twice is fine, another one isn't
   },
 });
 ```
 
+`claimHeld` comes from `@abyssinia-labs/wake-server/sqlite` or `/drizzle`
+(on Postgres it is `db.execute`). It puts the check of the claim into the
+statement that stores the proof. A separate check before it isn't enough:
+the run can end in between, and the proof would turn up on a check you have
+already judged.
+
 The key, the running check and both commits are checked already. A proof
 counts only once that check ends `done` with a yes, and only when `before`
 is `failed` and `after` is `passed`; anything else speaks against the fix.
-Its name and output come from the code under test: show them as text.
+`earlier` names the tests, helpers, snapshots and test settings from before
+the fix that it changed or removed: show it beside the proof, since a fix can
+make a test ask for less. All of it comes from the code under test: show it
+as text.
 Without `onProof` the route isn't served.
 
 **Keep your own record in step: `hooks.ended`.** A summons ends in many

@@ -22,7 +22,8 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
   0.7.2.
 - **`exposeProve` takes what a machine itself saw of a fix's test.** Export
   `prove = exposeProve(components.wake, keep)`, and a Wake whose owner allowed it sends the test
-  the checker named, how it ended without the fix and with it, and its output. The component checks
+  the checker named, how it ended without the fix and with it, its
+  output, and which earlier test files the fix changed (`earlier`). The component checks
   that it goes with that machine's running check and its two commits; your `keep` stores it, with
   `proofFields` as a table's validator and `sameProof` for one sent twice. Count it only with that
   check's yes. Leave it out and nothing changes.

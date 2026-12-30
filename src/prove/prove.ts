@@ -1,35 +1,34 @@
 // Evidence of a fix (WAK-33). A checking agent's yes is its own word, since
-// an agent can say anything. So Wake runs the test it names itself: in two
-// checkouts no agent has been in, by a runner the machine's owner allowed
-// there, in a sandbox without network, three times on each version. Without
-// the fix it has to fail on an assertion each time, and with it pass. The
-// test is the fix's own: this shows that it tells the two versions apart,
-// and never that it is about what broke.
+// an agent can say anything. So Wake runs the one test it names itself: on
+// plain exports of both versions no agent has been in, by a runner the
+// machine's owner allowed there, in a sandbox without network, three times
+// on each. Without the fix it has to fail on an assertion each time, and
+// with it pass. The test is the fix's own: this shows that it tells the two
+// versions apart, and never that it is about what broke.
 import { realpath } from "node:fs/promises";
 import { userInfo } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { dirname, join } from "node:path";
 import { PROOF_DETAIL, PROOF_NAME, PROOF_OUTPUT, type Proof } from "../contract-prove";
 import { Shareable } from "../errors";
 import type { Exec } from "../exec";
 import { installDependencies } from "../install";
 import { messageOf } from "../log";
-import { readDenials, TOOLCHAINS } from "../read-fence";
 import { exists } from "../worktree";
-import { gitDirsOf } from "../worktree-pointers";
-import { type Change, carried, changesOf, earlier, hasFile, putInto } from "./carry";
-import { endOf, type FileRun, judge, weakened } from "./judge";
-import { isTest, type NamedTest, titleOf } from "./named-test";
+import { carried, changesOf, earlierOf, hasFile } from "./carry";
+import { endOf, type FileRun, judge } from "./judge";
+import { type NamedTest, titleOf } from "./named-test";
+import { exportTo, makeFolder, type PlaceOptions, removeFolder } from "./places";
 import {
-  checkout,
-  makeScratchFolder,
-  type PlaceOptions,
-  removeCheckout,
-  removeScratch,
-  stateOf,
-} from "./places";
-import { commandOf, type RunFile, runFileWith, runtimeOf, type Tools } from "./runners";
-import { holds, type Sandbox } from "./sandbox";
-import { scrub } from "./scrub";
+  commandOf,
+  pathOf,
+  type RunFile,
+  runFileWith,
+  runtimeOf,
+  type Tools,
+  upwards,
+} from "./runners";
+import { holds, makeScratch, runtimeReads, type Sandbox } from "./sandbox";
+import { scrub, scrubLine } from "./scrub";
 import { type ProofSetting, settingFor } from "./setting";
 import { start as realStart, type Start } from "./spawn";
 
@@ -43,11 +42,12 @@ const ANSWER_MS = 2 * 60_000;
 /** Too little to start another run in. */
 const LEAST_MS = 5_000;
 const CLEAN_UP_MS = 30_000;
-/** Test files the fix changed that are run as they were before; a fix that changes more needs a person. */
-const MOST_EARLIER = 10;
 const MOST_CARRIED = 200;
+/** Why there is none, for the answer. */
+const MOST_WHY = 300;
 
 export type ProveOptions = PlaceOptions & {
+  repo: string;
   exec: Exec;
   /** For after the run's time is over. */
   last: Exec;
@@ -74,13 +74,16 @@ const none = (why: string): { none: string } => ({ none: why });
 export const shows = (proof: Proof): boolean =>
   proof.before.result === "failed" && proof.after.result === "passed";
 
+/** The one way out of here: whatever it says, of a test or of an error, is scrubbed (scrub.ts). */
 export async function proveTest(o: ProveOptions): Promise<Proved> {
   const over: (() => Promise<void>)[] = [];
+  const folders: string[] = [];
   try {
-    return await prove(o, over);
+    return leaving(await prove(o, over, folders), folders);
   } catch (error) {
     o.say(`the proof stopped: ${messageOf(error)}`);
-    return none(error instanceof Shareable ? error.message : "Wake hit an error on this machine");
+    const why = error instanceof Shareable ? error.message : "Wake hit an error on this machine";
+    return leaving(none(why), folders);
   } finally {
     for (const clean of over.reverse()) {
       await clean().catch((error) =>
@@ -90,7 +93,30 @@ export async function proveTest(o: ProveOptions): Promise<Proved> {
   }
 }
 
-async function prove(o: ProveOptions, over: (() => Promise<void>)[]): Promise<Proved> {
+function leaving(proved: Proved, folders: readonly string[]): Proved {
+  if ("none" in proved) return none(scrubLine(proved.none, folders, MOST_WHY));
+  const { proof } = proved;
+  const side = ({ commit, result, output }: Proof["before"]): Proof["before"] => {
+    const said = scrub(output ?? "", folders, PROOF_OUTPUT);
+    return { commit, result, ...(said ? { output: said } : {}) };
+  };
+  return {
+    proof: {
+      what: proof.what,
+      name: scrubLine(proof.name, folders, PROOF_NAME),
+      detail: scrubLine(proof.detail ?? "", folders, PROOF_DETAIL),
+      earlier: proof.earlier,
+      before: side(proof.before),
+      after: side(proof.after),
+    },
+  };
+}
+
+async function prove(
+  o: ProveOptions,
+  over: (() => Promise<void>)[],
+  folders: string[],
+): Promise<Proved> {
   const { exec: run, clone, base, commit, test } = o;
   const setting = settingFor(o.settings, o.repo, test.file);
   if (!setting) return none(`no test runner is allowed for ${test.file} on this machine`);
@@ -98,108 +124,102 @@ async function prove(o: ProveOptions, over: (() => Promise<void>)[]): Promise<Pr
     return none(`${test.file} isn't a file in the fix`);
   }
   const changes = await changesOf(run, clone, base, commit);
-  const [carry, before] = [carried(changes, test), earlier(changes, test)];
-  if (carry.length > MOST_CARRIED || before.filter(isTest).length > MOST_EARLIER) {
-    return none("the fix changes more test files than Wake checks");
-  }
-  const tools = toolsOf(o.which ?? Bun.which);
-  if (!tools) return none("Bun isn't installed on this machine");
+  const carry = carried(changes, test);
+  if (carry.length > MOST_CARRIED) return none("the fix changes more test files than Wake carries");
+  const tools = await toolsOf(o.which ?? Bun.which);
+  if (!tools) return none("Bun or Codex isn't installed on this machine");
 
   const until = Date.now() + Math.min(PROOF_MS, o.left() - ANSWER_MS);
   const cleaning: Exec = (cmd, how) => o.last(cmd, { ...how, timeoutMs: CLEAN_UP_MS });
-  const scratch = await makeScratchFolder(o);
-  over.push(() => removeScratch(cleaning, o.records.desks, scratch));
-  const place = async (sha: string): Promise<string> =>
-    await checkout(run, o, sha, (cwd) => over.push(() => removeCheckout(cleaning, o, cwd)));
-  const old = await place(base);
-  const fixed = await place(commit);
-  for (const one of [old, fixed]) {
-    if (!(await ready(run, one, o.say))) return none("its dependencies couldn't be installed");
+  const folder = await makeFolder(o);
+  over.push(() => removeFolder(cleaning, o.desks, folder));
+  const [old, fixed] = [join(folder, "without"), join(folder, "with")];
+  folders.push(old, fixed, folder);
+  const { runner, folder: from } = setting;
+  for (const [root, sha] of [
+    [old, base],
+    [fixed, commit],
+  ] as const) {
+    const index = `${root}.index`;
+    await exportTo(run, {
+      clone,
+      commit: sha,
+      folder: root,
+      index,
+      ...(root === old ? { over: carry } : {}),
+    });
+    // Packages the commit brings itself aren't what its lockfile says, and could hold any runner.
+    const modules = upwards({ root, folder: from }).map((one) => join(one, "node_modules"));
+    if ((await Promise.all(modules.map(exists))).includes(true)) {
+      return none("a node_modules folder is committed there, so Wake can't install its own");
+    }
+    if (!(await ready(run, root, o.say))) return none("its dependencies couldn't be installed");
   }
 
-  const untouched = await stateOf(run, clone, fixed);
-
-  const box = await boxOf(o, [old, fixed, scratch], tools);
-  const { runner, folder } = setting;
+  const runtime = runtimeOf(runner, tools);
+  const home = await realpath(userInfo().homedir);
+  const [desk, codexHome] = [join(folder, "desk"), join(folder, "codex")];
+  await makeScratch(desk);
+  await makeScratch(codexHome);
+  const box: Sandbox = {
+    codex: tools.codex,
+    codexHome,
+    desk,
+    reads: [old, fixed, ...(await runtimeReads(runtime, home))],
+  };
   const start = o.start ?? realStart;
   const probe = {
     cwd: fixed,
-    scratch: join(scratch, "probe"),
-    secret: join(o.home, `proof-${o.newId()}.probe`),
-    runtime: runtimeOf(runner, tools),
-    path: tools.path,
+    scratch: join(folder, "probe"),
+    closed: {
+      markers: [await realpath(o.home), folder],
+      files: [join(clone, ".git", "HEAD")],
+      folders: [home, dirname(home), folder, "/Volumes"],
+    },
+    name: `proof-${o.newId()}.probe`,
+    runtime,
+    path: pathOf(runtime),
   };
-  over.push(async () => await Bun.file(probe.secret).delete());
-  if (!(await holds(start, box(scratch), probe, 60_000))) {
+  if (!(await holds(start, box, probe, 60_000))) {
     return none("this machine's sandbox didn't hold, so Wake ran nothing in it");
   }
 
-  const once = runOnce(runFileWith(start, { runner, box: box(scratch), tools }), {
-    folder,
-    scratch: join(scratch, "run"),
+  const once = runOnce(runFileWith(start, { runner, box, tools }), {
+    folder: from,
+    scratch: join(folder, "run"),
     until,
     ...(o.signal ? { signal: o.signal } : {}),
   });
-  await putInto(run, { clone, cwd: old, commit, paths: carry });
   o.say(`running ${titleOf(test)} without the fix and with it, ${ROUNDS} times each`);
   const seen = await rounds(once, { old, fixed, test });
   if ("none" in seen) return seen;
   const judged = judge(test, seen.before, seen.after);
   if ("unclear" in judged) return none(judged.unclear);
-  if ((await stateOf(run, clone, fixed)) !== untouched) {
-    return none("the fix's checkout changed while its test ran");
-  }
-  if (judged.before === "failed" && judged.after === "passed") {
-    const less = await stillHolds(once, run, { ...o, old, fixed, changes, before, setting });
-    if (less) return none(less);
-  }
-  const folders = [old, fixed, scratch];
-  const side = (sha: string, result: "passed" | "failed", output: string) => {
-    const said = scrub(output, folders, PROOF_OUTPUT);
-    return { commit: sha, result, ...(said ? { output: said } : {}) };
-  };
-  const command = `${commandOf(runner, test.file)}, ${ROUNDS} runs each`;
   return {
     proof: {
       what: "test",
-      name: titleOf(test).slice(0, PROOF_NAME),
-      detail: command.slice(0, PROOF_DETAIL),
-      before: side(base, judged.before, seen.outputs.before),
-      after: side(commit, judged.after, seen.outputs.after),
+      name: titleOf(test),
+      detail: `${commandOf(runner, test.file)}, ${ROUNDS} runs each`,
+      earlier: earlierOf(changes, test, (path) => scrubLine(path, folders, path.length)),
+      before: { commit: base, result: judged.before, output: seen.outputs.before },
+      after: { commit, result: judged.after, output: seen.outputs.after },
     },
   };
 }
 
-function toolsOf(which: (program: string) => string | null): Tools | null {
-  const bun = which("bun");
-  const path = process.env.PATH ?? "/usr/bin:/bin";
-  return bun ? { bun, node: which("node"), path } : null;
+async function toolsOf(
+  which: (program: string) => string | null,
+): Promise<(Tools & { codex: string }) | null> {
+  const [bun, codex, node] = [which("bun"), which("codex"), which("node")];
+  if (!bun || !codex) return null;
+  // As they really are, since only that much is open to a test.
+  return { bun: await realpath(bun), codex, node: node ? await realpath(node) : null };
 }
 
-/** Installs a checkout's dependencies from its lockfile (install.ts); one that has any must get them. */
+/** Installs an export's dependencies from its lockfile (install.ts); one that has any must get them. */
 async function ready(run: Exec, cwd: string, say: (line: string) => void): Promise<boolean> {
   const locked = (await exists(join(cwd, "bun.lock"))) || (await exists(join(cwd, "bun.lockb")));
   return !locked || (await installDependencies(run, cwd, say));
-}
-
-/** The sandbox around these folders: of the home, a test reads them, the clone's git folder and the toolchains. */
-async function boxOf(
-  o: ProveOptions,
-  folders: readonly string[],
-  tools: Tools,
-): Promise<(desk: string) => Sandbox> {
-  const home = await realpath(userInfo().homedir);
-  const { commonDir } = await gitDirsOf(o.clone, folders[0] ?? "");
-  const keep = [...folders, commonDir, ...TOOLCHAINS.map((one) => join(home, one))];
-  for (const program of [tools.bun, tools.node]) {
-    if (!program) continue;
-    // The program's whole install; never a folder right under the home.
-    const install = dirname(dirname(await realpath(program)));
-    if (relative(home, install).split("/").length >= 2) keep.push(install);
-  }
-  const wake = await realpath(o.home).catch(() => o.home);
-  const denied = [...(await readDenials({ home, keep })), wake];
-  return (desk) => ({ desk, denied: [...new Set(denied)] });
 }
 
 type Once = (root: string, file: string) => Promise<{ run: FileRun; output: string } | null>;
@@ -220,8 +240,6 @@ function runOnce(
   };
 }
 
-const CUT = none("there was no time left to run the test often enough");
-
 type Rounds = {
   before: FileRun[];
   after: FileRun[];
@@ -240,47 +258,14 @@ async function rounds(
       ["after", o.fixed],
     ] as const) {
       const ran = await once(root, o.test.file);
-      if (!ran) return CUT;
+      if (!ran) return none("there was no time left to run the test often enough");
       seen[side].push(ran.run);
       seen.outputs[side] = ran.output;
-      const end = endOf(ran.run, o.test, side === "after");
+      const end = endOf(ran.run, o.test);
       if ("unclear" in end) {
         return none(`${side === "before" ? "Without" : "With"} the fix, ${end.unclear}`);
       }
     }
   }
   return seen;
-}
-
-/** Why the tests as they were before the fix say otherwise, or null when they hold with it too. */
-async function stillHolds(
-  once: Once,
-  run: Exec,
-  o: ProveOptions & {
-    old: string;
-    fixed: string;
-    changes: readonly Change[];
-    before: readonly string[];
-    setting: ProofSetting;
-  },
-): Promise<string | null> {
-  const files = o.before.filter(
-    (file) =>
-      file === o.test.file || (isTest(file) && settingFor(o.settings, o.repo, file) === o.setting),
-  );
-  if (files.length === 0) return null;
-  const paths = o.before;
-  await putInto(run, { clone: o.clone, cwd: o.old, commit: o.base, paths });
-  await putInto(run, { clone: o.clone, cwd: o.fixed, commit: o.base, paths });
-  o.say(`running ${files.length} test file${files.length === 1 ? "" : "s"} as before the fix`);
-  for (const file of files) {
-    const named = file === o.test.file;
-    const was = named ? undefined : await once(o.old, file);
-    if (was === null) return CUT.none;
-    const now = await once(o.fixed, file);
-    if (!now) return CUT.none;
-    const less = weakened(file, { named, ...(was ? { before: was.run } : {}), after: now.run });
-    if (less) return less;
-  }
-  return null;
 }

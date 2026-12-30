@@ -36,6 +36,7 @@ const proofs = { [DOMAIN]: [setting] };
 const proof = (before: "passed" | "failed", after: "passed" | "failed"): Proof => ({
   what: "test",
   name: "src/save.test.ts > saves twice",
+  earlier: { files: [], more: 0 },
   before: { commit: live, result: before },
   after: { commit: fixed, result: after },
 });
@@ -59,7 +60,6 @@ async function ask({ work, sent = [], answers = [], over = {} }: Case) {
       clone,
       cwd: join(dir, "d", "candidate"),
       desk: join(dir, "d"),
-      defaultBranch: "main",
     },
     {
       config,

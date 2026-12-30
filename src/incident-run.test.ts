@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { ClaudeResult, ClaudeRun } from "./claude";
+import { type ClaudeResult, type ClaudeRun, spawnClaude } from "./claude";
 import { defaults } from "./config";
 import { exec, git } from "./exec";
 import { madeWorktrees } from "./made";
@@ -134,6 +134,31 @@ describe("a fix", () => {
       process.env.PATH = path;
     }
     expect(await there(paths.attempts)).toBe(false);
+  });
+
+  test("an agent that couldn't start after all is no attempt", async () => {
+    const path = process.env.PATH;
+    const refused = async (run: ClaudeRun): Promise<ClaudeResult> => {
+      // Processes could be listed at first, and can't by the time the agent is to start.
+      process.env.PATH = join(dir, "no-programs");
+      const how = { cwd: run.cwd, stdin: "", timeoutMs: 9_000, onLine: () => {} };
+      try {
+        await spawnClaude(["/bin/sh", "-c", "exit 0"], { ...how, leaveNothing: true });
+        return { ok: true };
+      } finally {
+        process.env.PATH = path;
+      }
+    };
+    for (let i = 0; i < 2; i += 1) {
+      await expect(start(fix("inc-4e", live), "claude", refused)).rejects.toThrow("(ps)");
+    }
+    let attempt: number | undefined;
+    const outcome = await start(fix("inc-4e", live), "claude", async (run) => {
+      attempt = run.incident?.attempt;
+      return { ok: true };
+    });
+    expect(outcome.outcome).toBe("done");
+    expect(attempt).toBe(1);
   });
 
   test("runs none of the person's filters on it, and fetches no submodule", async () => {

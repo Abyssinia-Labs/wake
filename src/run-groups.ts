@@ -8,7 +8,7 @@
 // missed (the spec's "What Wake does", a known limit).
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { messageOf, note } from "./log";
-import { type Listed, processes } from "./processes";
+import { LIST_MS, type Listed, processes } from "./processes";
 
 /** How long a run's processes have to end by themselves once asked. */
 export const GRACE_MS = 10_000;
@@ -16,6 +16,12 @@ export const GRACE_MS = 10_000;
 const LAST_MS = 2_000;
 const LOOK_MS = 100;
 const SAMPLE_MS = 3_000;
+/**
+ * How long a process counts as the one written down without a new listing,
+ * for when `ps` fails: no number is used again that soon, since every other
+ * comes first.
+ */
+const SURE_MS = 10_000;
 
 /** A program Wake started itself: while it hasn't reported its end, its number can be nobody else's. */
 export type Child = {
@@ -33,6 +39,8 @@ export type Started = {
   agent: boolean;
   /** Every process of the run's as last seen: its number, and when it began. */
   own: Map<number, string>;
+  /** When they were last known to be those, and not others with their numbers. */
+  sureAt: number;
   /** When asking is over and killing begins. */
   killAt: number;
   ending?: Promise<void>;
@@ -41,7 +49,7 @@ type Saved = { leader: number; own: [number, string][] };
 
 /** The agents and commands of this process's that are going. */
 const going = new Set<Started>();
-/** Those that didn't end when they were killed, or couldn't be told apart: the next listener looks again. */
+/** Those that didn't end when they were killed, or couldn't be told apart: they stay in the file for the next listener. */
 let stuck: Saved[] = [];
 let file: string | undefined;
 let written = "";
@@ -88,6 +96,7 @@ function follow(run: Started, rows: readonly Listed[]): number {
     }
   }
   run.own = ours;
+  run.sureAt = Date.now();
   return strangers;
 }
 
@@ -95,11 +104,13 @@ function follow(run: Started, rows: readonly Listed[]): number {
  * Writes down what every run has started: at each tick, as an agent starts
  * and as it exits. False when the processes can't be listed.
  */
-export function lookNow(): boolean {
-  if (going.size === 0) return true;
-  const rows = processes();
+export async function lookNow(): Promise<boolean> {
+  // Only those there now: a listing says nothing of one that starts after it began.
+  const runs = [...going];
+  if (runs.length === 0) return true;
+  const rows = await processes();
   if (!rows) return false;
-  for (const run of going) follow(run, rows);
+  for (const run of runs) follow(run, rows);
   save();
   return true;
 }
@@ -122,7 +133,16 @@ function taken(pid: number): boolean {
   }
 }
 
-const isThere = (run: Started): boolean => isRunning(run.child) || [...run.own.keys()].some(taken);
+/**
+ * Whether anything of the run's is there. A number nothing has any more is
+ * dropped: whoever has it next is a stranger. One that was never free since
+ * the last time is still the run's, so asking often keeps them sure.
+ */
+function isThere(run: Started): boolean {
+  for (const pid of run.own.keys()) if (!taken(pid)) run.own.delete(pid);
+  if (Date.now() - run.sureAt < SURE_MS) run.sureAt = Date.now();
+  return isRunning(run.child) || run.own.size > 0;
+}
 
 function sayLeft(strangers: number): void {
   if (strangers === 0) return;
@@ -131,31 +151,38 @@ function sayLeft(strangers: number): void {
   );
 }
 
-/** Signals what is the run's at this moment; the whole group only while its leader is. */
-function send(run: Started, name: NodeJS.Signals): void {
-  const rows = processes();
-  if (!rows) {
-    // Nothing else can be told apart now, but Wake's own child still can.
-    if (isRunning(run.child)) signal(-run.leader, name);
-    return;
+/**
+ * Signals what is the run's at this moment; the whole group only while its
+ * leader is. Waits for a listing no longer than processes.ts does, and
+ * without one goes by what is written down, while that is sure.
+ */
+async function send(run: Started, name: NodeJS.Signals): Promise<void> {
+  const rows = await processes();
+  if (rows) {
+    sayLeft(follow(run, rows));
+    // Before anything is signalled: a listener that dies here leaves the next one all of it.
+    save();
   }
-  const strangers = follow(run, rows);
-  sayLeft(strangers);
-  const whole = run.own.has(run.leader);
+  isThere(run);
+  const sure = Date.now() - run.sureAt < SURE_MS;
+  const whole = isRunning(run.child) || (sure && run.own.has(run.leader));
   if (whole) signal(-run.leader, name);
-  const group = new Set(rows.filter((row) => row.group === run.leader).map((row) => row.pid));
-  for (const pid of run.own.keys()) if (!whole || !group.has(pid)) signal(pid, name);
+  if (!sure) return;
+  const group = new Set(rows?.filter((row) => row.group === run.leader).map((row) => row.pid));
+  for (const pid of run.own.keys()) {
+    if (pid !== run.leader && !(whole && group.has(pid))) signal(pid, name);
+  }
 }
 
 async function end(run: Started): Promise<void> {
   const gone = async (until: () => number): Promise<void> => {
     while (isThere(run) && Date.now() < until()) await Bun.sleep(LOOK_MS);
   };
-  send(run, "SIGTERM");
+  await send(run, "SIGTERM");
   await gone(() => run.killAt);
   // Twice: one may have started another just before it was killed.
   for (let i = 0; i < 2 && isThere(run); i += 1) {
-    send(run, "SIGKILL");
+    await send(run, "SIGKILL");
     const last = Date.now() + LAST_MS / 2;
     await gone(() => last);
   }
@@ -181,15 +208,9 @@ export function endRun(run: Started, graceMs: number = GRACE_MS): Promise<void> 
   return run.ending;
 }
 
-/** Counts `child`, started `detached`, as going until it is ended or forgotten. */
-export function goingOn(child: Child, agent: boolean): Started {
-  const run: Started = {
-    leader: child.pid,
-    child,
-    agent,
-    own: new Map(),
-    killAt: Number.POSITIVE_INFINITY,
-  };
+function begin(leader: number, agent: boolean, own: Started["own"], child?: Child): Started {
+  const killAt = Number.POSITIVE_INFINITY;
+  const run: Started = { leader, agent, own, sureAt: 0, killAt, ...(child ? { child } : {}) };
   going.add(run);
   if (!timer) {
     timer = setInterval(lookNow, SAMPLE_MS);
@@ -198,9 +219,14 @@ export function goingOn(child: Child, agent: boolean): Started {
   return run;
 }
 
+/** Counts `child`, started `detached`, as going until it is ended or forgotten. */
+export const goingOn = (child: Child, agent: boolean): Started =>
+  begin(child.pid, agent, new Map(), child);
+
 /** Ends every run that is going, one that starts meanwhile too: the listener stops, and its runs with it. */
 export async function endAll(graceMs: number): Promise<void> {
-  const last = Date.now() + graceMs + LAST_MS;
+  // Each of the two times it kills may wait for a listing.
+  const last = Date.now() + graceMs + LAST_MS + 2 * LIST_MS;
   while (going.size > 0 && Date.now() < last) {
     await Promise.all([...going].map((run) => endRun(run, graceMs)));
     await Bun.sleep(LOOK_MS);
@@ -231,26 +257,20 @@ function readSaved(path: string): Saved[] {
 export async function endLeftovers(path: string): Promise<number> {
   file = path;
   written = "";
+  stuck = [];
   const saved = readSaved(path);
-  // On the file until each is dealt with, should this one die too.
-  stuck = [...saved];
   if (saved.length === 0) return 0;
-  const rows = processes();
+  const rows = await processes();
   if (!rows) {
+    stuck = saved;
     note("Runs an earlier listener left can't be told apart, so Wake leaves them alone.");
     return 0;
   }
-  const left: Started[] = [];
-  let strangers = 0;
-  for (const { leader, own } of saved) {
-    const killAt = Number.POSITIVE_INFINITY;
-    const run: Started = { leader, agent: true, own: new Map(own), killAt };
-    strangers += follow(run, rows);
-    if (run.own.size > 0) left.push(run);
-  }
-  sayLeft(strangers);
-  await Promise.all(left.map((run) => endRun(run)));
-  stuck = stuck.filter((one) => !saved.includes(one));
+  // Each stays in the file until all of it is gone, or is others' by now.
+  const runs = saved.map(({ leader, own }) => begin(leader, true, new Map(own)));
+  sayLeft(runs.reduce((sum, run) => sum + follow(run, rows), 0));
+  const left = runs.filter((run) => run.own.size > 0);
   save();
+  await Promise.all(runs.map((run) => (left.includes(run) ? endRun(run) : forget(run))));
   return left.length;
 }

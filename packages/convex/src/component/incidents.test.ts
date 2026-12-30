@@ -4,6 +4,7 @@
 // answer it.
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { answerCases } from "../../../answer-cases.js";
 import { api } from "./_generated/api.js";
 import { hashSecret, newPairCode, newPlaceKey } from "./keys.js";
 import schema from "./schema.js";
@@ -150,28 +151,7 @@ test("past its hour it isn't claimed, though nothing has ended it yet", async ()
 
 test("a check is done only with a yes or a no for its own commit", async () => {
   const { t, key } = await ready();
-  for (const [reason, state] of [
-    [`yes ${FIX} evidence=none: The test is "saves".`, "done"],
-    [`no ${FIX} evidence=none: it breaks login`, "done"],
-    [`yes ${BASE} evidence=none: fine`, "failed"],
-    [`unsure ${FIX} evidence=none: no idea`, "failed"],
-    [`It said: yes ${FIX} evidence=none: fine`, "failed"],
-    // It says what it rests on, and nothing else is known yet.
-    [`yes ${FIX}: fine`, "failed"],
-    [`yes ${FIX} evidence=proved: fine`, "failed"],
-    // One line, with a reason in it, and all of it an answer.
-    [`yes ${FIX} evidence=none: fine\nno ${FIX} evidence=none: broken`, "failed"],
-    [`yes ${FIX} evidence=none: fine\u2028no`, "failed"],
-    [`yes ${FIX} evidence=none: `, "failed"],
-    [`yes ${FIX} evidence=none:   `, "failed"],
-    [`yes ${FIX} evidence=none: \u200b`, "failed"],
-    // Matched as it was sent, with nothing taken out of it first.
-    [`\u200byes ${FIX} evidence=none: fine`, "failed"],
-    [`yes ${FIX} evi\u200bdence=none: fine`, "failed"],
-    [`yes ${FIX} evidence=none: fi\u200bne`, "failed"],
-    [` yes ${FIX} evidence=none: fine`, "failed"],
-    [undefined, "failed"],
-  ] as const) {
+  for (const [reason, state] of answerCases(FIX, BASE)) {
     const subject = `check-${reason}`;
     const id = await t.mutation(api.summonses.summon, check({ subject }));
     await t.mutation(api.wire.claimIncident, { key, id });
@@ -179,10 +159,10 @@ test("a check is done only with a yes or a no for its own commit", async () => {
       key,
       id,
       outcome: "done",
-      ...(reason ? { reason } : {}),
+      ...(reason === undefined ? {} : { reason }),
     });
     const [row] = await t.query(api.summonses.forSubject, { subject });
-    expect(row?.state).toBe(state);
+    expect([reason, row?.state]).toEqual([reason, state]);
     if (state === "failed") expect(row?.reason).not.toMatch(/^yes/);
   }
 });

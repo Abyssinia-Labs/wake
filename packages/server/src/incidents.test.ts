@@ -2,6 +2,7 @@
 // them is ever shown one or handed one, nothing else hides them, and only a
 // check's own run can answer it.
 import { describe, expect, test } from "bun:test";
+import { answerCases } from "../../answer-cases";
 import { wakeHandler } from "./handler";
 import { announce, ask, pairedKey, STORES, testWake } from "./test-db";
 
@@ -157,34 +158,26 @@ for (const kind of STORES) {
 
     test("a check is done only with a yes or a no for its own commit", async () => {
       const { wake, key } = await ready();
-      for (const [reason, state] of [
-        [`yes ${FIX} evidence=none: The test is "saves".`, "done"],
-        [`no ${FIX} evidence=none: it breaks login`, "done"],
-        [`yes ${BASE} evidence=none: fine`, "failed"],
-        [`unsure ${FIX} evidence=none: no idea`, "failed"],
-        [`It said: yes ${FIX} evidence=none: fine`, "failed"],
-        // It says what it rests on, and nothing else is known yet.
-        [`yes ${FIX}: fine`, "failed"],
-        [`yes ${FIX} evidence=proved: fine`, "failed"],
-        // One line, with a reason in it, and all of it an answer.
-        [`yes ${FIX} evidence=none: fine\nno ${FIX} evidence=none: broken`, "failed"],
-        [`yes ${FIX} evidence=none: fine\u2028no`, "failed"],
-        [`yes ${FIX} evidence=none: `, "failed"],
-        [`yes ${FIX} evidence=none:   `, "failed"],
-        [`yes ${FIX} evidence=none: \u200b`, "failed"],
-        // Matched as it was sent, with nothing taken out of it first.
-        [`\u200byes ${FIX} evidence=none: fine`, "failed"],
-        [`yes ${FIX} evi\u200bdence=none: fine`, "failed"],
-        [`yes ${FIX} evidence=none: fi\u200bne`, "failed"],
-        [` yes ${FIX} evidence=none: fine`, "failed"],
-        [undefined, "failed"],
-      ] as const) {
+      const handle = wakeHandler(wake);
+      for (const [reason, state] of answerCases(FIX, BASE)) {
         const subject = `check-${reason}`;
         const id = await wake.summon(check({ subject }));
         await wake.claim(key, id, YES);
-        await wake.finish(key, id, "done", reason);
+        // Over HTTP, as Wake sends it: what the route takes off, nothing after it can see.
+        const sent = await handle(
+          new Request("https://app.example/wake/v1/finish", {
+            method: "POST",
+            headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+            body: JSON.stringify({
+              id,
+              outcome: "done",
+              ...(reason === undefined ? {} : { reason }),
+            }),
+          }),
+        );
+        expect(sent?.status).toBe(204);
         const [row] = await wake.forSubject(subject);
-        expect(row?.state).toBe(state);
+        expect([reason, row?.state]).toEqual([reason, state]);
         if (state === "failed") expect(row?.reason).not.toMatch(/^yes/);
       }
     });

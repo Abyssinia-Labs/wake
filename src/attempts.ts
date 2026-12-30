@@ -33,6 +33,15 @@ export function takeAttempt(file: string, key: string, most: number, now: number
   return attempt;
 }
 
+/** Takes back the last attempt counted for `key`: no agent started after all. */
+export function giveAttemptBack(file: string, key: string): void {
+  try {
+    changeCounts(file, (counts) => ({ ...counts, [key]: (counts[key] ?? []).slice(0, -1) }));
+  } catch {
+    // It stays counted: the safe way to be wrong.
+  }
+}
+
 /** How many runs `key` has had, for refusing one before anything is made for it. */
 export function attemptsMade(file: string, key: string): number {
   try {

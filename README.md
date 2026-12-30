@@ -334,9 +334,10 @@ and starting time. At its time limit, at `wakectl stop` and when the listener
 stops, Wake asks them all to end and then kills what is left; what a crashed
 listener left going is ended when Wake starts again. Wake never signals a
 process it hasn't written down, so one that starts and loses its parent
-between two looks goes on. Without `ps`, Wake ends only the agent and its
-group, and starts no incident's run. A run in herdr is on your screen, and
-stays there.
+between two looks goes on. When `ps` fails or takes over two seconds, Wake
+goes by what it wrote down in the last ten. Without `ps` at all, it ends
+only the agent and its group, and starts no incident's run. A run in herdr
+is on your screen, and stays there.
 
 **What an app can claim.** An app names itself when it pairs, and a run
 may use the MCP server of that name. So Wake pairs one domain per name,

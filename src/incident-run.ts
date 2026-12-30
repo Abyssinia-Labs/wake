@@ -83,13 +83,17 @@ export async function inOneStretch(
 }
 
 /** Why an incident's run may not begin, before anything is made for it. */
-export function refusedAtOnce(summons: Summons, app: PairedApp, o: RunOptions): string | null {
+export async function refusedAtOnce(
+  summons: Summons,
+  app: PairedApp,
+  o: RunOptions,
+): Promise<string | null> {
   const refusal = incidentRefusal(o.config, app, summons);
   if (refusal || !incidentRole(summons)) return refusal;
   if (attemptsMade(o.paths.attempts, attemptKey(app, summons)) >= MOST_ATTEMPTS) {
     return outOfAttempts(summons);
   }
-  return processes() ? null : NO_LIST;
+  return (await processes()) ? null : NO_LIST;
 }
 
 /** Why a run may not start its agent after all: a stop, and for an incident the time, or consent taken back while it got ready. */

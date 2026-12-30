@@ -1,7 +1,7 @@
 // One summons, from a won claim to an outcome: find the clone, prepare the
 // worktree (or a room, when there is no repository), start Claude Code.
 import { join } from "node:path";
-import { takeAttempt } from "./attempts";
+import { giveAttemptBack, takeAttempt } from "./attempts";
 import { type ClaudeResult, type ClaudeRun, runClaude } from "./claude";
 import { codexSettingsIn } from "./codex-trust";
 import { type Config, type PairedApp, type Paths, paths, type RunMode, writeJson } from "./config";
@@ -28,6 +28,7 @@ import {
 import { attemptKey, incidentRole, MOST_ATTEMPTS, minutesFor, outOfAttempts } from "./incidents";
 import { describeModel } from "./models";
 import { soon } from "./proc-end";
+import { CannotList } from "./processes";
 import { type Guard, type Guarded, pushAfterRun, realGuard } from "./run-guard";
 import { runName, runTitle } from "./run-name";
 import { type RunPlace, settlePlace } from "./run-place";
@@ -154,7 +155,7 @@ async function runOne(summons: Summons, run: Run, app: PairedApp, o: RunOptions)
   const failed = (reason: string): Outcome => ({ id: summons.id, outcome: "failed", reason });
   // Stopped while it waited its turn on the branch: nothing starts.
   if (o.signal?.aborted) return failed(STOPPED);
-  const refusal = refusedAtOnce(summons, app, o);
+  const refusal = await refusedAtOnce(summons, app, o);
   if (refusal) return failed(refusal);
   const tool = toolOf(app) ?? "claude";
   // Before anything is made: a signed-out tool would fail in a second, unexplained.
@@ -311,6 +312,11 @@ async function runAt(
       },
       { mode: herdr ? "herdr" : "headless", ref: summons.target.ref, tool },
     );
+  } catch (error) {
+    if (attempt !== null && error instanceof CannotList) {
+      giveAttemptBack(o.paths.attempts, attemptKey(app, summons));
+    }
+    throw error;
   } finally {
     clearInterval(beat);
   }

@@ -141,8 +141,15 @@ async function placeRoute(
   }
   if (route === "finish") {
     const outcome = body.outcome === "done" || body.outcome === "failed" ? body.outcome : null;
-    const reason = body.reason === undefined ? undefined : text(body.reason, 2000);
-    if (!id || !outcome || reason === null) return invalidBody("{ id, outcome, reason? }");
+    // As it was sent: a check's answer is matched whole, its ends too (incidents.ts).
+    const reason = body.reason;
+    if (
+      !id ||
+      !outcome ||
+      (reason !== undefined && (typeof reason !== "string" || reason.length > 2000))
+    ) {
+      return invalidBody("{ id, outcome, reason? }");
+    }
     await wake.finish(key, id, outcome, reason);
     return noContent();
   }

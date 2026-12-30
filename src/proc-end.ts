@@ -2,8 +2,7 @@
 // it started (run-groups.ts): asked first, so it can put things in order,
 // then killed. And never waited for longer than that: a child that keeps its
 // output open would otherwise hold the run, and its slot, for good.
-import { Shareable } from "./errors";
-import { NO_LIST } from "./processes";
+import { CannotList } from "./processes";
 import { type Child, endRun, forget, GRACE_MS, goingOn, lookNow } from "./run-groups";
 
 /** How long the output of a killed one may still take. */
@@ -44,6 +43,8 @@ export async function finishWithin<T>(
   },
 ): Promise<{ value: T | null; timedOut: boolean }> {
   const run = goingOn(proc, o.agent ?? false);
+  // Heard below, but not before the first look is over.
+  finished.catch(() => undefined);
   let timedOut = false;
   let leave: () => void = () => {};
   const left = new Promise<null>((resolve) => {
@@ -67,9 +68,9 @@ export async function finishWithin<T>(
     if (o.signal?.aborted) end();
     if (o.agent) {
       const seen = lookNow();
-      if (!seen && o.leaveNothing) throw new Shareable(NO_LIST);
       // Its children are nobody's once it is gone: those it had are written down by then.
       proc.exited.then(lookNow, () => undefined);
+      if (o.leaveNothing && !(await seen) && !ending) throw new CannotList();
     }
     const value = await Promise.race([finished, left]);
     if (o.leaveNothing) end();

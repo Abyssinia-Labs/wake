@@ -711,7 +711,9 @@ agent starts. Then:
   stop, when the agent ends, and after a crash when Wake starts again. It
   never signals a process it hasn't written down, whatever its number or
   group. A known limit: a process that starts and loses its parent between
-  two looks isn't seen, and goes on. Where the processes can't be listed
+  two looks isn't seen, and goes on. A look takes two seconds at most; when
+  one fails, Wake goes by what it last wrote down, if that is under ten
+  seconds old, since no number is used again that soon. Where the processes can't be listed
   (no `ps`), an incident's run doesn't start.
 - One listener runs for each of a machine's Wakes. When it stops, its runs
   end with it.

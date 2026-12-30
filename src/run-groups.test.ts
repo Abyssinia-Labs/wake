@@ -6,6 +6,7 @@ import { chmod, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Spawn, spawnClaude } from "./claude";
+import { processes } from "./processes";
 import { endLeftovers } from "./run-groups";
 import { alive, pidIn } from "./test-processes";
 
@@ -43,11 +44,16 @@ async function until(is: () => Promise<boolean>): Promise<void> {
 }
 /** Lets the agent of `detached` go once Wake has written its child down. */
 async function exitOnceSeen(to: string, child: number): Promise<string> {
-  await until(async () => (await Bun.file(file).text()).includes(`[${child},`));
-  const saved = await Bun.file(file).text();
+  await until(async () => (await saved()).includes(`[${child},`));
+  const then = await saved();
   await Bun.write(`${to}.go`, "");
-  return saved;
+  return then;
 }
+/** What the recovery file has, or nothing before its first line is written. */
+const saved = (): Promise<string> =>
+  Bun.file(file)
+    .text()
+    .catch(() => "");
 const kept = (): Promise<unknown> => Bun.file(file).json();
 async function without<T>(what: () => Promise<T>): Promise<T> {
   process.env.PATH = join(dir, "nothing-here");
@@ -104,6 +110,7 @@ test("after a crash, a group that has the agent's number by now is nobody's to e
   const to = join(dir, "agent");
   const run = agent(`echo $$ > ${to}; exec /bin/sleep 60`);
   const leader = await pidIn(to);
+  await until(async () => (await saved()).includes(`[${leader},`));
   const crashed = await Bun.file(file).text();
   // `ps` tells when a process began to the second.
   await Bun.sleep(1_100);
@@ -163,11 +170,11 @@ test("without ps, a run still ends in time, an incident's doesn't start, and a l
     expect(await endLeftovers(file)).toBe(0);
   });
   // What can't be told apart now is kept for a listener that can.
-  const saved = [{ leader: 2, own: [[2, "Thu Jan  1 00:00:00 1970"]] }];
-  await Bun.write(file, JSON.stringify(saved));
+  const theirs = [{ leader: 2, own: [[2, "Thu Jan  1 00:00:00 1970"]] }];
+  await Bun.write(file, JSON.stringify(theirs));
   await without(async () => expect(await endLeftovers(file)).toBe(0));
   await agent("exit 0");
-  expect(await kept()).toEqual(saved);
+  expect(await kept()).toEqual(theirs);
 }, 20_000);
 
 test("an incident's agent whose processes can't be listed once it is there is ended again", async () => {
@@ -186,22 +193,85 @@ test("an incident's agent whose processes can't be listed once it is there is en
   expect(mine).toEqual([]);
 }, 20_000);
 
+// The fourth PR 81 review.
+test("what a recovery finds is on the file before anything is signalled", async () => {
+  const to = join(dir, "found");
+  const snap = join(dir, "at-the-signal.json");
+  // Asked to end, it keeps the file as it is then: all that a recovery cut off here leaves the next one.
+  const script = `trap '/bin/cp ${file} ${snap}; exit 0' TERM; /bin/sleep 60 >/dev/null 2>&1 & echo $! > ${to}; wait`;
+  const first = Bun.spawn(["/bin/sh", "-c", script], { detached: true, stdout: "ignore" });
+  const child = await pidIn(to);
+  started.push(first.pid, child);
+  const lstart = Bun.spawnSync(["ps", "-o", "lstart=", "-p", String(first.pid)], {
+    env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
+  });
+  const own = [[first.pid, lstart.stdout.toString().trim()]];
+  await Bun.write(file, JSON.stringify([{ leader: first.pid, own }]));
+  expect(await endLeftovers(file)).toBe(1);
+  expect(alive(child)).toBe(false);
+  expect(await Bun.file(snap).text()).toContain(`[${child},`);
+  expect(await kept()).toEqual([]);
+}, 20_000);
+
+test("a ps that hangs and won't be asked to end holds up neither the listener nor an ending", async () => {
+  const hangs = join(dir, "hangs");
+  await fakePs(`[ -e ${hangs} ] && { trap '' TERM; /bin/sleep 9; }`);
+  let gap = 0;
+  let last = Date.now();
+  const beat = setInterval(() => {
+    gap = Math.max(gap, Date.now() - last);
+    last = Date.now();
+  }, 50);
+  try {
+    const to = join(dir, "hung-child");
+    const stop = new AbortController();
+    const recorded = agent(detached(to, "inherit"), { signal: stop.signal });
+    const child = await pidIn(to);
+    started.push(child);
+    await until(async () => (await saved()).includes(`[${child},`));
+    await Bun.write(hangs, "");
+    const began = Date.now();
+    stop.abort();
+    const short = agent("exec /bin/sleep 60", { timeoutMs: 300 });
+    expect((await short).timedOut).toBe(true);
+    await recorded;
+    // What was written down is ended without a new listing.
+    expect(alive(child)).toBe(false);
+    expect(Date.now() - began).toBeLessThan(5_000);
+    expect(gap).toBeLessThan(1_500);
+  } finally {
+    clearInterval(beat);
+    process.env.PATH = path;
+  }
+  // The one that hung is out of the next test's way.
+  while (!(await processes())) await Bun.sleep(100);
+}, 30_000);
+
 test("one look serves all runs, and none is taken when nothing runs", async () => {
   const looks = join(dir, "looks");
   const count = async (): Promise<number> => (await Bun.file(looks).text()).length / 2;
-  await fakePs(`echo x >> ${looks}`);
+  const lock = join(dir, "looking");
+  const twice = join(dir, "two-at-once");
+  await fakePs(
+    `echo x >> ${looks}; /bin/mkdir ${lock} || echo x >> ${twice}; /bin/sleep 0.2; /bin/rmdir ${lock}`,
+  );
   try {
     const stop = new AbortController();
     const runs = [1, 2, 3, 4].map(() => agent("exec /bin/sleep 60", { signal: stop.signal }));
-    // Once as each starts.
-    expect(await count()).toBe(4);
-    await until(async () => (await count()) > 4);
-    expect(await count()).toBe(5);
+    // As they start: one, and one more for those it was too early for.
+    await until(async () => (await Bun.file(looks).exists()) && (await count()) > 1);
+    const began = await count();
+    expect(began).toBe(2);
+    await until(async () => (await count()) > began);
+    expect(await count()).toBe(began + 1);
     stop.abort();
     await Promise.all(runs);
+    // The looks at their exits are over once one asked for now is.
+    await processes();
     const after = await count();
     await Bun.sleep(3_500);
     expect(await count()).toBe(after);
+    expect(await Bun.file(twice).exists()).toBe(false);
   } finally {
     process.env.PATH = path;
   }

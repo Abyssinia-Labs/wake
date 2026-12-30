@@ -9,13 +9,16 @@ import type { PairedApp } from "./config";
 import {
   asClaim,
   asSummonses,
+  claimIncidentRef,
   claimRef,
   finishRef,
+  incidentsRef,
   type Outcome,
   pendingRef,
   type RunReport,
   type Summons,
   startedRef,
+  takesIncidentsRef,
   UNPAIRED,
   waitingRef,
 } from "./contract";
@@ -42,17 +45,21 @@ export function isUnpairedError(error: unknown): boolean {
   return error instanceof Error && error.message.includes(UNPAIRED);
 }
 
+/** What Wake uses of Convex's client. */
+export type AppClient = Pick<ConvexClient, "mutation" | "onUpdate" | "connectionState" | "close">;
+
 /** `id` is the pairing's key in the config: the domain, or the domain and its agent. */
 export function connectPlace(
   app: PairedApp,
   key: string,
   events: PlaceEvents,
   id: string = app.domain,
+  clientFor: (url: string) => AppClient = (url) => new ConvexClient(url),
 ): LivePlace {
   // The transport the app named at pairing (the spec's Discovery).
   if (app.transport === "http") return connectHttpPlace(app, key, events, id);
   if (!app.convexUrl) throw new Error(`${app.domain} has no Convex deployment; pair again.`);
-  const client = new ConvexClient(app.convexUrl);
+  const client = clientFor(app.convexUrl);
   let unpaired = false;
 
   const refused = (error: unknown): boolean => {
@@ -64,11 +71,16 @@ export function connectPlace(
     return true;
   };
 
+  /** The two lists, each as its subscription last had it. */
+  let ordinary: Summons[] = [];
+  let incidents: Summons[] = [];
+
   const place: Place = {
     domain: id,
     claim: async (id) => {
+      const ref = incidents.some((one) => one.id === id) ? claimIncidentRef : claimRef;
       try {
-        return asClaim(await client.mutation(claimRef, { key, id }));
+        return asClaim(await client.mutation(ref, { key, id }));
       } catch (error) {
         // A key that stopped working loses every race from here on.
         if (refused(error)) return { claimed: false };
@@ -106,23 +118,55 @@ export function connectPlace(
     },
   };
 
+  /** The summonses in one list, those Wake can't read said and left out. */
+  const read = (value: unknown): Summons[] | null => {
+    try {
+      const { summonses, rejected } = asSummonses(value);
+      if (rejected > 0) {
+        events.note(`${app.domain} listed ${rejected} summons Wake cannot read; update Wake?`);
+      }
+      return summonses;
+    } catch (error) {
+      events.note(messageOf(error));
+      return null;
+    }
+  };
+
   client.onUpdate(
     pendingRef,
     { key },
     (value) => {
-      try {
-        const { summonses, rejected } = asSummonses(value);
-        if (rejected > 0) {
-          events.note(`${app.domain} listed ${rejected} summons Wake cannot read; update Wake?`);
-        }
-        events.onList(place, summonses);
-      } catch (error) {
-        events.note(messageOf(error));
-      }
+      const listed = read(value);
+      if (!listed) return;
+      ordinary = listed;
+      events.onList(place, [...incidents, ...ordinary]);
     },
     (error) => {
       if (!refused(error)) events.note(`${app.domain}: ${messageOf(error)}`);
     },
+  );
+
+  // Incidents apart (the spec's "Incidents"). An app without them lacks the
+  // three functions, and its subscription fails with nothing to say. The
+  // first answer shows it has them, and is when it is told this Wake takes them.
+  let told = false;
+  client.onUpdate(
+    incidentsRef,
+    { key },
+    (value) => {
+      if (!told) {
+        told = true;
+        client.mutation(takesIncidentsRef, { key }).catch((error) => {
+          told = false;
+          refused(error);
+        });
+      }
+      const listed = read(value);
+      if (!listed) return;
+      incidents = listed;
+      events.onList(place, [...incidents, ...ordinary]);
+    },
+    (error) => void refused(error),
   );
 
   return {

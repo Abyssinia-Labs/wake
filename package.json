@@ -27,6 +27,7 @@
   "files": [
     "src",
     "!src/**/*.test.ts",
+    "!src/test-*.ts",
     "!src/changelog-check.ts",
     "CHANGELOG.md",
     "LICENSE",

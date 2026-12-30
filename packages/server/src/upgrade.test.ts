@@ -5,11 +5,33 @@
 // failing, and why the upgrade comes before the new release.)
 import { describe, expect, test } from "bun:test";
 import { WAKE_TABLES_SQL } from "./drizzle";
-import { WAKE_SQLITE_0_6_UPGRADE, WAKE_SQLITE_DEVICES_UPGRADE } from "./sqlite";
-import { ask, databaseOf, pairedKey, STORES, type StoreKind, testWake, watchKey } from "./test-db";
+import {
+  WAKE_SQLITE_0_6_UPGRADE,
+  WAKE_SQLITE_0_7_UPGRADE,
+  WAKE_SQLITE_DEVICES_UPGRADE,
+} from "./sqlite";
+import {
+  announce,
+  ask,
+  databaseOf,
+  pairedKey,
+  STORES,
+  type StoreKind,
+  testWake,
+  watchKey,
+} from "./test-db";
+
+/** What takes these tables back to wake-server 0.6's: SQLite drops no column an index names. */
+const BACK_TO_0_6 = [
+  "DROP INDEX wake_summonses_agent_kind_idx",
+  "DROP INDEX wake_summonses_kind_idx",
+  "ALTER TABLE wake_summonses DROP COLUMN incident",
+  "ALTER TABLE wake_places DROP COLUMN incidents_at",
+];
 
 /** What takes these tables back to wake-server 0.4's. */
 const BACK = [
+  ...BACK_TO_0_6,
   "ALTER TABLE wake_places DROP COLUMN last_claim_at",
   "ALTER TABLE wake_summonses DROP COLUMN asker_name",
   // 0.6 indexes it; SQLite drops no column an index names.
@@ -46,8 +68,29 @@ const UPGRADE_0_6: Record<StoreKind, readonly string[]> = {
   sqlite: WAKE_SQLITE_0_6_UPGRADE,
 };
 
+const UPGRADE_0_7: Record<StoreKind, readonly string[]> = {
+  postgres: [WAKE_TABLES_SQL],
+  sqlite: WAKE_SQLITE_0_7_UPGRADE,
+};
+
 for (const kind of STORES) {
   describe(kind, () => {
+    test("0.6's tables, rows and all, take incidents after the upgrade", async () => {
+      const db = await databaseOf(kind);
+      const { wake } = await testWake(kind, {}, db.store);
+      const place = await pairedKey(wake);
+      await wake.summon(ask());
+      for (const sql of BACK_TO_0_6) await db.run(sql);
+      await expect(wake.summon(ask({ subject: "ticket-2" }))).rejects.toThrow();
+      for (const sql of UPGRADE_0_7[kind]) await db.run(sql);
+      await announce(wake, place);
+      const commit = "a".repeat(40);
+      await wake.summon(ask({ subject: "ticket-2", kind: "incident", commit }));
+      const listed = await wake.pending(place, { incidents: true });
+      expect(listed.map((one) => one.commit)).toEqual([commit, undefined]);
+      expect(listed[1]).not.toHaveProperty("commit");
+    });
+
     test("tables of an earlier release, rows and all, take devices after the upgrade", async () => {
       const db = await databaseOf(kind);
       const { wake } = await testWake(kind, {}, db.store);

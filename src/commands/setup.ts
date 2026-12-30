@@ -6,12 +6,13 @@ import { join } from "node:path";
 import { readAsked } from "../asked";
 import {
   type Config,
+  changeConfig,
   loadConfig,
   PERMISSION_MODES,
   type PermissionMode,
   paths,
-  saveConfig,
 } from "../config";
+import { AGENT_TOOLS } from "../contract";
 import { type Check, type Level, machineChecks, type Probe, wakeChecks } from "../doctor";
 import type { Exec } from "../exec";
 import { choose, chooseMany, confirm, type Io, type Option, text } from "../prompt";
@@ -191,6 +192,23 @@ async function chooseRepos(
   }
 }
 
+/** What `now` gets from the answers about runs: only those that aren't what setup showed. */
+function revised(now: Config, shown: Config, chosen: Config): Partial<Config> {
+  const models = { ...now.models };
+  for (const tool of AGENT_TOOLS) {
+    if (Bun.deepEquals(chosen.models[tool], shown.models[tool])) continue;
+    if (chosen.models[tool]) models[tool] = chosen.models[tool];
+    else delete models[tool];
+  }
+  return {
+    models,
+    ...(chosen.run === shown.run ? {} : { run: chosen.run }),
+    ...(chosen.permissionMode === shown.permissionMode
+      ? {}
+      : { permissionMode: chosen.permissionMode }),
+  };
+}
+
 async function howRunsWork(d: SetupDeps, config: Config, herdr: boolean): Promise<Config> {
   let next = config;
   if (herdr) {
@@ -218,6 +236,13 @@ async function howRunsWork(d: SetupDeps, config: Config, herdr: boolean): Promis
   return { ...next, permissionMode };
 }
 
+/** `now` with what the person ticked added and what they unticked taken out, and nothing else changed. */
+export function answered(now: string[], shown: string[], chosen: string[]): string[] {
+  const kept = now.filter((one) => chosen.includes(one) || !shown.includes(one));
+  const added = chosen.filter((one) => !shown.includes(one) && !now.includes(one));
+  return [...kept, ...added];
+}
+
 export async function setupFlow(d: SetupDeps): Promise<void> {
   d.io.say(
     `${bold("Wake setup")} ${dim("· every answer can be changed later, here or with its own command")}\n`,
@@ -231,15 +256,28 @@ export async function setupFlow(d: SetupDeps): Promise<void> {
     return;
   }
   d.io.say("");
-  await saveConfig(await folders(d, await loadConfig(), probe));
+  const was = await loadConfig();
+  const { roots } = await folders(d, was, probe);
+  changeConfig((now) => ({ ...now, roots: answered(now.roots, was.roots, roots) }));
   d.io.say("");
   await pairing(d);
   d.io.say("");
-  let config = await repositories(d, await loadConfig());
+  // Its answers go into the config as it is once they are given: it may have
+  // changed in another terminal while setup was asking.
+  const before = await loadConfig();
+  const { repos } = await repositories(d, before);
+  const config = changeConfig((now) => {
+    const next = { ...now.repos };
+    for (const domain of new Set([...Object.keys(before.repos), ...Object.keys(repos)])) {
+      const list = answered(next[domain] ?? [], before.repos[domain] ?? [], repos[domain] ?? []);
+      if (list.length > 0) next[domain] = list;
+      else delete next[domain];
+    }
+    return { ...now, repos: next };
+  });
   const herdr = machine.some((check) => check.what === "herdr");
-  config = await howRunsWork(d, config, herdr);
-  config = await askModels(d.io, d.run, config, d.home);
-  await saveConfig(config);
+  const chosen = await askModels(d.io, d.run, await howRunsWork(d, config, herdr), d.home);
+  changeConfig((now) => ({ ...now, ...revised(now, config, chosen) }));
   d.io.say("");
   // An app that runs the listener reads these answers as Wake's own would.
   if (!probe.exists(probe.plist) && !probe.appAgent) {

@@ -7,8 +7,13 @@ import type { AgentTool } from "./contract";
 import { claudeSettings } from "./fence";
 import { MESSAGE_FILE } from "./finish/message";
 import type { Waiting } from "./herdr-waiting";
-import { runEnv } from "./launchers";
+import { type CheckAsked, checkRules, fixRules, type IncidentFix } from "./incident-rules";
+import { runEnv, runGit } from "./launchers";
 import { modelArgs, type ToolModel } from "./models";
+import { finishWithin } from "./proc-end";
+import { CannotList, processes } from "./processes";
+import { isClosed } from "./run-groups";
+import type { CheckServers } from "./runners/codex-check";
 import { TOOL_NAMES } from "./tools";
 
 export type ClaudeRun = {
@@ -33,6 +38,10 @@ export type ClaudeRun = {
   /** The run's own branch, the one it may push (fence.ts). */
   branch?: string;
   extraAllowedTools: string[];
+  /** The run fixes an incident: where its branch starts and which attempt it is (incidents.ts). */
+  incident?: IncidentFix;
+  /** The run checks a commit and changes nothing: which tools it has, and the file with its answer's shape (codex-check.ts). */
+  check?: CheckAsked & CheckServers & { schema: string };
   timeoutMs: number;
   /** What `/resume` shows for it, so the person finds it by ticket and run name. */
   name?: string;
@@ -62,16 +71,29 @@ export type ClaudeRun = {
   onWaiting?: (waiting: Waiting | null) => void;
 };
 
-export type ClaudeResult = { ok: boolean; reason?: string };
+export type ClaudeResult = {
+  ok: boolean;
+  reason?: string;
+  /** The last thing the agent said, which is a check's answer (verdict.ts). */
+  said?: string;
+};
 
 export function rules(
   o: Pick<
     ClaudeRun,
-    "sessionId" | "defaultBranch" | "tool" | "acknowledged" | "runName" | "model"
+    | "sessionId"
+    | "defaultBranch"
+    | "tool"
+    | "acknowledged"
+    | "runName"
+    | "model"
+    | "incident"
+    | "check"
   > & {
     live?: boolean;
   },
 ): string {
+  if (o.check) return checkRules(o, o.check);
   // Codex and Cursor pick their own session ids, which the agent cannot see;
   // Wake logs them, and `wakectl status` shows how to resume.
   const knowsId = (o.tool ?? "claude") === "claude";
@@ -129,6 +151,7 @@ export function rules(
     );
   }
   if (o.defaultBranch) lines.push("Never set a status that a pull request moves by itself.");
+  if (o.incident && o.defaultBranch) lines.push(...fixRules(o.incident, o.defaultBranch));
   lines.push("If you cannot finish, say why where you were asked, and stop.");
   return lines.join("\n");
 }
@@ -179,6 +202,8 @@ export type Spawn = (
     signal?: AbortSignal;
     /** The tool's environment; the listener's when absent. */
     env?: NodeJS.ProcessEnv;
+    /** For an incident: nothing the tool started goes on once it has ended. */
+    leaveNothing?: boolean;
   },
 ) => Promise<{ code: number; timedOut: boolean }>;
 
@@ -199,36 +224,45 @@ async function eachLine(
 }
 
 export const spawnClaude: Spawn = async (args, o) => {
+  const listed = !o.leaveNothing || (await processes()) !== null;
+  // Stopped while anything before this was waited for. Nothing may be awaited from here to the start.
+  if (o.signal?.aborted || isClosed()) return { code: 143, timedOut: false };
+  if (!listed) throw new CannotList();
   const proc = Bun.spawn(args, {
     cwd: o.cwd,
+    // A process group of its own, which Wake can end whole (run-groups.ts).
+    detached: true,
     ...(o.env ? { env: o.env } : {}),
     stdin: new Blob([o.stdin]),
     stdout: "pipe",
     // Into the listener's log, where a failed run is diagnosed.
     stderr: "inherit",
   });
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    proc.kill();
-  }, o.timeoutMs);
-  const end = (): void => proc.kill();
-  if (o.signal?.aborted) end();
-  o.signal?.addEventListener("abort", end, { once: true });
-  const [, code] = await Promise.all([eachLine(proc.stdout, o.onLine), proc.exited]);
-  clearTimeout(timer);
-  o.signal?.removeEventListener("abort", end);
-  return { code, timedOut };
+  let listening = true;
+  const heard = eachLine(proc.stdout, (line) => {
+    if (listening) o.onLine(line);
+  });
+  const finished = Promise.all([heard, proc.exited]).then(([, code]) => code);
+  const { value, timedOut } = await finishWithin(proc, finished, {
+    timeoutMs: o.timeoutMs,
+    agent: true,
+    ...(o.leaveNothing ? { leaveNothing: true } : {}),
+    ...(o.signal ? { signal: o.signal } : {}),
+  });
+  // Whatever a program Wake had to leave still says is not this run's any more.
+  listening = false;
+  return { code: value ?? 137, timedOut };
 };
 
 export async function runClaude(o: ClaudeRun, spawn: Spawn = spawnClaude): Promise<ClaudeResult> {
   let result: Record<string, unknown> | null = null;
-  const env = runEnv(o.bin);
+  const env = runEnv(o.bin, runGit(o));
   const done = await spawn(claudeArgs(o), {
     cwd: o.cwd,
     ...(env ? { env } : {}),
     stdin: o.prompt,
     timeoutMs: o.timeoutMs,
+    ...(o.incident ? { leaveNothing: true } : {}),
     ...(o.signal ? { signal: o.signal } : {}),
     onLine: (line) => {
       result = resultOf(line) ?? result;

@@ -57,6 +57,17 @@ describe("repoFromRemote", () => {
       expect(repoFromRemote(url)).toBe("abyssinia-labs/gatherd");
     }
     expect(repoFromRemote("https://gitlab.com/a/b")).toBeNull();
+    for (const url of [
+      "https://evil-github.com/acme/widgets",
+      "https://github.com.evil.test/acme/widgets",
+      "https://evil.test/github.com/acme/widgets",
+      "git@evil.test:github.com/acme/widgets.git",
+      "https://user@evil.test/x@github.com:acme/widgets",
+    ]) {
+      expect(repoFromRemote(url)).toBeNull();
+    }
+    expect(repoFromRemote("https://token@GitHub.com/Acme/Widgets.git")).toBe("acme/widgets");
+    expect(repoFromRemote("ssh://git@github.com:22/acme/widgets.git")).toBe("acme/widgets");
   });
 });
 

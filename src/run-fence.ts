@@ -14,7 +14,7 @@ import { userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { cleanGit, type GitAt } from "./clean-git";
 import { writeJson } from "./config";
-import { isBranch, isRepo } from "./contract";
+import { isBranch, isCommit, isRepo } from "./contract";
 import { messageOf } from "./log";
 import { fileIfAny, isAbsent } from "./read-file";
 import { Refused } from "./run-tools";
@@ -29,6 +29,8 @@ export type FenceRecord = {
   repo: string;
   branch: string;
   defaultBranch: string;
+  /** The commit this folder is a check of (check-worktree.ts): no run tool works in one. */
+  check?: string;
   /** The app's domain, for the log. */
   domain: string;
   /** git and gh by absolute path, and the listener's PATH: a run's own PATH is the run's. */
@@ -152,6 +154,7 @@ function asRecord(v: unknown): FenceRecord | null {
   const strings = ["cwd", "gitDir", "commonDir", "domain", "git", "path", "configHash"];
   if (!strings.every((key) => typeof r[key] === "string")) return null;
   if (!isRepo(r.repo) || !isBranch(r.branch) || !isBranch(r.defaultBranch)) return null;
+  if (r.check !== undefined && !isCommit(r.check)) return null;
   if (r.gh !== null && typeof r.gh !== "string") return null;
   for (const key of ["xdg", "message", "remote", "published"]) {
     if (r[key] !== undefined && typeof r[key] !== "string") return null;

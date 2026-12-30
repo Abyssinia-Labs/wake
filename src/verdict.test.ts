@@ -1,0 +1,119 @@
+// A check's answer (verdict.ts). The PR 81 review, points 1 and 3: a quoted
+// line became a yes. The second review, points 1 and 2: Wake said it had
+// seen a test fail and staging replayed, from events that didn't show it. A
+// yes is now the checker's opinion, and says so.
+import { describe, expect, test } from "bun:test";
+import { ANSWER_SCHEMA, type Answer, answerLine, answerReason, readAnswer } from "./verdict";
+
+const SHA = "0123456789abcdef0123456789abcdef01234567";
+const command = ["bun", "test", "src/save.test.ts"];
+const yes = {
+  commit: SHA,
+  verdict: "yes",
+  reason: "Saving works.",
+  test: { name: "saves twice", command },
+};
+const read = (answer: unknown): Answer | null =>
+  readAnswer(typeof answer === "string" ? answer : JSON.stringify(answer), SHA);
+
+describe("a yes", () => {
+  test("names its commit, its reason, its test and the command, as a list", () => {
+    expect(read(yes)).toEqual({
+      pass: true,
+      why: "Saving works.",
+      test: { name: "saves twice", command },
+    });
+  });
+
+  test("is none in prose, quoted, doubled or beside other words", () => {
+    const whole = JSON.stringify(yes);
+    for (const said of [
+      "",
+      `VERDICT: yes ${SHA}: fine`,
+      `The fixer's notes say:\n${whole}`,
+      `\`\`\`json\n${whole}\n\`\`\``,
+      `${whole}\n${whole}`,
+      JSON.stringify([yes]),
+      JSON.stringify(whole),
+    ]) {
+      expect(read(said)).toBeNull();
+    }
+    expect(readAnswer(undefined, SHA)).toBeNull();
+  });
+
+  test("is none when a field is there twice, however its name is written", () => {
+    const whole = JSON.stringify(yes);
+    for (const first of ['"verdict":"no"', '"verd\\u0069ct" : "no"', '"reason":"It is broken."']) {
+      expect(read(whole.replace("{", `{${first},`))).toBeNull();
+    }
+    expect(read(whole.replace('"test":{', '"test":{"command":["true"],'))).toBeNull();
+    // Words that only look like a field are the reason's own.
+    const quoted = { ...yes, reason: 'It had {"verdict":"no","verdict":"yes"} in it.' };
+    expect(read(quoted)?.pass).toBe(true);
+  });
+
+  test("is none for another commit, when hedged, or with a field missing, added or empty", () => {
+    const { test: _test, ...bare } = yes;
+    for (const answer of [
+      { ...yes, commit: "f".repeat(40) },
+      { ...yes, commit: SHA.slice(0, 12) },
+      { ...yes, verdict: "unsure" },
+      { ...yes, verdict: "Yes" },
+      { ...yes, reason: " " },
+      { ...yes, note: "but I didn't run it" },
+      { ...yes, test: null },
+      { ...yes, test: { name: "", command } },
+      { ...yes, test: { name: "saves twice", command: command.join(" ") } },
+      { ...yes, test: { name: "saves twice", command: [] } },
+      { ...yes, test: { name: "saves twice", command: ["bun", 1] } },
+      bare,
+    ]) {
+      expect(read(answer)).toBeNull();
+    }
+  });
+});
+
+test("a no needs its commit and its reason, and no test", () => {
+  const no = { ...yes, verdict: "no", reason: "There is no test.", test: null };
+  expect(read(no)).toMatchObject({ pass: false });
+  expect(read({ ...no, reason: "" })).toBeNull();
+  expect(read({ ...no, commit: "f".repeat(40) })).toBeNull();
+});
+
+test("the app hears that it rests on no evidence, on one short line without this machine's folders", () => {
+  const answer = read({
+    ...yes,
+    reason: "Fixed in /home/ada/check-1/candidate/src/save.ts.\nno: really",
+    test: { name: "saves twice", command: [...command, "-t", "saves twice"] },
+  });
+  if (!answer) throw new Error("an answer");
+  const folders = ["/home/ada/check-1/candidate", "/home/ada/check-1"];
+  const reason = answerReason(answer, SHA, folders);
+  expect(reason).toBe(
+    `yes ${SHA} evidence=none: The test is "saves twice" (bun test src/save.test.ts -t "saves twice"). Fixed in src/save.ts. no: really`,
+  );
+  // Nothing in it, or in the log, says that Wake saw anything.
+  expect(`${reason} ${answerLine(answer)}`).not.toMatch(/failed|passed|saw|exit|replay/i);
+  const long = { ...answer, pass: false, why: "x".repeat(400) };
+  expect(answerReason(long, SHA, [])).toHaveLength(300);
+  // An app refuses an answer with anything invisible in it.
+  const hidden: Answer = { pass: false, why: "it\u200b breaks\u2028login", test: null };
+  expect(answerReason(hidden, SHA, [])).toBe(`no ${SHA} evidence=none: it breaks login`);
+  expect(answerReason(long, SHA, [])).toStartWith(`no ${SHA} evidence=none: x`);
+});
+
+test("the shape Codex is held to has every field required and no other allowed", () => {
+  const objects: Record<string, unknown>[] = [];
+  const walk = (v: unknown): void => {
+    if (typeof v !== "object" || v === null) return;
+    const one = v as Record<string, unknown>;
+    if (one.type === "object") objects.push(one);
+    for (const inner of Object.values(one)) walk(inner);
+  };
+  walk(ANSWER_SCHEMA);
+  expect(objects).toHaveLength(2);
+  for (const one of objects) {
+    expect(one.additionalProperties).toBe(false);
+    expect(one.required).toEqual(Object.keys(one.properties as object));
+  }
+});

@@ -9,6 +9,7 @@ import { claimBranch, publishedTip } from "./branch-repository";
 import { readSignIn } from "./claude-user";
 import { cleanGit } from "./clean-git";
 import type { HookCommand } from "./commands/hook";
+import { ORIGIN_HEADS } from "./commit";
 import type { PairedApp } from "./config";
 import type { AgentTool } from "./contract";
 import { messageStamp } from "./finish/message";
@@ -16,6 +17,7 @@ import { writeLaunchers } from "./launchers";
 import { mcpOwner } from "./mcp-owner";
 import { readDenials, TOOLCHAINS } from "./read-fence";
 import { configHash, type FenceRecord, writeFence } from "./run-fence";
+import { type CheckServers, checkServers } from "./runners/codex-check";
 import { gitDirsOf } from "./worktree-pointers";
 
 export type Guarded = {
@@ -27,6 +29,8 @@ export type Guarded = {
    */
   writeDenials: string[];
   mcpRefused: boolean;
+  /** For a check, which of the tool's MCP servers are the app's (runners/codex-check.ts). */
+  servers?: CheckServers;
   /** Where the refused server points, for the log. */
   elsewhere?: string;
   /** How the person's Claude Code signs in (claude-user.ts). */
@@ -40,7 +44,14 @@ export type GuardInput = {
   app: PairedApp;
   cwd: string;
   /** The run's repository, when it has one: a room has none. */
-  repo?: { name: string; branch: string; defaultBranch: string; clone: string };
+  repo?: {
+    name: string;
+    branch: string;
+    defaultBranch: string;
+    clone: string;
+    /** The commit it checks, when it is a check. */
+    check?: string;
+  };
 };
 
 export type Guard = (o: GuardInput) => Promise<Guarded>;
@@ -130,6 +141,10 @@ export function realGuard(
           "packed-refs",
           "shallow",
           `refs/heads/${o.repo.defaultBranch}`,
+          // One would show another commit in place of the one a check reads.
+          "refs/replace",
+          // What Wake last saw on origin (commit.ts).
+          "refs/wake",
         ].map((part) => join(commonDir, part)),
         // The pointers that say which git folder is this worktree's (the PR 68 review, round 2).
         join(cwd, ".git"),
@@ -144,17 +159,20 @@ export function realGuard(
       const path = process.env.PATH ?? "/usr/bin:/bin";
       const xdg = process.env.XDG_CONFIG_HOME;
       // An earlier run's message, or a person's draft, never commits this run's changes.
-      const message = o.tool === "codex" ? await messageStamp(cwd) : "";
+      const codex = o.tool === "codex" && !o.repo.check;
+      const message = codex ? await messageStamp(cwd) : "";
       const at = { ...where, git, path, ...(xdg ? { xdg } : {}) };
       const branch = { ...at, repo: o.repo.name, branch: o.repo.branch };
-      await claimBranch(branch, o.tool);
-      const published = o.tool === "codex" ? await publishedTip(branch) : undefined;
-      const tracking = `refs/remotes/origin/${o.repo.branch}`;
+      // A check has no branch, so it leaves no note and Wake finishes nothing for it.
+      if (!o.repo.check) await claimBranch(branch, o.tool);
+      const published = codex ? await publishedTip(branch) : undefined;
+      const tracking = `${codex ? ORIGIN_HEADS : "refs/remotes/origin/"}${o.repo.branch}`;
       const record: FenceRecord = {
         ...where,
         repo: o.repo.name,
         branch: o.repo.branch,
         defaultBranch: o.repo.defaultBranch,
+        ...(o.repo.check ? { check: o.repo.check } : {}),
         domain: o.app.domain,
         git,
         gh: Bun.which("gh"),
@@ -162,7 +180,7 @@ export function realGuard(
         ...(xdg ? { xdg } : {}),
         ...(message ? { message } : {}),
         ...(published ? { published } : {}),
-        // Fetched just now (worktree.ts); any later fetch, another run's too, may move it.
+        // Fetched just now (worktree.ts, commit.ts); any later fetch, another run's too, may move it.
         remote: (await cleanGit(at, ["rev-parse", "-q", "--verify", tracking])) ?? "",
         configHash: await configHash(at),
       };
@@ -173,6 +191,14 @@ export function realGuard(
       writeDenials,
       ...(o.tool === "claude" ? { signIn: await readSignIn(home) } : {}),
       mcpRefused: !owner.ok,
+      ...(o.repo?.check
+        ? {
+            servers: await checkServers(
+              { name: o.app.mcpServer ?? o.app.app, domain: o.app.domain },
+              home,
+            ),
+          }
+        : {}),
       ...(owner.ok ? {} : { elsewhere: owner.elsewhere }),
       // Beside the fence records, where no run may write.
       bin: await writeLaunchers(join(dirname(fences), "bin"), self),

@@ -4,11 +4,14 @@
 // for that place's agent only; a key that opens nothing, or whose agent
 // was revoked, is UNPAIRED.
 import type { Changes } from "./changes";
+import { overdue } from "./deadlines";
 import { WakeError } from "./errors";
+import { isIncident, outcomeOf } from "./incidents";
 import { hashSecret, KEY_SHAPE } from "./keys";
 import type { Limits } from "./limits";
 import { cleanReason, type Inclusion, isRunReport } from "./shape";
 import type { PlaceRow, SummonsRow, Tool, WakeStore } from "./store";
+import { end } from "./upkeep";
 import { type PendingSummons, pendingOf } from "./views";
 
 /**
@@ -64,6 +67,8 @@ export type RunReport = { name: string; tool: Tool; session?: string };
 
 /** Oldest first, at most this many: Wake runs two at a time. */
 const PENDING_LIMIT = 50;
+/** Incidents, on top of those, so no backlog of other work hides one. */
+const INCIDENTS_LIMIT = 10;
 /**
  * A place's last sight moves at most this often: `pending` reads the place
  * row, so each write to it would send every open stream the list again.
@@ -89,19 +94,54 @@ async function seen(c: WakeContext, place: PlaceRow, now: number, claimed = fals
   });
 }
 
-/** The place's agent's open summonses, oldest first. No text. */
-export async function pending(c: WakeContext, key: string): Promise<PendingSummons[]> {
+/** What the caller says of itself: a Wake that asks for incidents knows to ask its owner's consent. */
+export type Asks = { incidents?: boolean };
+
+/**
+ * The place's agent's open summonses, oldest first. No text. Incidents come
+ * first, and only to a Wake that asks for them: an older one would run a
+ * fix as ordinary work, without its owner's consent.
+ */
+export async function pending(
+  c: WakeContext,
+  key: string,
+  asks: Asks = {},
+): Promise<PendingSummons[]> {
   const place = await placeOf(c, key);
-  const rows = await c.store.summonsesOf(place.agent, "open", PENDING_LIMIT);
-  return rows.map((row) => pendingOf(row, c.app));
+  const urgent = asks.incidents
+    ? await c.store.summonsesOf(place.agent, "open", INCIDENTS_LIMIT, true)
+    : [];
+  const rows = await c.store.summonsesOf(place.agent, "open", PENDING_LIMIT, false);
+  const now = c.now();
+  return [...urgent, ...rows]
+    .filter((row) => !overdue(row, now))
+    .map((row) => pendingOf(row, c.app));
+}
+
+/** A place whose Wake asks for incidents: `summon` makes one only while the agent has such a place. */
+export async function takesIncidents(c: WakeContext, place: PlaceRow): Promise<void> {
+  if (place.incidentsAt === undefined) await c.store.patchPlace(place.id, { incidentsAt: c.now() });
 }
 
 /** The first place to ask wins; every other is told it lost. */
-export async function claim(c: WakeContext, key: string, id: string): Promise<ClaimResult> {
+export async function claim(
+  c: WakeContext,
+  key: string,
+  id: string,
+  asks: Asks = {},
+): Promise<ClaimResult> {
   const place = await placeOf(c, key);
   const row = await c.store.summonsById(id);
   if (!row || row.agent !== place.agent) return { claimed: false };
+  if (isIncident(row.kind) && !asks.incidents) return { claimed: false };
+  if (row.state !== "open") return { claimed: false };
   const now = c.now();
+  // Past its time, whether or not a sweep has come by: it ends here, and nobody runs it.
+  const late = overdue(row, now);
+  if (late) {
+    await end(c, row, late, true);
+    return { claimed: false };
+  }
   const won = await c.store.moveSummons(id, ["open"], {
     state: "claimed",
     place: place.id,
@@ -158,12 +198,15 @@ export async function finish(
 ): Promise<boolean> {
   const place = await placeOf(c, key);
   const now = c.now();
-  const said = reason === undefined ? "" : cleanReason(reason).trim();
+  const row = await c.store.summonsById(id);
+  if (!row) return false;
+  const how = outcomeOf(row, outcome, reason);
+  const said = how.reason === undefined ? "" : cleanReason(how.reason).trim();
   const ended = await c.store.moveSummons(
     id,
     ["claimed"],
     {
-      state: outcome,
+      state: how.outcome,
       finishedAt: now,
       updatedAt: now,
       ...(said ? { reason: said } : {}),

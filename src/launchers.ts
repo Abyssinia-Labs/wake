@@ -41,10 +41,23 @@ export function firstOnPath(dir: string, path: string | undefined): string {
   return [dir, ...rest].join(":");
 }
 
+/**
+ * What git obeys in an incident's run, Wake's own and the agent's: the
+ * commits as they are, and never another shown in their place by a
+ * refs/replace somebody left in the clone.
+ */
+export const EXACT_GIT: Readonly<Record<string, string>> = { GIT_NO_REPLACE_OBJECTS: "1" };
+
+export function runGit(o: { incident?: unknown; check?: unknown }): Record<string, string> {
+  return o.incident || o.check ? { ...EXACT_GIT } : {};
+}
+
 /** The environment a tool runs in: the listener's, its PATH led by Wake's launchers. */
 export function runEnv(
   bin: string | undefined,
+  more: Record<string, string> = {},
   env: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv | undefined {
-  return bin ? { ...env, PATH: firstOnPath(bin, env.PATH) } : undefined;
+  if (!bin && Object.keys(more).length === 0) return undefined;
+  return { ...env, ...more, ...(bin ? { PATH: firstOnPath(bin, env.PATH) } : {}) };
 }

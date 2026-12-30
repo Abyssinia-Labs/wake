@@ -50,12 +50,15 @@ export async function hasChanges(dirs: GitDirs, path: string): Promise<boolean> 
   return (await cleanGit(at, ["--work-tree", path, ...(await noFilters(at)), ...status])) !== "";
 }
 
-/** Removes the worktree, without force: git looks once more, and refuses one with changes. */
-export async function removeWorktree(dirs: GitDirs, path: string): Promise<void> {
+/** Removes the worktree: git looks once more, and refuses one with changes unless they are to go too. */
+export async function removeWorktree(dirs: GitDirs, path: string, dirty = false): Promise<void> {
   const off = await noFilters(gitAt(dirs));
   // From the clone's side: git won't remove the worktree it is in.
   const at = gitAt({ ...dirs, gitDir: dirs.commonDir });
-  if ((await cleanGit(at, [...off, "worktree", "remove", path])) === null) {
+  if (
+    (await cleanGit(at, [...off, "worktree", "remove", ...(dirty ? ["--force"] : []), path])) ===
+    null
+  ) {
     throw new Error("git worktree remove failed");
   }
 }

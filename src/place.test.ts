@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { getFunctionName } from "convex/server";
 import { ConvexError } from "convex/values";
-import { isUnpairedError } from "./place";
+import type { PairedApp } from "./config";
+import type { Summons } from "./contract";
+import { type AppClient, connectPlace, isUnpairedError } from "./place";
 
 describe("isUnpairedError", () => {
   test("the app's UNPAIRED, as a ConvexError or as the message a client relays", () => {
@@ -12,5 +15,90 @@ describe("isUnpairedError", () => {
   test("anything else is a failure to report, not a forgotten place", () => {
     expect(isUnpairedError(new ConvexError("TICKET_NOT_FOUND"))).toBe(false);
     expect(isUnpairedError(new Error("WebSocket closed"))).toBe(false);
+  });
+});
+
+// The PR 81 review, point 4: incidents come on a list of their own, which
+// only a Wake that asks its owner's consent reads.
+describe("a Convex app's incidents", () => {
+  const app: PairedApp = {
+    domain: "app.example",
+    app: "example",
+    agent: { id: "a1", name: "Claude" },
+    convexUrl: "https://x.convex.cloud",
+    httpBase: "https://app.example",
+    pairedAt: 1,
+  };
+  const ordinary = {
+    id: "s1",
+    app: "example",
+    kind: "assigned",
+    target: { kind: "ticket", ref: "ACME-1", url: "https://app.example/t/1" },
+    at: 1,
+  };
+  const fix = {
+    ...ordinary,
+    id: "i1",
+    kind: "incident",
+    repo: "acme/widgets",
+    branch: "inc-1",
+    commit: "a".repeat(40),
+  };
+
+  function connected() {
+    const calls: [string, unknown][] = [];
+    const heard = new Map<string, { value: (v: unknown) => void; error: (e: Error) => void }>();
+    const client = {
+      mutation: async (ref: Parameters<typeof getFunctionName>[0], args: unknown) => {
+        calls.push([getFunctionName(ref), args]);
+        return { claimed: false };
+      },
+      onUpdate: (
+        ref: Parameters<typeof getFunctionName>[0],
+        _args: unknown,
+        value: (v: unknown) => void,
+        error: (e: Error) => void,
+      ) => {
+        heard.set(getFunctionName(ref), { value, error });
+      },
+    } as unknown as AppClient;
+    const lists: Summons[][] = [];
+    const notes: string[] = [];
+    const { place } = connectPlace(
+      app,
+      "ak_secret",
+      {
+        onList: (_, listed) => lists.push(listed),
+        onUnpaired: () => {},
+        note: (line) => notes.push(line),
+      },
+      "app.example/claude",
+      () => client,
+    );
+    return { calls, heard, lists, notes, place };
+  }
+
+  test("join the rest, the app hears once that this Wake takes them, and each is claimed as what it is", async () => {
+    const { calls, heard, lists, place } = connected();
+    heard.get("wake:pending")?.value([ordinary]);
+    heard.get("wake:incidents")?.value([fix]);
+    heard.get("wake:incidents")?.value([fix]);
+    expect(lists.at(-1)?.map((one) => one.id)).toEqual(["i1", "s1"]);
+    await place.claim("i1");
+    await place.claim("s1");
+    expect(calls).toEqual([
+      ["wake:takesIncidents", { key: "ak_secret" }],
+      ["wake:claimIncident", { key: "ak_secret", id: "i1" }],
+      ["wake:claim", { key: "ak_secret", id: "s1" }],
+    ]);
+  });
+
+  test("an app without them says nothing, and its other work goes on", () => {
+    const { calls, heard, lists, notes } = connected();
+    heard.get("wake:incidents")?.error(new Error("Could not find public function"));
+    heard.get("wake:pending")?.value([ordinary]);
+    expect(lists.at(-1)?.map((one) => one.id)).toEqual(["s1"]);
+    expect(calls).toEqual([]);
+    expect(notes).toEqual([]);
   });
 });

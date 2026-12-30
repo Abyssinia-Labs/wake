@@ -68,10 +68,11 @@ async function commit(r: Run, wakeDir: string, say: (line: string) => void): Pro
 export async function finishCodexRun(
   fences: string,
   cwd: string,
-  o: { ok: boolean; name: string; signal?: AbortSignal },
+  o: { ok: boolean; name: string; signal?: AbortSignal | undefined },
 ): Promise<Finished> {
   const record = await findFence(fences, cwd);
-  if (!record) return { lines: [] };
+  // A check reads a commit, and nothing it leaves is anyone's work.
+  if (!record || record.check) return { lines: [] };
   if (!o.ok) return { lines: ["the run failed, so Wake committed and pushed nothing"] };
   const r: Run = { ...record, ...(o.signal ? { signal: o.signal } : {}) };
   const lines: string[] = [];

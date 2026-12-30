@@ -4,12 +4,14 @@
 // ssh command) reaches it. An error is an error here: only exit code 1,
 // which is git's plain "no", comes back as null.
 import { userInfo } from "node:os";
+import type { Exec } from "./exec";
+import { finishWithin } from "./proc-end";
 import type { FenceRecord } from "./run-fence";
+import { isClosed } from "./run-groups";
 import { SAFE_GIT } from "./run-tools";
 
 /** Long enough for a big repository or a slow network; a hung command never holds a run's place. */
 const TIMEOUT_MS = 3 * 60_000;
-const GRACE_MS = 2_000;
 
 /** The environment a run tool's git or gh gets: none of the run's GIT_* or GH_* choices. */
 const UNCLEAN = /^(GIT_|GH_|GITHUB_|XDG_|BUN_|DYLD_|LD_|SSH_ASKPASS$|BROWSER$|PAGER$|HOME$)/;
@@ -53,31 +55,49 @@ export function cleanEnv(
 
 export type Spawned = { code: number; stdout: Buffer; stderr: string };
 
-/** A command with an environment of its own and, for text from an agent, its stdin. */
+/** A command with an environment of its own and, for text from an agent, its stdin; ended with all it started. */
 export async function spawn(
   cmd: string[],
   o: { cwd: string; env: Record<string, string>; stdin?: string; signal?: AbortSignal | undefined },
 ): Promise<Spawned> {
+  const none = { stdout: Buffer.alloc(0) };
+  if (isClosed()) {
+    return { ...none, code: 143, stderr: "Wake is stopping, so it starts nothing." };
+  }
   const proc = Bun.spawn(cmd, {
     cwd: o.cwd,
     env: o.env,
+    detached: true,
     stdin: o.stdin === undefined ? "ignore" : new Blob([o.stdin]),
     stdout: "pipe",
     stderr: "pipe",
-    timeout: TIMEOUT_MS,
-    ...(o.signal ? { signal: o.signal } : {}),
   });
-  const said = Promise.all([
+  const done = Promise.all([
     new Response(proc.stdout).arrayBuffer(),
     new Response(proc.stderr).text(),
-  ]);
-  const code = await proc.exited;
-  // One that was stopped may leave a child of its own that holds its output open.
-  const [stdout, stderr] = await (code === 0
-    ? said
-    : Promise.race([said, Bun.sleep(GRACE_MS).then(() => [new ArrayBuffer(0), ""] as const)]));
-  return { code, stdout: Buffer.from(stdout), stderr };
+    proc.exited,
+  ]).then(([stdout, stderr, code]) => ({ code, stdout: Buffer.from(stdout), stderr }));
+  const { value, timedOut } = await finishWithin(proc, done, {
+    timeoutMs: TIMEOUT_MS,
+    ...(o.signal ? { signal: o.signal } : {}),
+  });
+  if (value === null || timedOut) {
+    return { ...none, code: 124, stderr: "It was stopped or took too long, so Wake ended it." };
+  }
+  return value;
 }
+
+/** `git` for what takes an Exec (commit.ts): Wake's own, whatever the listener was started with. */
+export const cleanExec =
+  (r: GitAt): Exec =>
+  async (cmd, how) => {
+    const done = await spawn([r.git, ...SAFE_GIT, ...cmd.slice(1)], {
+      cwd: how?.cwd ?? r.commonDir,
+      env: { ...cleanEnv(r), ...how?.env },
+      signal: r.signal,
+    });
+    return { ...done, stdout: done.stdout.toString("utf8") };
+  };
 
 /** What went wrong in git's words: its first complaint, since advice and usage may follow. */
 export function complaint(text: string): string {

@@ -32,8 +32,16 @@ function gitBase(r: FenceRecord): string[] {
   return [r.git, ...SAFE_GIT, "--git-dir", r.gitDir, "--work-tree", r.cwd];
 }
 
+/** A check reads a change and answers; it has no branch, and may say nothing with the person's sign-in. */
+export function noCheck(r: FenceRecord): void {
+  if (r.check) {
+    throw new Refused("This run checks a commit: it can't push, fetch or use gh.");
+  }
+}
+
 /** Not into submodules: git would run there with the settings of whatever the run put in the folder. */
 export function fetchArgs(r: FenceRecord): string[] {
+  noCheck(r);
   return [...gitBase(r), "fetch", "--no-recurse-submodules", "origin", "--prune", "--quiet"];
 }
 
@@ -112,6 +120,7 @@ export type GhCall = {
 
 /** `wakectl gh <verb> …` as the gh command it runs, or Refused. */
 export function ghCall(r: FenceRecord, argv: readonly string[]): GhCall {
+  noCheck(r);
   const [noun, action, ...rest] = argv;
   const name = `${noun ?? ""} ${action ?? ""}`;
   const verb = VERBS[name];
@@ -207,6 +216,7 @@ function checkPositionals(r: FenceRecord, verb: Verb, given: string[]): void {
 
 /** A GitHub comment's address, which `wakectl read` reads only in the run's repository. */
 export function sameRepo(r: FenceRecord, url: string): boolean {
+  noCheck(r);
   const match = url.trim().match(/^https:\/\/github\.com\/([^/]+)\/([^/#?]+)\//);
   return match !== null && `${match[1]}/${match[2]}`.toLowerCase() === r.repo.toLowerCase();
 }

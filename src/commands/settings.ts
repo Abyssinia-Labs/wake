@@ -2,12 +2,12 @@
 // permissions` and `wakectl allow`. Each writes the config the listener reads
 // on every run, so the next run uses it with no restart.
 import {
+  changeConfig,
   loadConfig,
   PERMISSION_MODES,
   type PermissionMode,
   RUN_MODES,
   type RunMode,
-  saveConfig,
 } from "../config";
 import { say } from "../log";
 import { bold, cyan, dim, mark } from "../ui";
@@ -23,7 +23,7 @@ export async function mode(next: string | undefined): Promise<void> {
   }
   const chosen = RUN_MODES.find((one) => one === next) as RunMode | undefined;
   if (!chosen) throw new Error(`mode is one of ${RUN_MODES.join(", ")}`);
-  await saveConfig({ ...config, run: chosen });
+  changeConfig((now) => ({ ...now, run: chosen }));
   say(`${mark.ok()} Runs are ${bold(chosen)}`);
   say(
     dim(
@@ -56,7 +56,7 @@ export async function permissions(next: string | undefined): Promise<void> {
   }
   const chosen = PERMISSION_MODES.find((one) => one === next);
   if (!chosen) throw new Error(`permissions is one of ${PERMISSION_MODES.join(", ")}`);
-  await saveConfig({ ...config, permissionMode: chosen });
+  changeConfig((now) => ({ ...now, permissionMode: chosen }));
   say(`${mark.ok()} Permissions are ${bold(chosen)}`);
   say(dim(`  ${MEANS[chosen]}`));
 }
@@ -72,8 +72,10 @@ export async function allow(rule: string | undefined, remove: boolean): Promise<
     );
     return;
   }
-  const rest = config.extraAllowedTools.filter((one) => one !== rule);
-  await saveConfig({ ...config, extraAllowedTools: remove ? rest : [...rest, rule] });
+  changeConfig((now) => {
+    const rest = now.extraAllowedTools.filter((one) => one !== rule);
+    return { ...now, extraAllowedTools: remove ? rest : [...rest, rule] };
+  });
   say(
     remove
       ? `${mark.ok()} No longer allowed: ${cyan(rule)}`
@@ -94,7 +96,7 @@ export async function trust(tool: string | undefined, next: string | undefined):
     return;
   }
   if (next !== "on" && next !== "off") throw new Error("usage: wakectl trust codex [on|off]");
-  await saveConfig({ ...config, trustCodexWorktrees: next === "on" });
+  changeConfig((now) => ({ ...now, trustCodexWorktrees: next === "on" }));
   say(
     next === "on"
       ? `${mark.ok()} Codex worktrees are trusted\n${dim("  Each Codex run in herdr adds its worktree to ~/.codex/config.toml, marked as Wake's; wakectl prune takes it out.")}`

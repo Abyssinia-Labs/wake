@@ -5,7 +5,7 @@
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, normalize } from "node:path";
-import { type Config, loadConfig, saveConfig } from "../config";
+import { type Config, changeConfig, loadConfig } from "../config";
 import { say } from "../log";
 import { bold, cyan, dim, mark, tildify } from "../ui";
 
@@ -60,7 +60,7 @@ export async function roots(action: string | undefined, given: string | undefine
   if (action === "remove" && !config.roots.includes(folder)) {
     throw new Error(`Wake doesn't look in ${tildify(folder)}. wakectl roots lists where it does.`);
   }
-  await saveConfig({ ...config, roots: nextRoots(config.roots, action, folder) });
+  changeConfig((now) => ({ ...now, roots: nextRoots(now.roots, action, folder) }));
   say(
     action === "add"
       ? `${mark.ok()} Wake looks for clones in ${bold(tildify(folder))}, one and two folders down`

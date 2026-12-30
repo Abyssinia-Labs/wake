@@ -112,6 +112,19 @@ bun run --cwd apps/github dev
 with the settings above and `ORIGIN` set to a tunnel GitHub can reach.
 Then `wake check <your host>`.
 
+## Release
+
+The hosted bridge keeps its data in Cloudflare D1, and is built on the
+`wake-server` in this repository. When `migrations/` has a new file, apply it
+**before** you deploy: the new code names columns the old tables don't have,
+so deployed first it fails every read and write. The bridge that is still
+running doesn't mind the new columns.
+
+1. `bunx wrangler d1 migrations apply wake-github --remote`, in `apps/github`.
+   `bunx wrangler d1 migrations list wake-github --remote` shows what is left
+   to apply. The next one is `0005_server_0_7.sql`.
+2. Deploy.
+
 ## Hosting
 
 `createBridge(db, config)` takes any Drizzle Postgres database. Create the

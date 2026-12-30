@@ -5,6 +5,7 @@
 // is sent at once; one made by another instance shows within `pollMs`,
 // when the list is read again.
 import type { Wake } from "./wake";
+import type { Asks } from "./wire";
 
 export type StreamOptions = {
   /** How often to read the list again for changes made elsewhere. 10 s. */
@@ -24,11 +25,17 @@ export type ListSource = {
   subscribe: (listener: () => void) => () => void;
 };
 
-export function pendingStream(wake: Wake, key: string, agent: string, o: StreamOptions): Response {
+export function pendingStream(
+  wake: Wake,
+  key: string,
+  agent: string,
+  o: StreamOptions,
+  asks: Asks = {},
+): Response {
   return listStream(
     {
       event: "pending",
-      read: () => wake.pending(key),
+      read: () => wake.pending(key, asks),
       subscribe: (listener) => wake.changes.subscribe(agent, listener),
     },
     o,

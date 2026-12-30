@@ -9,7 +9,7 @@ import { cleanEnv, cleanGit } from "../clean-git";
 import { openDestination } from "../destination";
 import { say } from "../log";
 import { type FenceRecord, fenceDir, findFence, settingsHeld, writeFence } from "../run-fence";
-import { fetchArgs, ghCall, Refused } from "../run-tools";
+import { fetchArgs, ghCall, noCheck, Refused } from "../run-tools";
 
 const MAX_BODY = 64 * 1024;
 
@@ -119,6 +119,7 @@ async function unchanged(r: FenceRecord): Promise<void> {
 
 export async function push(dir: string = fenceDir(), from?: string): Promise<void> {
   const r = await fenceHere(dir, from);
+  noCheck(r);
   await unchanged(r);
   const commit = await cleanGit(r, ["rev-parse", "-q", "--verify", `refs/heads/${r.branch}`]);
   if (!commit) throw new Refused(`${r.branch} has no commit to push.`);

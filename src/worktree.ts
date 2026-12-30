@@ -19,7 +19,7 @@ export type Prepared = {
   created?: boolean;
 };
 
-async function exists(path: string): Promise<boolean> {
+export async function exists(path: string): Promise<boolean> {
   try {
     await access(path);
     return true;
@@ -33,7 +33,7 @@ export const WORKTREES_DIR = join(".claude", "worktrees");
 // `worktree add` runs the clone's post-checkout hook, which a repository with
 // a committed hooks folder (husky) controls: Wake starts the agent, not that.
 const NO_HOOKS = ["-c", "core.hooksPath=/dev/null"];
-const SAFE = [...NO_HOOKS, "-c", "core.fsmonitor=false", "-c", "protocol.ext.allow=never"];
+export const SAFE = [...NO_HOOKS, "-c", "core.fsmonitor=false", "-c", "protocol.ext.allow=never"];
 
 /**
  * Where each tool keeps its worktrees, so a run's sits with the tool's own:
@@ -238,15 +238,20 @@ export async function prepareWorktree(
 }
 
 /** Refuses a branch that differs from an existing one only in case: on macOS both are one file. */
-async function sameCaseOnly(run: Exec, clone: string, branch: string): Promise<void> {
+export async function sameCaseOnly(
+  run: Exec,
+  clone: string,
+  branch: string,
+  origin = "refs/remotes/origin/",
+): Promise<void> {
   const listed = await git(
     run,
-    ["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads", "refs/remotes/origin"],
+    ["for-each-ref", "--format=%(refname)", "refs/heads", origin.replace(/\/$/, "")],
     clone,
   );
   const lower = branch.toLowerCase();
   for (const line of listed.split("\n")) {
-    const name = line.startsWith("origin/") ? line.slice("origin/".length) : line;
+    const name = line.replace("refs/heads/", "").replace(origin, "");
     if (name !== branch && name.toLowerCase() === lower) {
       throw new Shareable(
         `${branch} differs only in case from the branch ${name}, so Wake won't work on it.`,

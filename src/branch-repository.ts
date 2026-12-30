@@ -8,14 +8,15 @@
 // branch is renamed or the clone moves, and drops it with the branch.
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
-import { cleanGit, type GitAt } from "./clean-git";
+import { cleanExec, cleanGit, type GitAt } from "./clean-git";
+import { fetchOrigin, isAncestor, onOrigin } from "./commit";
 import type { AgentTool } from "./contract";
 import { Shareable } from "./errors";
 import type { Exec } from "./exec";
 import { githubRepo } from "./repos";
 import type { FenceRecord } from "./run-fence";
 import { checkedOutAt } from "./worktree";
-import { gitDirsOf } from "./worktree-pointers";
+import { cloneOf, gitDirsOf } from "./worktree-pointers";
 import { gitAt, hasChanges } from "./worktree-remove";
 
 type Branch = GitAt & Pick<FenceRecord, "branch">;
@@ -129,24 +130,22 @@ export async function claimBranch(r: Branch & { repo: string }, tool: AgentTool)
 }
 
 /**
- * The commit the branch is at, when all of it is on GitHub now or Wake once
- * pushed it there; undefined when it has work of somebody's that isn't. Asked
- * of GitHub itself: a ref the clone has of it can be old, or set by hand.
+ * The commit the branch is at, when it is on GitHub now or Wake once pushed it
+ * there; undefined when it is somebody's that isn't. Asked of GitHub itself:
+ * a ref the clone has of it can be old, or set by hand.
  */
 export async function publishedTip(r: Branch): Promise<string | undefined> {
-  const args = ["--quiet", "--prune", "--no-tags", "--no-recurse-submodules", "origin"];
-  const every = "+refs/heads/*:refs/remotes/origin/*";
-  if ((await cleanGit(r, ["fetch", ...args, every])) === null) throw new Error("git fetch failed");
-  const fetched = await Bun.file(join(r.gitDir, "FETCH_HEAD")).text();
-  const there = fetched.match(/^[0-9a-f]{40,64}(?=\t)/gm) ?? [];
+  const [run, clone] = [cleanExec(r), cloneOf(r.commonDir)];
+  await fetchOrigin(run, clone);
   const pushed = await read(r, PUSHED, /^[0-9a-f]{40,64}$/);
   const tip = await cleanGit(r, ["rev-parse", "-q", "--verify", `refs/heads/${r.branch}^{commit}`]);
   if (!tip) return undefined;
-  const without = [...there, ...(pushed ? [pushed] : [])].map((one) => `^${one}\n`);
-  const lacking = await cleanGit(
-    r,
-    ["rev-list", "--count", "--ignore-missing", "--stdin"],
-    `${tip}\n${without.join("")}`,
+  if (pushed && (await isAncestor(run, clone, tip, pushed))) return tip;
+  return await onOrigin(run, clone, tip).then(
+    () => tip,
+    (error: unknown) => {
+      if (error instanceof Shareable) return undefined;
+      throw error;
+    },
   );
-  return lacking === "0" ? tip : undefined;
 }

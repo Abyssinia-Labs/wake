@@ -1,10 +1,12 @@
 // Where Wake keeps things, and what it remembers between runs. Place keys
 // are not here: they live in the Keychain (secrets.ts).
 
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { type Agent, type AgentTool, isRepo, type Transport } from "./contract";
+import { hold } from "./lock";
 import { type Models, readModels } from "./models";
 import { fenceDir } from "./run-fence";
 
@@ -32,6 +34,9 @@ export type Config = {
   runTimeoutMinutes: number;
   /** Runs one app may start in a day (the 2026-12-03 review, C8). */
   runsPerAppPerDay: number;
+  /** Incident runs have their own, shorter limit, and their own count for the day (incidents.ts). */
+  incidentTimeoutMinutes: number;
+  incidentRunsPerAppPerDay: number;
   /** Tools a run may use beyond Wake's list, in Claude Code's syntax. */
   extraAllowedTools: string[];
   /** Headless `claude -p`, or a tab in herdr to watch (falls back to headless). */
@@ -47,6 +52,11 @@ export type Config = {
    * an unrelated clone (the security pass, 2026-10-08).
    */
   repos: Record<string, string[]>;
+  /**
+   * Where each app's incidents may start a run with nobody asking, spelled
+   * as `repos` is: none until the machine's owner says so (`wakectl incidents`).
+   */
+  incidents: Record<string, string[]>;
   apps: Record<string, PairedApp>;
 };
 
@@ -72,6 +82,12 @@ export type Paths = {
   worktrees: string;
   /** The list of worktrees Wake made (made.ts). */
   made: string;
+  /** The folders Wake made to put a check's worktree in (made.ts). */
+  desks: string;
+  /** Held by the one listener these files have (lock.ts), and which process it is. */
+  listener: string;
+  /** The agents it started that are still going, so the next one ends those of one that died (run-groups.ts). */
+  groups: string;
   /** The local branches Wake made (made.ts), so a run never takes over one of the person's. */
   branches: string;
   /** What each run's tools may reach (run-fence.ts). */
@@ -80,6 +96,10 @@ export type Paths = {
   clones: string;
   /** When each app's runs of the last day started, kept across restarts (scheduler.ts). */
   daily: string;
+  /** When each incident's runs started, so it gets two and no more (attempts.ts). */
+  attempts: string;
+  /** Where each fix left its branch, which its second attempt must find (fix-worktree.ts). */
+  fixes: string;
   /** The repositories each app has named in a summons (asked.ts). */
   asked: string;
   /** The runs this machine made, by name, for `wakectl open` (history.ts). */
@@ -116,11 +136,16 @@ export function paths(env: NodeJS.ProcessEnv = process.env, platform = process.p
     paused: join(home, "paused"),
     worktrees: join(home, "worktrees"),
     made: join(home, "worktrees.json"),
+    desks: join(home, "desks.json"),
+    listener: join(home, "listener.lock"),
+    groups: join(home, "groups.json"),
     branches: join(home, "branches.json"),
     // Always here, $WAKE_HOME or not: the run tools read only here (run-fence.ts).
     fences: fenceDir(platform),
     clones: join(home, "clones.json"),
     daily: join(home, "daily.json"),
+    attempts: join(home, "incidents.json"),
+    fixes: join(home, "fixes.json"),
     asked: join(home, "asked-repos.json"),
     history: join(home, "runs.json"),
     stops: join(home, "stop"),
@@ -136,12 +161,15 @@ export function defaults(): Config {
     maxRuns: 2,
     runTimeoutMinutes: 120,
     runsPerAppPerDay: 30,
+    incidentTimeoutMinutes: 45,
+    incidentRunsPerAppPerDay: 10,
     extraAllowedTools: [],
     run: "headless",
     permissionMode: "acceptEdits",
     trustCodexWorktrees: false,
     models: {},
     repos: {},
+    incidents: {},
     apps: {},
   };
 }
@@ -163,6 +191,12 @@ export function repoApproved(config: Config, domain: string, repo: string): bool
   return config.repos[domainKey(domain)]?.includes(repo.toLowerCase()) ?? false;
 }
 
+/** Whether `domain`'s incidents may start runs in `repo`: its owner's consent, on top of the approval. */
+export function incidentsAllowed(config: Config, domain: string, repo: string): boolean {
+  const allowed = config.incidents[domainKey(domain)]?.includes(repo.toLowerCase()) ?? false;
+  return allowed && repoApproved(config, domain, repo);
+}
+
 /** The domain as the config and the Keychain name it. */
 export function domainKey(domain: string): string {
   return domain
@@ -180,11 +214,16 @@ function positive(v: unknown): number | undefined {
   return typeof v === "number" && Number.isInteger(v) && v > 0 ? v : undefined;
 }
 
-export async function loadConfig(): Promise<Config> {
-  const file = Bun.file(paths().config);
+function readConfig(): Config {
   const base = defaults();
-  if (!(await file.exists())) return base;
-  const raw: unknown = await file.json();
+  let text: string;
+  try {
+    text = readFileSync(paths().config, "utf8");
+  } catch (error) {
+    if ((error as { code?: unknown }).code === "ENOENT") return base;
+    throw error;
+  }
+  const raw: unknown = JSON.parse(text);
   if (typeof raw !== "object" || raw === null) return base;
   const v = raw as Record<string, unknown>;
   const apps = typeof v.apps === "object" && v.apps !== null ? v.apps : {};
@@ -193,11 +232,14 @@ export async function loadConfig(): Promise<Config> {
     maxRuns: positive(v.maxRuns) ?? base.maxRuns,
     runTimeoutMinutes: positive(v.runTimeoutMinutes) ?? base.runTimeoutMinutes,
     runsPerAppPerDay: positive(v.runsPerAppPerDay) ?? base.runsPerAppPerDay,
+    incidentTimeoutMinutes: positive(v.incidentTimeoutMinutes) ?? base.incidentTimeoutMinutes,
+    incidentRunsPerAppPerDay: positive(v.incidentRunsPerAppPerDay) ?? base.incidentRunsPerAppPerDay,
     extraAllowedTools: strings(v.extraAllowedTools) ?? base.extraAllowedTools,
     run: RUN_MODES.find((mode) => mode === v.run) ?? base.run,
     trustCodexWorktrees: v.trustCodexWorktrees === true,
     models: readModels(v.models),
     repos: approvedRepos(v.repos),
+    incidents: approvedRepos(v.incidents),
     // Anything else in the file, bypassPermissions included, is read as the default.
     permissionMode:
       PERMISSION_MODES.find((mode) => mode === v.permissionMode) ?? base.permissionMode,
@@ -206,9 +248,48 @@ export async function loadConfig(): Promise<Config> {
   };
 }
 
-/** Written whole and renamed into place, so a listener never reads half a file. */
-export async function saveConfig(config: Config): Promise<void> {
-  await writeJson(paths().config, config);
+export async function loadConfig(): Promise<Config> {
+  return readConfig();
+}
+
+/** Consent as `config` has it, without a repository that isn't approved (any more). */
+function consented(config: Config): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const [domain, repos] of Object.entries(config.incidents)) {
+    const kept = repos.filter((repo) => repoApproved(config, domain, repo));
+    if (kept.length > 0) out[domain] = kept;
+  }
+  return out;
+}
+
+/** How long a command waits for another that is changing the config: each takes a moment. */
+const CONFIG_WAIT_MS = 10_000;
+
+/**
+ * The one way the config changes. `change` gets it as it is now, under a
+ * lock no other command holds at the same time, and answers it with its own
+ * entry changed: whatever a command read before (setup asks questions in
+ * between) may have been taken back since, and must not come back with it.
+ * Written whole and renamed into place, so a listener never reads half a
+ * file. A repository no longer approved loses its incidents' consent,
+ * whichever command took the approval. All of it in one go, with nothing
+ * awaited in between.
+ */
+export function changeConfig(change: (now: Config) => Config): Config {
+  const file = paths().config;
+  const lock = hold(`${file}.lock`, CONFIG_WAIT_MS);
+  if (!lock) throw new Error("Another wakectl is changing Wake's settings. Try again.");
+  try {
+    const next = change(readConfig());
+    const kept = { ...next, incidents: consented(next) };
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    const temporary = `${file}.${process.pid}.tmp`;
+    writeFileSync(temporary, `${JSON.stringify(kept, null, 2)}\n`, { mode: 0o600 });
+    renameSync(temporary, file);
+    return kept;
+  } finally {
+    lock.release();
+  }
 }
 
 export async function writeJson(path: string, value: unknown): Promise<void> {

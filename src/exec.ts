@@ -1,17 +1,43 @@
 // Every process Wake starts goes through here, as an argument list and
 // never a shell string, so nothing an app sends is ever parsed by a shell.
 
+import { finishWithin } from "./proc-end";
+import { isClosed } from "./run-groups";
+
 export type Result = { code: number; stdout: string; stderr: string };
-export type Exec = (cmd: string[], options?: { cwd?: string }) => Promise<Result>;
+export type ExecOptions = {
+  cwd?: string;
+  /** On top of the listener's environment. */
+  env?: Record<string, string>;
+  /** Ended after this long, as a failure; for as long as it takes when absent. */
+  timeoutMs?: number;
+};
+export type Exec = (cmd: string[], options?: ExecOptions) => Promise<Result>;
+
+/** What `timeout` exits with for a command it ended. */
+const TIMED_OUT: Result = { code: 124, stdout: "", stderr: "It took too long, so Wake ended it." };
+
+/** For one asked for once the listener is stopping (run-groups.ts). */
+const CLOSED: Result = { code: 143, stdout: "", stderr: "Wake is stopping, so it starts nothing." };
 
 export const exec: Exec = async (cmd, options) => {
-  const proc = Bun.spawn(cmd, { cwd: options?.cwd, stdout: "pipe", stderr: "pipe" });
-  const [stdout, stderr, code] = await Promise.all([
+  if (isClosed()) return CLOSED;
+  const proc = Bun.spawn(cmd, {
+    cwd: options?.cwd,
+    // One with a time limit is ended with all it started (proc-end.ts).
+    detached: options?.timeoutMs !== undefined,
+    ...(options?.env ? { env: { ...process.env, ...options.env } } : {}),
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const done = Promise.all([
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
     proc.exited,
-  ]);
-  return { code, stdout, stderr };
+  ]).then(([stdout, stderr, code]) => ({ code, stdout, stderr }));
+  if (options?.timeoutMs === undefined) return await done;
+  const { value, timedOut } = await finishWithin(proc, done, { timeoutMs: options.timeoutMs });
+  return value === null || timedOut ? TIMED_OUT : value;
 };
 
 export class CommandError extends Error {

@@ -1,4 +1,5 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { isRecord } from "../contract";
 import { type Chrome, findChrome, startChrome } from "./chrome";
 import { type PageOptions, photograph } from "./page";
 import { openWay, type Way } from "./staging-proxy";
@@ -118,6 +119,9 @@ describe.skipIf(program === null)("a page of staging", () => {
       "/capitals": `<p style="text-transform:uppercase">${TOKEN}</p>`,
       "/placeholder": `<input placeholder="${TOKEN}">`,
       "/button": `<input type=button value="${TOKEN}">`,
+      "/choice": `<select><option>One<option selected>${TOKEN}</select>`,
+      "/label": `<select><option selected label="${TOKEN}">One</select>`,
+      "/beside": `<label><input type=checkbox checked> ${TOKEN}</label>`,
       "/svg": `<svg width=400 height=40><text y=20>${TOKEN}</text></svg>`,
       "/late": `<p id=a></p><script>setTimeout(()=>{a.textContent="${TOKEN}"},1500)</script>`,
     };
@@ -146,14 +150,106 @@ describe.skipIf(program === null)("a page of staging", () => {
         <img src="https://evil.example/a"><img src="http://127.0.0.1:9/">
         <script>
           fetch("https://staging.example/other"); fetch("https://tracker.example/x").catch(()=>{});
-          new WebSocket("wss://socket.example/"); navigator.sendBeacon("https://beacon.example/", "a");
+          new WebSocket("wss://socket.example/");
         </script>`,
     };
     expect(await all(pages, ["/reach"])).toEqual({ "/reach": "a picture" });
     expect(new Set(staging.seen.map((one) => one.host))).toEqual(new Set(["staging.example"]));
-    for (const host of ["evil.example", "tracker.example", "socket.example", "beacon.example"]) {
+    for (const host of ["evil.example", "tracker.example", "socket.example"]) {
       expect(way?.refused).toContain(`${host}:443 isn't listed`);
     }
+  }, 60_000);
+
+  test("changes nothing there: only GET and HEAD go out, whatever sends them", async () => {
+    const post = (path: string, more = ""): string =>
+      `fetch("${path}",{method:"POST",body:"a"${more}}).catch(()=>{});`;
+    const script = { headers: { "content-type": "text/javascript" } };
+    const page = `<!doctype html><p>words</p><iframe name=f></iframe>
+      <script type=speculationrules>{"prefetch":[{"urls":["/ahead"],"eagerness":"immediate"}],
+        "prerender":[{"urls":["/ahead-page"],"eagerness":"immediate"}]}</script>
+      <form id=g action=/form method=post target=f></form>
+      <script>
+        ${post("/post")}${post("/kept", ",keepalive:true")}
+        fetch("/put",{method:"PUT"}).catch(()=>{}); fetch("/head",{method:"HEAD"}); fetch("/get");
+        navigator.sendBeacon("/beacon","a"); g.submit();
+        new Worker("/worker.js"); new SharedWorker("/shared.js");
+        navigator.serviceWorker.register("/service.js").catch((e)=>document.title=e);
+      </script>`;
+    staging.answer(({ path }) => {
+      const its = /^\/(\w+)\.js$/.exec(path)?.[1];
+      if (its) return new Response(`${post(`/from-${its}`)}fetch("/got-${its}")`, script);
+      return new Response(page, { headers: { "content-type": "text/html" } });
+    });
+    const { chrome: its, way: through } = await begin();
+    let unsent = 0;
+    const shot = await photograph(its, {
+      ...{ origin: ORIGIN, path: "/orders", proxy: through.proxy },
+      may: async () => true,
+      left: () => 40_000,
+      unsent: () => {
+        unsent += 1;
+      },
+    });
+    expect(shot).toHaveProperty("jpeg");
+    const sent = staging.seen.map((one) => `${one.method} ${one.path}`);
+    expect(sent.filter((one) => !/^(?:GET|HEAD) /.test(one))).toEqual([]);
+    const got = [
+      "HEAD /head",
+      "GET /get",
+      "GET /got-worker",
+      "GET /got-shared",
+      "GET /got-service",
+    ];
+    for (const one of got) expect(sent).toContain(one);
+    // Chrome's own, for a page nobody opened: past Wake's hand, so never.
+    expect(sent.filter((one) => one.includes("ahead"))).toEqual([]);
+    expect(unsent).toBe(8);
+  }, 60_000);
+
+  test("isn't photographed once its owner took it back while it settled", async () => {
+    serve({ "/orders": "<p>Orders</p>" });
+    const { chrome: its, way: through } = await begin();
+    const [asked, from] = [[] as string[], Date.now()];
+    const send: Chrome["send"] = (method, ...more) => {
+      asked.push(method);
+      return its.send(method, ...more);
+    };
+    const shot = await photograph(
+      { ...its, send },
+      {
+        ...{ origin: ORIGIN, path: "/orders", proxy: through.proxy },
+        may: async () => Date.now() - from < 2_500,
+        left: () => 40_000,
+      },
+    );
+    expect(shot).toEqual({ none: "it was stopped" });
+    expect(asked).toContain("Page.navigate");
+    expect(asked).not.toContain("Page.captureScreenshot");
+  }, 60_000);
+
+  test("keeps what is set, and none of what is typed", async () => {
+    const typed = ["text", "number", "date", "search", "password", "email", "tel", "url", "time"];
+    const value: Record<string, string> = { number: "4", date: "2026-01-02", time: "10:00" };
+    const page = `${typed.map((one) => `<input class=typed type=${one} value="${value[one] ?? "typed"}">`).join("")}
+      <input class=typed value=typed><textarea class=typed>typed</textarea><p id=e contenteditable>typed</p>
+      <input class=typed type=file id=u><input type=checkbox checked id=c><input type=radio checked id=r>
+      <input type=range value=80 id=s><select id=o><option>One<option selected>Two</select>
+      <script>const d=new DataTransfer();d.items.add(new File(["a"],"ada.pdf"));u.files=d.files</script>`;
+    serve({ "/form": page });
+    const { chrome: its, way: through } = await begin();
+    let session = "";
+    const send: Chrome["send"] = (method, params, at, ms) => {
+      if (method === "Page.navigate") session = at ?? "";
+      return its.send(method, params, at, ms);
+    };
+    const o = { origin: ORIGIN, path: "/form", proxy: through.proxy, may: async () => true };
+    const shot = await photograph({ ...its, send }, { ...o, left: () => 40_000 });
+    expect(shot).toHaveProperty("jpeg");
+    const expression = `JSON.stringify([[...document.querySelectorAll(".typed")].map(i=>i.value).join(""),
+      e.textContent,u.files.length,c.checked,r.checked,s.value,o.value])`;
+    const { result } = await its.send("Runtime.evaluate", { expression }, session);
+    const now: unknown = JSON.parse(isRecord(result) ? String(result.value) : "");
+    expect(now).toEqual(["", "", 0, true, true, "80", "Two"]);
   }, 60_000);
 
   test("asks for nothing any more once its owner took it back", async () => {

@@ -51,14 +51,19 @@ export async function deliver(
   summons: Summons,
   app: PairedApp,
   o: RunOptions,
-  over: () => boolean,
-  /** Whether its owner still allows it, asked before each time it goes out. */
-  may: () => Promise<boolean> = async () => true,
+  how: {
+    over: () => boolean;
+    /** Whether its owner still allows it, asked before each time it goes out. */
+    may?: () => Promise<boolean>;
+    /** What of it the app has already, whatever becomes of the proof. */
+    there?: string | undefined;
+  },
 ): Promise<Taken | null> {
+  const { over, may = async () => true, there } = how;
   const taken = o.prove ? await send(proof, o.prove, over, may) : null;
   const went = taken?.taken
     ? "sent to the app"
-    : `kept on this machine only (${taken ? taken.why : "the app takes none, or couldn't be reached"})`;
+    : `${there ? `${there}, but the proof is ` : ""}kept on this machine only (${taken ? taken.why : "the app takes none, or couldn't be reached"})`;
   o.onEvent?.(`${saw}, ${went}`);
   await keep(join(o.paths.home, "proofs.json"), {
     summons: summons.id,

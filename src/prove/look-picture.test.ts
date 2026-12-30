@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { nextIncidents } from "../commands/incidents";
 import { stagingLines, withStaging } from "../commands/staging";
 import { type Config, defaults } from "../config";
-import type { AnyProof } from "../contract-prove";
+import type { AnyProof, Taken } from "../contract-prove";
 import { exec } from "../exec";
 import { checkRules } from "../incident-rules";
 import { checkAsked } from "../incident-run";
@@ -41,8 +41,10 @@ async function run(
   o: {
     now?: () => Config;
     named?: Partial<Named>;
-    takes?: (n: number) => string | null;
+    takes?: (n: number) => string | null | Promise<string | null>;
     left?: number;
+    signal?: AbortSignal;
+    taken?: Taken;
   } = {},
 ) {
   const said: string[] = [];
@@ -61,6 +63,7 @@ async function run(
     },
     onStart: () => {},
     left: () => o.left ?? 45 * 60_000,
+    ...(o.signal ? { signal: o.signal } : {}),
     onEvent: (line: string) => said.push(line),
     picture: async (bytes: Uint8Array) => {
       events.push(`picture ${bytes[2]}`);
@@ -69,7 +72,7 @@ async function run(
     prove: async (proof: AnyProof) => {
       events.push(proof.what);
       sent.push(proof);
-      return { taken: true } as const;
+      return o.taken ?? { taken: true };
     },
   };
   const named = { request: null, picture: { path: "/orders" }, ...o.named };
@@ -161,6 +164,61 @@ describe("a picture of a fix", () => {
     expect(sent).toEqual([]);
   });
 
+  test("sends nothing more once it was stopped, or its time went by, on the way", async () => {
+    const stop = new AbortController();
+    const stopped = await run(async () => ({ seen: seen() }), {
+      signal: stop.signal,
+      takes: () => {
+        stop.abort();
+        return "id";
+      },
+    });
+    const late = await run(async () => ({ seen: seen() }), {
+      left: 2 * 60_000 + 300,
+      takes: async () => {
+        await Bun.sleep(600);
+        return "id";
+      },
+    });
+    for (const { events, sent, said } of [stopped, late]) {
+      expect(events).toEqual(["picture 2"]);
+      expect(sent).toEqual([]);
+      expect(said).toContain("one picture is with the app, without a proof");
+    }
+  });
+
+  test("whoever looks hears of a stop at once, and of the end of its time", async () => {
+    const hears: Work = ({ signal }) =>
+      new Promise((resolve) => {
+        signal?.addEventListener("abort", () => resolve({ none: "it heard" }), { once: true });
+      });
+    const stop = new AbortController();
+    const from = Date.now();
+    setTimeout(() => stop.abort(), 50);
+    const stopped = await run(hears, { signal: stop.signal });
+    expect(stopped).toEqual({ said: "", events: [], sent: [] });
+    const late = await run(hears, { left: 2 * 60_000 + 200 });
+    expect(late.said).toBe("no picture from staging: it heard");
+    expect(Date.now() - from).toBeLessThan(3_000);
+  });
+
+  test("one picture doesn't stand for both versions", async () => {
+    const { events, said } = await run(async () => ({ seen: seen() }), { takes: () => "id" });
+    expect(events).toEqual(["picture 2", "picture 1"]);
+    expect(said).toBe(
+      "no picture from staging: the app gave both pictures the same id; both pictures are with the app, without a proof",
+    );
+  });
+
+  test("the log tells pictures that arrived from a proof that didn't", async () => {
+    const { said } = await run(async () => ({ seen: seen() }), {
+      taken: { taken: false, why: "over" },
+    });
+    expect(said).toBe(
+      "staging, a picture of /orders without the fix and with it, both pictures are with the app, but the proof is kept on this machine only (over)",
+    );
+  });
+
   test("ends with its time, and is never begun without it", async () => {
     const hangs: Work = () => new Promise(() => {});
     for (const left of [2 * 60_000 + 200, 60_000]) {
@@ -168,7 +226,7 @@ describe("a picture of a fix", () => {
       expect(events).toEqual([]);
       expect(said).toContain("there was no time left for it");
     }
-  });
+  }, 10_000);
 });
 
 test("the config keeps the other addresses only beside the consent, and only whole ones", () => {

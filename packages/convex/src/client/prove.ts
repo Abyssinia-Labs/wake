@@ -16,6 +16,7 @@ import type {
   ProofTaken,
   RequestProof,
 } from "../component/proof.js";
+import { both, type PictureHooks } from "./pictures.js";
 
 /** A check's summons, its subject and agent as you gave them, and what its machine saw. */
 export type ProvedCheck<P extends AnyProof = Proof> = {
@@ -48,15 +49,16 @@ export type KeepPictureProof<DataModel extends GenericDataModel> = (
 ) => Promise<boolean>;
 
 /**
- * `keep` takes the test's proof; `o.request` and `o.picture` what came from
- * staging, each refused without it. Pictures need `registerRoutes`'s
- * `picture` too, which takes them first.
+ * `keep` takes the test's proof; `o.request` and `o.pictures` what came from
+ * staging, each refused without it. `registerRoutes` needs the same
+ * `pictures`, since its route takes the pictures themselves.
  */
 export function exposeProve<DataModel extends GenericDataModel = GenericDataModel>(
   component: ComponentApi,
   keep: KeepProof<DataModel>,
-  o: { request?: KeepRequestProof<DataModel>; picture?: KeepPictureProof<DataModel> } = {},
+  o: { request?: KeepRequestProof<DataModel>; pictures?: PictureHooks<DataModel> } = {},
 ) {
+  const pictures = both(o.pictures);
   return mutationGeneric({
     args: { key: v.string(), id: v.string(), proof: v.any() },
     handler: async (ctx: GenericMutationCtx<DataModel>, args): Promise<ProofTaken> => {
@@ -67,7 +69,7 @@ export function exposeProve<DataModel extends GenericDataModel = GenericDataMode
         proof.what === "request"
           ? o.request?.(ctx, { ...check, proof })
           : proof.what === "picture"
-            ? o.picture?.(ctx, { ...check, proof })
+            ? pictures?.keep(ctx, { ...check, proof })
             : keep(ctx, { ...check, proof });
       if (keeping === undefined) return { taken: false, why: "shape" };
       const kept = await keeping;

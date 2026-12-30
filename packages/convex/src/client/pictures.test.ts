@@ -2,9 +2,10 @@
 // Pictures of a fix on staging, through a host's own route: only the machine
 // running a check may send one, only a JPEG, and the proof that names them
 // comes after.
-import { expect, test } from "vitest";
+import { httpRouter, type RoutableMethod } from "convex/server";
+import { expect, test, vi } from "vitest";
 import { NOT_PICTURES, pictureBytes, pictureCases } from "../../../proof-cases.js";
-import { api } from "../../example/convex/_generated/api.js";
+import { api, components, internal } from "../../example/convex/_generated/api.js";
 import {
   BASE,
   claim,
@@ -15,6 +16,7 @@ import {
   summon,
 } from "../../example/test-host.js";
 import { newPlaceKey } from "../component/keys.js";
+import { exposeProve, type PictureHooks, registerRoutes } from "./index.js";
 
 const sender =
   (t: Harness, key: string) =>
@@ -71,8 +73,9 @@ test("each proof gets the answer the spec has for it", async () => {
   for (const [i, [, why]] of pictureCases(FIX, BASE).entries()) {
     const id = await summon(t, { subject: `check-${n++}` });
     await claim(t, key, id);
-    const [, sent] = (await sender(t, key)(id)) as [number, { picture: string }];
-    const ids = { before: sent.picture, after: sent.picture };
+    const picture = async () =>
+      ((await sender(t, key)(id)) as [number, { picture: string }])[1].picture;
+    const ids = { before: await picture(), after: await picture() };
     const [proof] = pictureCases(FIX, BASE, ids)[i] ?? [];
     const plain = JSON.parse(JSON.stringify(proof));
     const answer = why ? { taken: false, why } : { taken: true };
@@ -80,5 +83,68 @@ test("each proof gets the answer the spec has for it", async () => {
       proof,
       answer,
     ]);
+  }
+});
+
+test("a check that ends while its picture is on the way gets none", async () => {
+  const t = harness();
+  const key = await paired(t);
+  const id = await summon(t);
+  await claim(t, key, id);
+  const body = new ReadableStream<Uint8Array>({
+    async pull(to) {
+      await t.mutation(api.wake.finish, { key, id, outcome: "failed", reason: "stopped" });
+      to.enqueue(pictureBytes());
+      to.close();
+    },
+  });
+  const res = await t.fetch(`/wake/v1/prove/picture?id=${id}`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${key}` },
+    body,
+    duplex: "half",
+  } as RequestInit);
+  expect(await res.json()).toEqual({ taken: false, why: "over" });
+  expect(await files(t)).toEqual([]);
+});
+
+test("pictures are taken with both hooks or not at all", () => {
+  const mounted = (pictures?: PictureHooks): RoutableMethod | undefined => {
+    const http = httpRouter();
+    registerRoutes(http, components.wake, { app: "acme", ...(pictures ? { pictures } : {}) });
+    return http.lookup("/wake/v1/prove/picture", "POST")?.[1];
+  };
+  const store = async () => "file";
+  const keep = async () => true;
+  expect(mounted({ store, keep })).toBe("POST");
+  // What TypeScript would refuse, JavaScript lets through.
+  for (const half of [undefined, { store }, { keep }]) {
+    expect(mounted(half as unknown as PictureHooks)).toBeUndefined();
+  }
+  expect(exposeProve(components.wake, keep, { pictures: { store, keep } })).toBeDefined();
+});
+
+test("a picture no proof names goes a while after, and one that is named stays", async () => {
+  vi.useFakeTimers();
+  try {
+    const t = harness();
+    const key = await paired(t);
+    const id = await summon(t);
+    await claim(t, key, id);
+    const [, one] = (await sender(t, key)(id)) as [number, { picture: string }];
+    await sender(t, key)(id);
+    const proof = {
+      what: "picture",
+      name: "/orders",
+      after: { commit: FIX, picture: one.picture },
+    };
+    expect(await t.mutation(api.wake.prove, { key, id, proof })).toEqual({ taken: true });
+    expect(await t.mutation(internal.pictures.sweep, {})).toBe(0);
+    vi.setSystemTime(Date.now() + 3 * 24 * 60 * 60_000);
+    expect(await t.mutation(internal.pictures.sweep, {})).toBe(1);
+    expect((await files(t)).map((file) => file._id)).toEqual([one.picture]);
+    expect(await t.mutation(internal.pictures.sweep, {})).toBe(0);
+  } finally {
+    vi.useRealTimers();
   }
 });

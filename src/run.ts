@@ -109,8 +109,8 @@ export type RunOptions = {
   last?: Exec;
   /** Sends what Wake saw of a check's fix itself (`wake:prove`). */
   prove?: (proof: AnyProof) => Promise<Taken | null>;
-  /** Sends a picture for a proof, before it: the app's id for it. */
-  picture?: (jpeg: Uint8Array) => Promise<string | null>;
+  /** Sends a picture for a proof, before it: the app's id for it. `signal` ends it on its way. */
+  picture?: (jpeg: Uint8Array, signal: AbortSignal) => Promise<string | null>;
   /** The clone whose branch this run has to itself; null when there was none. */
   held?: string | null;
 };

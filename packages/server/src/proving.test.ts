@@ -85,6 +85,18 @@ for (const kind of STORES) {
       }
     });
 
+    test("a check that ends while its picture is on the way gets none", async () => {
+      const { wake, key, files } = await ready();
+      const id = await wake.summon(ask(check));
+      await wake.claim(key, id, YES);
+      const read = async (): Promise<Uint8Array> => {
+        await wake.finish(key, id, "failed", "stopped");
+        return pictureBytes();
+      };
+      expect(await wake.picture(key, id, read)).toEqual({ taken: false, why: "over" });
+      expect(files.size).toBe(0);
+    });
+
     test("an app with one of the two hooks, or none, takes none", async () => {
       for (const o of [{}, { onProof: () => "kept" as const, onPicture: () => "file" }]) {
         const { wake } = await testWake(kind, o);

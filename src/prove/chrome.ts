@@ -2,7 +2,7 @@
 // in a profile that goes afterwards, spoken to over a pipe that no other
 // program can reach. All it asks for goes through Wake's proxy
 // (staging-proxy.ts); its own sandbox stays on.
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { isRecord } from "../contract";
@@ -11,14 +11,24 @@ import { isRecord } from "../contract";
 export type Said = { method: string; params: Record<string, unknown>; session?: string };
 
 export type Chrome = {
+  /** Its answer, or a `ChromeError` once `ms` have gone without one. */
   send: (
     method: string,
     params?: Record<string, unknown>,
     session?: string,
+    ms?: number,
   ) => Promise<Record<string, unknown>>;
   on: (hear: (said: Said) => void) => void;
+  /** Once it is gone, whoever ended it. */
+  ended: Promise<void>;
   close: () => Promise<void>;
 };
+
+/** What stopped it, in Wake's own words alone: Chrome's can hold the page's. */
+export class ChromeError extends Error {}
+
+/** None of its answers is waited for without an end, and none until the whole look's. */
+const ANSWER_MS = 15_000;
 
 const FLAGS = [
   "--headless=new",
@@ -44,7 +54,13 @@ const FLAGS = [
   "--dns-prefetch-disable",
   "--disable-quic",
   "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+  // What it sends by itself, past the hand Wake has on a page's requests (page.ts): a POST
+  // to wherever the page wants to hear of errors.
+  "--disable-features=Reporting,NetworkErrorLogging",
+  "--block-new-web-contents",
 ];
+/** And what it fetches ahead for a page nobody opened: never (2). */
+const PREFERENCES = { net: { network_prediction_options: 2 } };
 
 /** Where it is on this machine, or null. Its owner's own, never one Wake fetched. */
 export async function findChrome(): Promise<string | null> {
@@ -82,10 +98,19 @@ async function endAll(group: number): Promise<void> {
 
 export async function startChrome(
   program: string,
-  o: { proxy: string; flags?: readonly string[] },
+  o: {
+    proxy: string;
+    flags?: readonly string[];
+    /** Ends it at once, with all it started. */
+    signal?: AbortSignal;
+    /** How long each answer may take, where a call doesn't say. */
+    answerMs?: number;
+  },
 ): Promise<Chrome> {
   const { host } = new URL(o.proxy);
   const profile = await mkdtemp(join(tmpdir(), "wake-chrome-"));
+  await mkdir(join(profile, "Default"));
+  await Bun.write(join(profile, "Default", "Preferences"), JSON.stringify(PREFERENCES));
   const proc = Bun.spawn(
     [
       ...["/bin/sh", "-c", PIPED, "sh", program, ...FLAGS],
@@ -104,6 +129,14 @@ export async function startChrome(
       env: { PATH: "/usr/bin:/bin", HOME: profile },
     },
   );
+  let ending: Promise<void> | undefined;
+  const end = (): Promise<void> => {
+    ending ??= endAll(proc.pid);
+    return ending;
+  };
+  const stop = (): void => void end();
+  o.signal?.addEventListener("abort", stop, { once: true });
+  if (o.signal?.aborted) stop();
   type Answer = { resolve: (v: Record<string, unknown>) => void; reject: (e: Error) => void };
   const waiting = new Map<number, Answer>();
   const hearing: ((said: Said) => void)[] = [];
@@ -143,17 +176,31 @@ export async function startChrome(
     .catch(() => undefined)
     .finally(() => {
       gone = true;
-      for (const one of waiting.values()) one.reject(new Error("Chrome ended"));
+      for (const one of waiting.values()) one.reject(new ChromeError("Chrome ended"));
       waiting.clear();
     });
 
-  return {
-    send: (method, params = {}, session) => {
-      if (gone) return Promise.reject(new Error("Chrome ended"));
+  const chrome: Chrome = {
+    send: (method, params = {}, session, ms = o.answerMs ?? ANSWER_MS) => {
+      if (gone) return Promise.reject(new ChromeError("Chrome ended"));
       last += 1;
       const id = last;
       const one = Promise.withResolvers<Record<string, unknown>>();
-      waiting.set(id, one);
+      const timer = setTimeout(() => {
+        waiting.delete(id);
+        const after = `within ${ms / 1000} seconds`;
+        one.reject(new ChromeError(`Chrome didn't answer ${method} ${after}`));
+      }, ms);
+      waiting.set(id, {
+        resolve: (v) => {
+          clearTimeout(timer);
+          one.resolve(v);
+        },
+        reject: (e) => {
+          clearTimeout(timer);
+          one.reject(e);
+        },
+      });
       proc.stdin.write(
         `${JSON.stringify({ id, method, params, ...(session ? { sessionId: session } : {}) })}\0`,
       );
@@ -161,11 +208,22 @@ export async function startChrome(
       return one.promise;
     },
     on: (hear) => void hearing.push(hear),
+    ended: reading,
     close: async () => {
-      await endAll(proc.pid);
+      o.signal?.removeEventListener("abort", stop);
+      await end();
       await proc.exited;
       await reading;
       await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     },
   };
+  try {
+    // Its first word: a start that went silent is told from a page that did.
+    await chrome.send("Browser.getVersion");
+  } catch (error) {
+    const why = o.signal?.aborted ? "was stopped" : gone ? "ended" : "never said a word";
+    await chrome.close();
+    throw new ChromeError(`Chrome was started and ${why}`, { cause: error });
+  }
+  return chrome;
 }

@@ -154,6 +154,8 @@ function readPicture(v: unknown): PictureProof | null {
   const after = pictureSideOf(one.after);
   const before = one.before === undefined ? undefined : pictureSideOf(one.before);
   if (!after || before === null) return null;
+  // One picture can't show two versions.
+  if (before?.picture === after.picture) return null;
   const { name, detail } = one;
   return {
     what: "picture",

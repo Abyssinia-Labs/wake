@@ -150,7 +150,9 @@ export async function staging(
     say(
       dim(
         "  And a picture of one page the check names, opened in this machine's Chrome, signed in as nobody.\n" +
-          "  Fields are emptied first, and a page that shows anything Wake would hide isn't photographed.\n" +
+          "  The page may only read: anything but GET and HEAD is refused. A WebSocket to a listed address stays open.\n" +
+          "  What is typed into a field is emptied first; checkboxes, sliders and choices stay as they are.\n" +
+          "  A page that shows anything Wake would hide isn't photographed.\n" +
           "  Wake can't read what is drawn in an image or a canvas: list only a staging the app's people may see.",
       ),
     );

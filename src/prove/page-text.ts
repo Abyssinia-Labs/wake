@@ -1,6 +1,6 @@
 // What a page shows, before a picture of it may leave this machine. Pixels
-// can't be scrubbed, so each field and each text with the account's e-mail is
-// emptied first, and then the text the page is laid out with is read again,
+// can't be scrubbed, so each field with something typed in it and each text
+// with the account's e-mail is emptied first, and then the text the page is laid out with is read again,
 // frames and shadow roots included. What can't be read for certain is a
 // reason for no picture, as anything is that the scrubber would hide.
 import { isRecord } from "../contract";
@@ -18,8 +18,11 @@ export type Frames = {
   apart: ReadonlyMap<string, string>;
 };
 
-/** Fields whose words are the page's own, or that show none. */
-const PLAIN = /^(?:button|submit|reset|image|checkbox|radio|hidden|color|range|file)$/;
+/**
+ * Fields nobody types in. What one of them is set to stays, since that is
+ * often the very thing a fix is about; its words are read as any text is.
+ */
+const PLAIN = /^(?:button|submit|reset|image|checkbox|radio|hidden|color|range)$/;
 
 type Found = {
   /** To be emptied, by the frame each is in. */
@@ -43,7 +46,7 @@ function attribute(node: Fields, name: string): string | undefined {
 }
 
 function isField(node: Fields, name: string): boolean {
-  if (name === "TEXTAREA" || name === "SELECT") return true;
+  if (name === "TEXTAREA") return true;
   if (name === "INPUT") return !PLAIN.test((attribute(node, "type") ?? "").toLowerCase());
   const editable = attribute(node, "contenteditable");
   return editable !== undefined && editable.toLowerCase() !== "false";
@@ -60,6 +63,9 @@ function walk(node: Fields, frame: string, email: string, found: Found, drawn = 
   }
   if (UNSEEN.test(name)) return;
   if (isField(node, name)) found.empty.push({ frame, node: id });
+  // Shown in place of the choice's text, and nowhere in the layout.
+  const label = /^OPT(?:ION|GROUP)$/.test(name) ? attribute(node, "label") : undefined;
+  if (label) found.drawn.push(label);
   const inside = isRecord(node.contentDocument) ? node.contentDocument : null;
   if (inside) walk(inside, text(node.frameId) || frame, email, found);
   else if (/^(?:IFRAME|FRAME|FENCEDFRAME)$/.test(name)) {
@@ -77,8 +83,7 @@ function walk(node: Fields, frame: string, email: string, found: Found, drawn = 
 /** Runs in a world of Wake's own, where no script of the page has changed what these do. */
 const EMPTY = `function () {
   if (this.nodeType === 3) { this.data = "\\u2026"; return; }
-  if (this instanceof HTMLSelectElement) this.selectedIndex = -1;
-  else if (this instanceof HTMLInputElement || this instanceof HTMLTextAreaElement) this.value = "";
+  if (this instanceof HTMLInputElement || this instanceof HTMLTextAreaElement) this.value = "";
   else this.textContent = "";
 }`;
 

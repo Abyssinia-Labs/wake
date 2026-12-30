@@ -21,6 +21,7 @@ import { keychain } from "../secrets";
 import { bold, dim, mark } from "../ui";
 import { httpProbes } from "./check-http";
 import {
+  bothOrNeither,
   expectStatus,
   expectUnpaired,
   NO_MERGES,
@@ -133,19 +134,22 @@ export async function checkApp(
       () => client.mutation(proveRef, { key: NOBODY, id: "x", proof: NO_PROOF }),
       NO_PROVE,
     ),
-    await expectUnpaired(
-      "wake:toMerge (optional) throws UNPAIRED",
-      () => client.query(toMergeRef, { key: NOBODY }),
-      NO_MERGES,
-    ),
-    await expectUnpaired(
-      "wake:merged (optional) throws UNPAIRED",
-      () =>
-        client.mutation(mergedRef, {
-          key: NOBODY,
-          id: "x",
-          outcome: { merged: false, why: "closed" },
-        }),
+    ...bothOrNeither(
+      await expectUnpaired(
+        "wake:toMerge (optional) throws UNPAIRED",
+        () => client.query(toMergeRef, { key: NOBODY }),
+        NO_MERGES,
+      ),
+      await expectUnpaired(
+        "wake:merged (optional) throws UNPAIRED",
+        () =>
+          client.mutation(mergedRef, {
+            key: NOBODY,
+            id: "x",
+            outcome: { merged: false, why: "closed" },
+          }),
+        NO_MERGES,
+      ),
       NO_MERGES,
     ),
   );

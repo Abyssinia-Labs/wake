@@ -10,11 +10,11 @@ import { mergesLine } from "../commands/repos";
 import { type Config, mergesAllowed } from "../config";
 import { asLiveFixes, type LiveFix, type MergeOutcome } from "../contract-merge";
 import { messageOf } from "../log";
-import { oneAtATime } from "../turns";
+import { ownTurns } from "../turns";
 import type { MergeCalls } from "./calls";
 import { type GitHub, NoAnswer } from "./github";
 import { type Judged, judge } from "./judge";
-import { type KeptMerge, sameFix, says } from "./kept";
+import { fixKey, givenUp, type KeptMerge, says } from "./kept";
 
 export type MergesDeps = {
   github: GitHub;
@@ -28,14 +28,12 @@ export type MergesDeps = {
 };
 
 /** What a place gives it: its calls, as long as it is connected. */
-export type MergePlace = { merges: MergeCalls };
+export type MergePlace = { merges: MergeCalls; connected(): boolean };
 
 const AGAIN_MS = 60_000;
 const MOST_AGAIN_MS = 60 * 60_000;
 /** How long checks may still run, and GitHub may make up its mind, before the owner hears of it. */
 export const WAIT_MS = 2 * 60 * 60_000;
-/** And how long a sign-in that can't merge waits, so that another machine's that can goes first. */
-export const RIGHTS_MS = 90_000;
 /** Merge calls GitHub refuses by its rules before that is the answer: a base that just moved passes. */
 export const MOST_REFUSED = 5;
 
@@ -50,10 +48,9 @@ type Tried = {
   after: number;
   tries: number;
   refused: number;
-  since: Partial<Record<Held, number>>;
+  /** Since when GitHub or its checks have kept it undecided. */
+  since: number | null;
 };
-/** What can keep a try from its answer for a while: GitHub or its checks, or the sign-in here. */
-type Held = "undecided" | "rights";
 /** `later` is why, as a line for the log. */
 type Step = { outcome: MergeOutcome } | { later: string } | null;
 
@@ -65,6 +62,7 @@ export class Merges {
   private readonly done = new Set<string>();
   /** Lines said once, by the fix or the app they are about. */
   private readonly noted = new Set<string>();
+  private readonly inTurn = ownTurns();
 
   constructor(private readonly o: MergesDeps) {}
 
@@ -87,7 +85,11 @@ export class Merges {
       this.watched.set(key, one);
       one.stop = place.merges.watch(
         (value) => this.heard(one, value),
-        () => this.once(domain, `${domain} doesn't say which fixes are live, so Wake merges none.`),
+        (missing) => {
+          one.fixes = [];
+          if (!missing) return;
+          this.once(domain, `${domain} doesn't say which fixes are live, so Wake merges none.`);
+        },
       );
     }
     this.pump();
@@ -105,6 +107,7 @@ export class Merges {
       one.fixes = fixes;
       this.pump();
     } catch (error) {
+      one.fixes = [];
       this.once(`${one.domain} list`, messageOf(error));
     }
   }
@@ -119,12 +122,12 @@ export class Merges {
     if (this.o.isPaused()) return;
     for (const one of this.watched.values()) {
       for (const fix of one.fixes) {
-        const key = `${one.domain} ${fix.id} ${fix.head}`;
+        const key = fixKey(one.domain, fix);
         if (this.done.has(key) || this.busy.has(key)) continue;
         if ((this.tried.get(key)?.after ?? 0) > this.now()) continue;
         this.busy.add(key);
         // One at a time in a repository: a merge moves the base under the next one.
-        void oneAtATime(`merge ${fix.repo}`, () => this.take(one, fix, key))
+        void this.inTurn(fix.repo, () => this.take(one, fix, key))
           .catch((error) => {
             this.later(key);
             this.once(key, `Could not merge ${nameOf(fix)}: ${messageOf(error)}`);
@@ -136,7 +139,7 @@ export class Merges {
 
   /** The next try, later each time. */
   private later(key: string): Tried {
-    const before = this.tried.get(key) ?? { after: 0, tries: 0, refused: 0, since: {} };
+    const before = this.tried.get(key) ?? { after: 0, tries: 0, refused: 0, since: null };
     const wait = Math.min(AGAIN_MS * 2 ** Math.min(before.tries, 10), MOST_AGAIN_MS);
     const next = { ...before, tries: before.tries + 1, after: this.now() + wait };
     this.tried.set(key, next);
@@ -150,27 +153,20 @@ export class Merges {
     return next;
   }
 
-  /** Whether `why` has held it for `most` by now, counted from the first time it did. */
-  private held(key: string, why: Held, most: number): boolean {
-    const next = this.soon(key);
-    const since = next.since[why] ?? this.now();
-    this.tried.set(key, { ...next, since: { [why]: since } });
-    return this.now() - since >= most;
-  }
-
   private async take(one: Watched, fix: LiveFix, key: string): Promise<void> {
     if (!this.wanted(one, fix)) return;
-    const mine = { domain: one.domain, id: fix.id, head: fix.head };
-    const before = (await this.o.kept()).find((other) => sameFix(other, mine));
-    if (before?.told) {
-      this.done.add(key);
-      return;
-    }
+    const kept = (await this.o.kept()).find((other) => fixKey(other.domain, other) === key);
+    const decided = kept ?? (await this.decide(one, fix, key));
+    if (decided) await this.tell(one, decided, key);
+  }
+
+  /** What became of the fix, kept before a word of it is said: from then on it is never decided again. */
+  private async decide(one: Watched, fix: LiveFix, key: string): Promise<KeptMerge | null> {
     const step = await this.settle(one, fix, key);
-    if (!step) return;
+    if (!step) return null;
     if ("later" in step) {
       this.once(key, step.later);
-      return;
+      return null;
     }
     const { outcome } = step;
     this.once(
@@ -179,27 +175,40 @@ export class Merges {
         ? `${nameOf(fix)} is merged, as ${outcome.commit.slice(0, 7)}: the version that went live on ${one.domain}.`
         : `Not merged: ${nameOf(fix)}. Live on ${one.domain}, but ${says(outcome.why)}.`,
     );
-    const { repo, pull } = fix;
-    const record = { ...mine, repo, pull, at: before?.at ?? this.now(), outcome };
-    await this.o.keep({ ...record, told: false });
-    const taken = await one.place.merges.tell(fix.id, outcome);
+    const decided = { ...fix, domain: one.domain, at: this.now(), outcome, told: false };
+    await this.o.keep(decided);
+    return decided;
+  }
+
+  /** Tells the app what was decided, again and again for a day when no answer comes. */
+  private async tell(one: Watched, decided: KeptMerge, key: string): Promise<void> {
+    const about = `what became of ${nameOf(decided)}`;
+    if (decided.told || givenUp(decided, this.now())) {
+      this.done.add(key);
+      if (!decided.told) this.once(`${key} told`, `${one.domain} never confirmed ${about}.`);
+      return;
+    }
+    const taken = await one.place.merges.tell(decided.id, decided.outcome);
     if (taken === null) {
       this.later(key);
       this.once(
         `${key} told`,
-        `${one.domain} hasn't heard about ${nameOf(fix)} yet; Wake tries again.`,
+        `${one.domain} hasn't confirmed ${about}; Wake tells it again, for a day at most.`,
       );
       return;
     }
-    if (!taken) this.o.note(`${one.domain} had an answer for ${nameOf(fix)} already.`);
+    if (!taken) this.o.note(`${one.domain} didn't take ${about}: it has another answer already.`);
     this.done.add(key);
-    await this.o.keep({ ...record, told: true });
+    await this.o.keep({ ...decided, told: true });
   }
 
-  /** Whether the app still lists it as live, and nothing here holds Wake back: asked again as a try goes on. */
+  /** Whether the app still lists this very fix as live, and nothing here holds Wake back: asked again as a try goes on. */
   private wanted(one: Watched, fix: LiveFix): boolean {
-    const listed = one.fixes.some((other) => other.id === fix.id && other.head === fix.head);
-    return listed && [...this.watched.values()].includes(one) && !this.o.isPaused();
+    const key = fixKey(one.domain, fix);
+    const listed = one.fixes.some((other) => fixKey(one.domain, other) === key);
+    // A list from before the connection went can have been withdrawn since.
+    const watched = one.place.connected() && [...this.watched.values()].includes(one);
+    return listed && watched && !this.o.isPaused();
   }
 
   private async allowed(domain: string, fix: LiveFix): Promise<boolean> {
@@ -229,7 +238,7 @@ export class Merges {
       // Refused, or the answer got lost: only what GitHub has now says which.
       const now = judge(fix, await this.o.github.look(fix));
       if (!("merge" in now)) return this.decided(now, fix, key);
-      if (made.refused === "rights") return this.decided(NO_RIGHTS, fix, key);
+      if (made.refused === "rights") return { outcome: { merged: false, why: "rights" } };
       const refused = (this.tried.get(key)?.refused ?? 0) + (made.refused === "rules" ? 1 : 0);
       if (refused >= MOST_REFUSED) return { outcome: { merged: false, why: "checks" } };
       this.tried.set(key, { ...this.later(key), refused });
@@ -243,23 +252,16 @@ export class Merges {
     }
   }
 
-  /** A verdict that may still change waits; any other is the answer. */
+  /** A verdict that may still change waits for a while; any other is the answer. */
   private decided(judged: Exclude<Judged, { merge: unknown }>, fix: LiveFix, key: string): Step {
-    if ("wait" in judged) {
-      if (this.held(key, "undecided", WAIT_MS))
-        return { outcome: { merged: false, why: "checks" } };
-      const why =
-        judged.wait === "checks" ? "its checks still run" : "GitHub is still looking at it";
-      return { later: `${nameOf(fix)} waits to be merged: ${why}` };
-    }
-    const { outcome } = judged;
-    if (outcome.merged || outcome.why !== "rights" || this.held(key, "rights", RIGHTS_MS)) {
-      return { outcome };
-    }
-    return { later: `${nameOf(fix)} waits to be merged: ${says("rights")}` };
+    if (!("wait" in judged)) return judged;
+    const next = this.soon(key);
+    const since = next.since ?? this.now();
+    this.tried.set(key, { ...next, since });
+    if (this.now() - since >= WAIT_MS) return { outcome: { merged: false, why: "checks" } };
+    const why = judged.wait === "checks" ? "its checks still run" : "GitHub is still looking at it";
+    return { later: `${nameOf(fix)} waits to be merged: ${why}` };
   }
 }
-
-const NO_RIGHTS = { outcome: { merged: false, why: "rights" } } as const;
 
 const nameOf = (fix: Pick<LiveFix, "repo" | "pull">): string => `${fix.repo}#${fix.pull}`;

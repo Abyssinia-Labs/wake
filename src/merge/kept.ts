@@ -4,21 +4,25 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type Paths, writeJson } from "../config";
-import { isCommit, isId, isRecord, isRepo } from "../contract";
-import { type MergeOutcome, NOT_MERGED, type NotMerged } from "../contract-merge";
+import { isBranch, isCommit, isId, isRecord, isRepo } from "../contract";
+import { type LiveFix, type MergeOutcome, NOT_MERGED, type NotMerged } from "../contract-merge";
 import { oneAtATime } from "../turns";
 
-export type KeptMerge = {
+export type KeptMerge = LiveFix & {
   domain: string;
-  id: string;
-  repo: string;
-  pull: number;
-  head: string;
+  /** When it was decided, which is also when the app was first told. */
   at: number;
+  /** Decided once: this is what the app is told, however often it takes. */
   outcome: MergeOutcome;
   /** Whether the app has answered it. */
   told: boolean;
 };
+
+/** How long an app that doesn't answer is told again. */
+export const TELL_MS = 24 * 60 * 60_000;
+/** Whether Wake has stopped telling the app, which never answered. */
+export const givenUp = (one: KeptMerge, now: number): boolean =>
+  !one.told && now - one.at >= TELL_MS;
 
 const KEEP = 50;
 
@@ -33,12 +37,13 @@ function outcomeOf(v: unknown): MergeOutcome | null {
 
 function keptOf(v: unknown): KeptMerge | null {
   if (!isRecord(v) || typeof v.domain !== "string" || !isId(v.id) || !isRepo(v.repo)) return null;
-  const { domain, id, repo, pull, head, at } = v;
+  const { domain, id, repo, pull, head, branch, base, at } = v;
   const outcome = outcomeOf(v.outcome);
   if (!outcome || typeof pull !== "number" || typeof at !== "number" || !isCommit(head)) {
     return null;
   }
-  return { domain, id, repo, pull, head, at, outcome, told: v.told === true };
+  if (!isBranch(branch) || !isBranch(base)) return null;
+  return { domain, id, repo, pull, head, branch, base, at, outcome, told: v.told === true };
 }
 
 /** Oldest first; an entry that can't be read is left out. */
@@ -51,14 +56,15 @@ export async function readKept(file: string): Promise<KeptMerge[]> {
   }
 }
 
-type Named = Pick<KeptMerge, "domain" | "id" | "head">;
-export const sameFix = (a: Named, b: Named): boolean =>
-  a.domain === b.domain && a.id === b.id && a.head === b.head;
+/** A fix by all that the app listed of it: another pull request under the same id is another fix. */
+export const fixKey = (domain: string, f: LiveFix): string =>
+  [domain, f.id, f.repo, f.pull, f.head, f.branch, f.base].join(" ");
 
 /** Adds it, in place of what was known of the same fix. */
 export async function keepMerge(file: string, one: KeptMerge): Promise<void> {
   await oneAtATime(file, async () => {
-    const others = (await readKept(file)).filter((other) => !sameFix(other, one));
+    const mine = fixKey(one.domain, one);
+    const others = (await readKept(file)).filter((other) => fixKey(other.domain, other) !== mine);
     await writeJson(file, [...others, one].slice(-KEEP));
   });
 }

@@ -355,8 +355,11 @@ first 20:
 
 The app MUST list only fixes of the place's agent's owner, and one only
 after that owner approved exactly `head`, signed in to the app, and once
-that version is live and well. It lists a fix no longer once an outcome of
-it was taken.
+that version is live and well. It lists a fix no longer once an outcome that
+settles it was taken, which is any but `rights`. A fix is all that is listed
+of it: with another `pull`, `head`, `branch` or `base` under the same `id` it
+is another one. Wake merges only what is on the list as it is now: a list it
+can't get or can't read is an empty one.
 
 `wake:merged`, `{ key, id, outcome }` → `{ "taken": true | false }`.
 `outcome` is `{ "merged": true, "commit": "…" }`, where `commit` is what the
@@ -372,13 +375,27 @@ default branch got, or `{ "merged": false, "why": "…" }` with one of:
 | `branch` | It isn't what Wake may merge: not a fix's branch, not of that same repository, not into its default branch, or not the `branch` and `base` listed. |
 
 `merged: true` is also the answer when somebody else merged it with exactly
-that `head`: a person, or the owner's other machine. The app keeps the first
-outcome of a fix, in one transaction or statement. The same one again is
-`taken` and changes nothing, so Wake can repeat a call whose answer got lost.
-Another one, an `id` that is no fix of this owner's, and an outcome of any
-other shape are `{ "taken": false }`. Every `merged: false` is the owner's to
-settle, and an app SHOULD say so with the reason and a link to the pull
-request.
+that `head`: a person, or the owner's other machine.
+
+**`rights` settles nothing.** It is a word about one machine: another of the
+owner's may still merge the fix. The app takes it, shows it to the owner, and
+MUST go on listing the fix. Any other outcome takes its place. Each machine
+says `rights` of a fix once and then leaves that fix alone.
+
+Every other outcome settles the fix, and the app keeps the first of those, in
+one transaction or statement. The same one again is `taken` and changes
+nothing, so Wake can repeat a call whose answer got lost. Any other one by
+then, `rights` too, an `id` that is no fix of this owner's, and an outcome of
+any other shape are `{ "taken": false }`.
+
+What a machine has decided about a fix, it doesn't decide again: until the app
+answers, Wake sends that same outcome, also after a restart, for 24 hours from
+the first time. Then it stops, and says to its owner that the app never
+confirmed it. An app that sees on GitHub what became of the pull request
+SHOULD settle the fix by that too.
+
+Every `merged: false` is the owner's to do, and an app SHOULD say so with the
+reason and a link to the pull request.
 
 Without them a person merges.
 
@@ -1004,9 +1021,9 @@ itself, from GitHub, right before it does:
   queue. Wake merges only what GitHub calls clean, and by a method the
   branch's rules allow: a merge commit if it may, which keeps `head` itself in
   the default branch, else a squash, else a rebase.
+- An answer of GitHub's with a part missing, or with a word Wake doesn't know,
+  is no answer: nothing is merged on it.
 - Checks that still run are waited for, up to two hours; then it is `checks`.
-  A sign-in that can't merge waits ninety seconds before it says `rights`, so
-  that another of the owner's machines that can merge does it first.
 - Each try begins by looking. When the answer to a merge got lost, Wake looks
   whether it was merged with that head before it says or does anything else.
   Until it can tell, it says nothing.

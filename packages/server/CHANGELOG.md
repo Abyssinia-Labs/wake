@@ -15,7 +15,7 @@ that serves wake/v1 over HTTP. What changed in `wakectl` is in
   release after 0.8.0.
 - **`merges` lets Wake merge a fix's pull request once the fix is live.** With it, `GET
   /wake/v1/merges` lists the owner's live fixes as you give them, and `POST /wake/v1/merged` brings
-  what became of each, for you to keep (`sameOutcome`). Wake merges at exactly the commit you name,
+  what became of each, for you to keep (`settles`, `sameOutcome`). Wake merges at exactly the commit you name,
   on a machine whose owner allowed it. Without it neither route is served. That needs the Wake
   release after 0.8.0.
 

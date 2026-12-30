@@ -8,7 +8,7 @@ import { consented } from "../consent";
 import { NOT_MERGED } from "../contract-merge";
 import { statusJson } from "../json";
 import { HEAD, MADE } from "../test-merge";
-import type { KeptMerge } from "./kept";
+import { type KeptMerge, TELL_MS } from "./kept";
 
 const colour = process.env.NO_COLOR;
 beforeAll(() => {
@@ -70,6 +70,8 @@ describe("what wakectl shows", () => {
     repo: "acme/widgets",
     pull: 12,
     head: HEAD,
+    branch: "acme-7-incident-fix-1",
+    base: "main",
     at: 0,
     outcome: { merged: true, commit: MADE },
     told: true,
@@ -95,7 +97,10 @@ describe("what wakectl shows", () => {
     ).join("\n");
     expect(lines).toContain("acme.dev\n  ✓ acme/widgets");
     expect(lines).toMatch(/#13 not merged: GitHub's checks, reviews or rules hold it/);
-    expect(lines).toContain("acme.dev hasn't heard it yet");
+    expect(lines).toContain("acme.dev: delivery not confirmed");
+    // A day on, Wake has stopped telling it.
+    const later = mergesLines(next, [kept("two", { told: false })], TELL_MS).join("\n");
+    expect(later).toContain("acme.dev never confirmed it");
     expect(lines).toContain("https://github.com/acme/widgets/pull/13");
     expect(lines).toContain(`#12 merged as ${MADE.slice(0, 7)}`);
     expect(lines.indexOf("#13")).toBeLessThan(lines.indexOf("#12"));

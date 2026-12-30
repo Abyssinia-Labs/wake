@@ -21,6 +21,7 @@ export {
   type MergeOutcome,
   type NotMerged,
   sameOutcome,
+  settles,
 } from "./merges";
 export type { Caller, CodeFor, Paired, Watched } from "./pairing";
 export {

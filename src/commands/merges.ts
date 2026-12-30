@@ -6,7 +6,7 @@
 import { type Config, changeConfig, incidentsAllowed, loadConfig, paths } from "../config";
 import { isRepo } from "../contract";
 import { say } from "../log";
-import { type KeptMerge, mergesFile, readKept, says } from "../merge/kept";
+import { givenUp, type KeptMerge, mergesFile, readKept, says } from "../merge/kept";
 import { ago, bold, cyan, dim, mark } from "../ui";
 import { domainOf, incidentsLine, withoutRepo } from "./repos";
 
@@ -15,9 +15,10 @@ const SHOWN = 10;
 
 function keptLines(one: KeptMerge, now: number): string[] {
   const name = bold(`${one.repo}#${one.pull}`);
-  const when = dim(
-    `· ${ago(one.at, now)}${one.told ? "" : ` · ${one.domain} hasn't heard it yet`}`,
-  );
+  const heard = givenUp(one, now)
+    ? ` · ${one.domain} never confirmed it`
+    : ` · ${one.domain}: delivery not confirmed`;
+  const when = dim(`· ${ago(one.at, now)}${one.told ? "" : heard}`);
   if (one.outcome.merged) {
     return [`  ${mark.ok()} ${name} merged as ${one.outcome.commit.slice(0, 7)} ${when}`];
   }

@@ -6,8 +6,12 @@ import { asKept, type MergeOutcome, mergedRef, toMergeRef } from "../contract-me
 import type { AppClient } from "../place";
 
 export type MergeCalls = {
-  /** Hears the list as the app sends it, each time it changes, until the answer is called. */
-  watch(onList: (value: unknown) => void, onMissing: () => void): () => void;
+  /**
+   * Hears the list as the app sends it, each time it changes, until the
+   * answer is called. `onNone` says that there is no list now, so what came
+   * before counts no more: `missing` when the app doesn't serve one.
+   */
+  watch(onList: (value: unknown) => void, onNone: (missing: boolean) => void): () => void;
   /** Whether the app kept it; null when it couldn't be reached. */
   tell(id: string, outcome: MergeOutcome): Promise<boolean | null>;
 };
@@ -19,10 +23,10 @@ export function convexMerges(
   refused: (error: unknown) => boolean,
 ): MergeCalls {
   return {
-    watch: (onList, onMissing) => {
+    watch: (onList, onNone) => {
       const stop = client.onUpdate(toMergeRef, { key }, onList, (error) => {
         // A production deployment says only "Server Error" for a function it lacks.
-        if (!refused(error)) onMissing();
+        onNone(!refused(error));
       });
       return () => stop();
     },
@@ -49,27 +53,30 @@ export type HttpCalls = {
 };
 
 export function httpMerges({ call, sleep, closed }: HttpCalls): MergeCalls {
-  const ask = async (stop: AbortSignal, onList: (v: unknown) => void, onMissing: () => void) => {
+  const ask = async (
+    stop: AbortSignal,
+    onList: (v: unknown) => void,
+    onNone: (missing: boolean) => void,
+  ) => {
     while (!stop.aborted) {
       let wait = ASK_MS;
       try {
         const res = await call("merges");
         if (stop.aborted) return;
         if (res.ok) onList(await res.json());
-        if (res.status === 404) {
-          onMissing();
-          wait = MISSING_MS;
-        }
+        else onNone(res.status === 404);
+        if (res.status === 404) wait = MISSING_MS;
       } catch {
-        // Not reached this time: asked again in a minute.
+        // Not reached, or no JSON: asked again in a minute, and nothing is merged until then.
+        if (!stop.aborted) onNone(false);
       }
       await sleep(wait, stop);
     }
   };
   return {
-    watch: (onList, onMissing) => {
+    watch: (onList, onNone) => {
       const mine = new AbortController();
-      void ask(AbortSignal.any([mine.signal, closed]), onList, onMissing);
+      void ask(AbortSignal.any([mine.signal, closed]), onList, onNone);
       return () => mine.abort();
     },
     tell: async (id, outcome) => {

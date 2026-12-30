@@ -62,7 +62,10 @@ test("each outcome gets the answer the spec has for it", async () => {
     ]);
   }
   const kept = await t.query(api.wake.toMerge, { key });
-  expect(kept).toHaveLength(mergeCases.filter(([, fits]) => !fits).length);
+  expect(kept).toHaveLength(
+    mergeCases.filter(([outcome, fits]) => !fits || (outcome as { why?: string }).why === "rights")
+      .length,
+  );
 });
 
 test("listed until its outcome is known, and one outcome each", async () => {
@@ -78,6 +81,23 @@ test("listed until its outcome is known, and one outcome each", async () => {
   expect(await tell(second, done)).toEqual({ taken: true });
   expect(await tell(second, { merged: false, why: "rights" })).toEqual({ taken: false });
   expect(await t.query(api.wake.toMerge, { key })).toEqual([]);
+});
+
+test("`rights` settles nothing: the fix stays listed, and another machine's outcome counts", async () => {
+  const t = harness();
+  const [key, second] = [await paired(t), await paired(t)];
+  const id = await live(t);
+  const tell = (by: string, outcome: unknown) =>
+    t.mutation(api.wake.merged, { key: by, id, outcome });
+  const rights = { merged: false, why: "rights" };
+  expect(await tell(key, rights)).toEqual({ taken: true });
+  expect(await tell(second, rights)).toEqual({ taken: true });
+  expect(await t.query(api.wake.toMerge, { key: second })).toEqual([{ id, ...fix }]);
+  expect(await tell(second, done)).toEqual({ taken: true });
+  expect(await t.query(api.wake.toMerge, { key })).toEqual([]);
+  // One that comes late takes nothing back.
+  expect(await tell(key, rights)).toEqual({ taken: false });
+  expect(await tell(key, done)).toEqual({ taken: true });
 });
 
 test("another owner's machine sees and says nothing, and a key that opens nothing is UNPAIRED", async () => {

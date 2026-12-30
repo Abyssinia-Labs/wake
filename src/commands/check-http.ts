@@ -2,7 +2,7 @@
 // transport"): each route refuses a key that opens nothing with 401
 // unpaired, and `started`, `waiting`, `prove`, `merges` and `merged`, being optional,
 // may answer 404.
-import { expectRefused, NO_MERGES, NO_PROVE, type Probe } from "./check-probe";
+import { bothOrNeither, expectRefused, NO_MERGES, NO_PROVE, type Probe } from "./check-probe";
 
 const BODY = { "content-type": "application/json" };
 
@@ -50,14 +50,17 @@ export async function httpProbes(
       post("prove", { id: "x", proof: null }),
       NO_PROVE,
     ),
-    await expectRefused(
-      "merges (optional) refuses it: 401 unpaired",
-      route("merges", { headers: { ...auth, accept: "application/json" } }),
-      NO_MERGES,
-    ),
-    await expectRefused(
-      "merged (optional) refuses it: 401 unpaired",
-      post("merged", { id: "x", outcome: { merged: false, why: "closed" } }),
+    ...bothOrNeither(
+      await expectRefused(
+        "merges (optional) refuses it: 401 unpaired",
+        route("merges", { headers: { ...auth, accept: "application/json" } }),
+        NO_MERGES,
+      ),
+      await expectRefused(
+        "merged (optional) refuses it: 401 unpaired",
+        post("merged", { id: "x", outcome: { merged: false, why: "closed" } }),
+        NO_MERGES,
+      ),
       NO_MERGES,
     ),
   ];

@@ -95,6 +95,16 @@ export async function expectUnpaired(
   }
 }
 
+/** Two that an app serves together or not at all, `optional` being what each says when it isn't there. */
+export function bothOrNeither(one: Probe, other: Probe, optional: string): Probe[] {
+  const missing = [one, other].filter((probe) => probe.ok && probe.detail === optional);
+  if (missing.length !== 1) return [one, other];
+  const detail = "the other of the two is: serve both, or neither";
+  return [one, other].map((probe) =>
+    missing.includes(probe) ? { ...probe, ok: false, detail } : probe,
+  );
+}
+
 /** Several probes as one line: ok when each is, saying which weren't, or what each noted. */
 export function together(what: string, probes: Probe[], note?: string): Probe {
   const failed = probes.filter((probe) => !probe.ok);

@@ -12,6 +12,7 @@ import {
   type RequestProof,
   sameOutcome,
   sameProof,
+  settles,
 } from "../../src/client/index.js";
 import { components } from "./_generated/api.js";
 
@@ -43,12 +44,12 @@ export const prove = exposeProve(
     },
   },
 );
-/** The fixes that are live, for Wake to merge, and what became of each: the first outcome is kept. */
+/** The fixes that are live, for Wake to merge, and what became of each: the first outcome that settles it is kept. */
 export const { toMerge, merged } = exposeMerges(components.wake, {
   list: async (ctx, { owner }) => {
     const live = await ctx.db
       .query("fixes")
-      .filter((q) => q.and(q.eq(q.field("owner"), owner), q.eq(q.field("outcome"), undefined)))
+      .filter((q) => q.and(q.eq(q.field("owner"), owner), q.neq(q.field("settled"), true)))
       .take(20);
     return live.map((row) => ({ id: String(row._id), ...(row.fix as Omit<LiveFix, "id">) }));
   },
@@ -58,8 +59,8 @@ export const { toMerge, merged } = exposeMerges(components.wake, {
       .filter((q) => q.eq(q.field("_id"), id))
       .first();
     if (row?.owner !== owner) return false;
-    if (row.outcome) return sameOutcome(row.outcome as MergeOutcome, outcome);
-    await ctx.db.patch(row._id as GenericId<"fixes">, { outcome });
+    if (row.settled) return sameOutcome(row.outcome as MergeOutcome, outcome);
+    await ctx.db.patch(row._id as GenericId<"fixes">, { outcome, settled: settles(outcome) });
     return true;
   },
 });

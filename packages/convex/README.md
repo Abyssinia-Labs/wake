@@ -276,9 +276,9 @@ process, never an agent's run, merges the pull request at exactly the commit
 you name:
 
 ```ts
-// schema.ts: a live fix, with outcome: v.optional(mergeOutcome)
+// schema.ts: a live fix, with outcome: v.optional(mergeOutcome) and settled: v.optional(v.boolean())
 export const { toMerge, merged } = exposeMerges<DataModel>(components.wake, {
-  // This owner's alone: approved by them at exactly `head`, live, and with no outcome yet.
+  // This owner's alone: approved by them at exactly `head`, live, and not settled.
   list: async (ctx, { owner }) =>
     (await liveFixes(ctx, owner)).map((fix) => ({
       id: fix._id, repo: fix.repo, pull: fix.pull, head: fix.commit, branch: fix.branch, base: "main",
@@ -286,8 +286,8 @@ export const { toMerge, merged } = exposeMerges<DataModel>(components.wake, {
   merged: async (ctx, { owner }, { id, outcome }) => {
     const fix = await liveFix(ctx, id);
     if (fix?.owner !== owner) return false;
-    if (fix.outcome) return sameOutcome(fix.outcome, outcome); // sent twice is fine, another one isn't
-    await ctx.db.patch(fix._id, { outcome });
+    if (fix.settled) return sameOutcome(fix.outcome, outcome); // sent twice is fine, another one isn't
+    await ctx.db.patch(fix._id, { outcome, settled: settles(outcome) });
     return true;
   },
 });
@@ -299,7 +299,8 @@ only you know. `branch` has to be named as a fix's
 `incident` summons. Wake asks GitHub itself whether it may be merged, and
 says `merged: false` with a `why` when not
 ([the reasons](../../docs/spec/wake-v1.md#waketomerge-query-and-wakemerged-mutation-both-optional)):
-then it is the owner's to do.
+then it is the owner's to do. `rights` is about that machine alone and settles
+nothing: show it, and go on listing the fix for the owner's other machines.
 Wake calls the first only on a machine whose owner ran `wakectl merges allow`
 for that repository, so you can't tell a machine that doesn't allow it from
 one that is asleep: show the owner the pull request until an outcome comes.

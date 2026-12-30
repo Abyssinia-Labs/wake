@@ -5,7 +5,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getFunctionName } from "convex/server";
-import { fix, HEAD, MADE } from "../test-merge";
+import { fix, MADE } from "../test-merge";
 import { convexMerges, httpMerges } from "./calls";
 import { type KeptMerge, keepMerge, mergesFile, readKept } from "./kept";
 
@@ -52,7 +52,7 @@ describe("over Convex", () => {
     expect(hear.stopped).toBe(true);
   });
 
-  test("a key that opens nothing now isn't an app without the function", () => {
+  test("a key that opens nothing now has no list, and isn't an app without the function", () => {
     const seen: unknown[] = [];
     const { hear, merges } = placed(
       () => null,
@@ -61,15 +61,13 @@ describe("over Convex", () => {
         return true;
       },
     );
-    let missing = 0;
+    const none: boolean[] = [];
     merges.watch(
       () => {},
-      () => {
-        missing += 1;
-      },
+      (missing) => none.push(missing),
     );
     hear.error?.(new Error("UNPAIRED"));
-    expect([seen.length, missing]).toEqual([1, 0]);
+    expect([seen.length, none]).toEqual([1, [false]]);
   });
 
   test("tells the outcome; an answer it can't read counts as none", async () => {
@@ -124,23 +122,32 @@ describe("over HTTP", () => {
     }
   });
 
-  test("a 404 is an app without it, asked again in an hour; a failure is neither", async () => {
-    let status = 404;
-    const { waits, closed, merges } = served(() => new Response("", { status }));
-    let missing = 0;
+  test("a 404 is an app without it, asked again in an hour; any other failure is no list for now", async () => {
+    const answers = [
+      () => new Response("", { status: 404 }),
+      () => new Response("", { status: 500 }),
+      () => new Response("<html>"),
+      () => {
+        throw new Error("offline");
+      },
+    ];
+    let asked = 0;
+    const { waits, closed, merges } = served(() => {
+      const next = answers[asked++];
+      if (next) return next();
+      closed.abort();
+      return new Response("", { status: 500 });
+    });
+    const none: boolean[] = [];
     merges.watch(
       () => {
         throw new Error("no list came");
       },
-      () => {
-        missing += 1;
-        status = 500;
-      },
+      (missing) => none.push(missing),
     );
-    await Bun.sleep(10);
-    closed.abort();
-    expect(missing).toBe(1);
-    expect(waits.slice(0, 2)).toEqual([3_600_000, 60_000]);
+    await Bun.sleep(20);
+    expect(none).toEqual([true, false, false, false]);
+    expect(waits.slice(0, 4)).toEqual([3_600_000, 60_000, 60_000, 60_000]);
   });
 
   test("tells the outcome in its body", async () => {
@@ -158,11 +165,8 @@ describe("what is kept", () => {
     for (const dir of dirs) await rm(dir, { recursive: true, force: true });
   });
   const one: KeptMerge = {
+    ...fix,
     domain: "acme.dev",
-    id: "row1",
-    repo: fix.repo,
-    pull: 12,
-    head: HEAD,
     at: 1,
     outcome: done,
     told: false,
@@ -180,6 +184,10 @@ describe("what is kept", () => {
       Array.from({ length: 60 }, (_, i) => keepMerge(file, { ...one, id: `other${i}` })),
     );
     expect(await readKept(file)).toHaveLength(50);
+    // Another pull request under the same id is another fix, and takes nobody's place.
+    await writeFile(file, JSON.stringify([one]));
+    await keepMerge(file, { ...one, pull: 14 });
+    expect(await readKept(file)).toEqual([one, { ...one, pull: 14 }]);
     const bad = [{ ...one, outcome: { merged: true } }, { ...one, head: "main" }, 7];
     await writeFile(file, JSON.stringify([one, ...bad]));
     expect(await readKept(file)).toEqual([one]);

@@ -29,15 +29,17 @@ const MOST = 20;
 
 export type MergeHooks<DataModel extends GenericDataModel> = {
   /**
-   * The fixes of `who.owner` alone that are live and whose outcome isn't
-   * known, oldest first. List one only once the owner approved exactly
-   * `head` and it is live and well: Wake merges what is here.
+   * The fixes of `who.owner` alone that are live and that nothing has
+   * settled yet (`settles`), oldest first. List one only once the owner
+   * approved exactly `head` and it is live and well: Wake merges what is here.
    */
   list: (ctx: GenericQueryCtx<DataModel>, who: MergeHolder) => Promise<LiveFix[]>;
   /**
    * What became of one, kept in the same transaction. True once it is kept
    * or when the same one already is (`sameOutcome`); false when there is no
-   * such fix of `who.owner`'s, or it has another outcome. Then list it no more.
+   * such fix of `who.owner`'s, or another outcome has settled it. Once one
+   * `settles` it, list it no more. `rights` doesn't: show it to the owner,
+   * go on listing the fix, and let any other outcome take its place.
    */
   merged: (
     ctx: GenericMutationCtx<DataModel>,

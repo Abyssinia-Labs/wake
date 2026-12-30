@@ -24,14 +24,14 @@ const answer = (pull: Fields = {}, repository: Fields = {}, baseRef: Fields = {}
         headRefOid: HEAD,
         headRefName: fix.branch,
         baseRefName: "main",
-        reviewDecision: "",
+        reviewDecision: null,
         mergeStateStatus: "CLEAN",
         isInMergeQueue: false,
         isMergeQueueEnabled: false,
         headRepository: { nameWithOwner: "Acme/Widgets" },
         mergeCommit: null,
         commits: { nodes: [{ commit: { statusCheckRollup: { state: "SUCCESS" } } }] },
-        baseRef: { branchProtectionRule: null, rules: { nodes: [] }, ...baseRef },
+        baseRef: { branchProtectionRule: null, rules: { totalCount: 0, nodes: [] }, ...baseRef },
         ...pull,
       },
     },
@@ -92,36 +92,130 @@ describe("looking", () => {
   });
 });
 
-describe("what isn't known counts against it", () => {
-  test("a field GitHub left out never opens the way", () => {
+/** The query's selections as a tree of names, its arguments left out. */
+type Selected = { name: string; inner: Selected[] };
+function selected(query: string): Selected[] {
+  const words = query.replace(/\([^)]*\)/g, "").match(/\.\.\. on \w+|\w+|[{}]/g) ?? [];
+  const inside = (): Selected[] => {
+    const found: Selected[] = [];
+    for (let word = words.shift(); word && word !== "}"; word = words.shift()) {
+      if (word === "{") found.at(-1)?.inner.push(...inside());
+      else found.push({ name: word, inner: [] });
+    }
+    return found;
+  };
+  return inside();
+}
+
+/** Every tree with one selection fewer, by what is gone. */
+function* withoutOne(tree: Selected[], path = ""): Generator<[string, Selected[]]> {
+  for (const [i, one] of tree.entries()) {
+    const at = `${path}.${one.name}`;
+    yield [at, tree.toSpliced(i, 1)];
+    for (const [gone, inner] of withoutOne(one.inner, at)) {
+      yield [gone, tree.with(i, { ...one, inner })];
+    }
+  }
+}
+
+/** What GitHub answers to those selections, of all that it has. */
+function answered(all: unknown, tree: Selected[]): unknown {
+  if (Array.isArray(all)) return all.map((one) => answered(one, tree));
+  if (typeof all !== "object" || all === null) return all;
+  const out: Fields = {};
+  for (const { name, inner } of tree) {
+    if (name.startsWith("...")) Object.assign(out, answered(all, inner));
+    else if (name in all) out[name] = answered((all as Fields)[name], inner);
+  }
+  return out;
+}
+
+const rule = (type: string, parameters: unknown = null) => ({ type, parameters });
+const only = (...allowed: string[]) => rule("PULL_REQUEST", { allowedMergeMethods: allowed });
+const ruled = (...nodes: unknown[]) => ({ rules: { totalCount: nodes.length, nodes } });
+
+// The PR 88 review, point 4: an answer without the review, the checks and the
+// rules read as "none of them", and was merged.
+describe("a part of the answer that isn't there is no answer", () => {
+  const whole = answer(
+    { mergeCommit: { oid: MADE } },
+    {},
+    {
+      ...ruled(only("MERGE"), rule("DELETION"), rule("REQUIRED_STATUS_CHECKS", {})),
+      branchProtectionRule: { requiresLinearHistory: false },
+    },
+  );
+
+  test("the query asks for every part Wake goes by, and for nothing else", async () => {
+    const { hub, asked } = gh(ran(whole));
+    await hub.look(fix);
+    const query = asked[0]?.find((one) => one.startsWith("query=")) ?? "";
+    const tree = selected(query.replace(/^[^{]*\{/, ""));
+    const { data } = whole as { data: unknown };
+    expect(pullOf({ data: answered(data, tree) })).toEqual({
+      ...open,
+      methods: ["merge"],
+      commit: MADE,
+    });
+    const gone = [...withoutOne(tree)];
+    expect(gone.length).toBeGreaterThan(30);
+    for (const [name, fewer] of gone) {
+      expect([name, pullOf({ data: answered(data, fewer) })]).toEqual([name, null]);
+    }
+  });
+
+  test("nor is one in a shape or with a word Wake doesn't know", async () => {
+    for (const one of [
+      answer({ reviewDecision: "" }),
+      answer({ reviewDecision: "MAYBE" }),
+      answer({ mergeStateStatus: "SPOTLESS" }),
+      answer({ mergeStateStatus: null }),
+      answer({ isDraft: null }),
+      answer({ commits: { nodes: [] } }),
+      answer({ commits: { nodes: [null] } }),
+      answer({ commits: { nodes: [{ commit: { statusCheckRollup: {} } }] } }),
+      answer({ commits: { nodes: [{ commit: { statusCheckRollup: { state: "FINE" } } }] } }),
+      answer({}, { mergeCommitAllowed: null }),
+      answer({}, { rebaseMergeAllowed: "true" }),
+      answer({}, {}, { rules: null }),
+      answer({}, {}, { rules: { totalCount: 101, nodes: [] } }),
+      answer({}, {}, { branchProtectionRule: {} }),
+      answer({}, {}, ruled(rule("PULL_REQUEST"))),
+      answer({}, {}, ruled(rule("PULL_REQUEST", { allowedMergeMethods: null }))),
+      answer({}, {}, ruled(only("MERGE", "OCTOPUS"))),
+      { ...(answer() as Fields), errors: [{ message: "Something went wrong" }] },
+    ]) {
+      const { hub } = gh(ran(one));
+      expect([one, await hub.look(fix).catch((error) => error)]).toEqual([
+        one,
+        expect.any(NoAnswer),
+      ]);
+    }
+  });
+
+  test("a null where GitHub says none is one", () => {
+    const none = pullOf(answer({ commits: { nodes: [{ commit: { statusCheckRollup: null } }] } }));
+    expect(none).toEqual({ ...open, checks: null });
     for (const [pull, repository] of [
-      [{ isDraft: undefined }, {}],
-      [{ isMergeQueueEnabled: undefined }, {}],
       [{ headRepository: null }, {}],
-      [{}, { isArchived: undefined }],
+      [{ baseRef: null }, {}],
       [{}, { viewerPermission: null }],
       [{}, { viewerPermission: "TRIAGE" }],
-      [{}, { mergeCommitAllowed: null, squashMergeAllowed: undefined, rebaseMergeAllowed: "true" }],
     ] satisfies [Fields, Fields][]) {
       expect(judge(fix, pullOf(answer(pull, repository)))).toMatchObject({
         outcome: { merged: false },
       });
     }
   });
+});
 
+describe("the way of merging", () => {
   test("the branch's rules pick the way of merging, for an administrator too", () => {
-    const only = (...allowed: string[]) => ({
-      type: "PULL_REQUEST",
-      parameters: { allowedMergeMethods: allowed },
-    });
     const methods = (baseRef: Fields) => pullOf(answer({}, {}, baseRef))?.methods;
-    const rules = (...nodes: unknown[]) => methods({ rules: { nodes } });
+    const rules = (...nodes: unknown[]) => methods(ruled(...nodes));
     expect(rules(only("SQUASH", "REBASE"))).toEqual(["squash", "rebase"]);
     expect(rules(only("SQUASH"), only("REBASE"))).toEqual([]);
-    expect(rules({ type: "REQUIRED_LINEAR_HISTORY", parameters: null })).toEqual([
-      "squash",
-      "rebase",
-    ]);
+    expect(rules(rule("REQUIRED_LINEAR_HISTORY"))).toEqual(["squash", "rebase"]);
     expect(methods({ branchProtectionRule: { requiresLinearHistory: true } })).not.toContain(
       "merge",
     );

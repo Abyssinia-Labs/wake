@@ -28,16 +28,18 @@ export type MergeHolder = { agent: string; owner: string; scope?: string };
 
 export type MergeHooks = {
   /**
-   * The fixes of `who.owner` alone that are live and whose outcome isn't
-   * known, oldest first. List one only once the owner approved exactly
-   * `head` and it is live and well: Wake merges what is here.
+   * The fixes of `who.owner` alone that are live and that nothing has
+   * settled yet (`settles`), oldest first. List one only once the owner
+   * approved exactly `head` and it is live and well: Wake merges what is here.
    */
   list: (who: MergeHolder) => LiveFix[] | Promise<LiveFix[]>;
   /**
    * What became of one. True once it is kept or when the same one already
    * is (`sameOutcome`); false when there is no such fix of `who.owner`'s, or
-   * it has another outcome. Keep it in one statement that asks for all of
-   * that, since two machines can call at once. Then list it no more.
+   * another outcome has settled it. Keep it in one statement that asks for
+   * all of that, since two machines can call at once. Once one `settles` it,
+   * list it no more. `rights` doesn't: show it to the owner, go on listing
+   * the fix, and let any other outcome take its place.
    */
   merged: (
     who: MergeHolder,
@@ -59,6 +61,14 @@ export function readOutcome(sent: unknown): MergeOutcome | null {
   }
   const known = WHYS.find((one) => one === why);
   return merged === false && commit === undefined && known ? { merged, why: known } : null;
+}
+
+/**
+ * Whether it ends the fix. `rights` is a word about one machine alone: the
+ * fix stays listed for the owner's others, and any other outcome replaces it.
+ */
+export function settles(outcome: MergeOutcome): boolean {
+  return outcome.merged || outcome.why !== "rights";
 }
 
 /** Whether two are the same, as when Wake sends one again after an answer that got lost. */

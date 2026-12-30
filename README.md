@@ -331,7 +331,8 @@ itself, with your `gh` sign-in, and merges only when all of it holds:
 
 When it can't be merged, the app and `wakectl merges` say why, once, and the
 rest is yours: there is a link to the pull request. When you merge it
-yourself, or another machine of yours does, Wake finds it done.
+yourself, or another machine of yours does, Wake finds it done. When only this
+machine's sign-in can't merge it, another machine of yours still can.
 
 - It is Wake's listener that merges, never an agent. No run can do it, and no
   `wakectl` command merges.

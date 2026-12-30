@@ -274,11 +274,12 @@ new Wake({
   app: "acme",
   store,
   merges: {
-    // This owner's alone: approved by them at exactly `head`, live, and with no outcome yet.
+    // This owner's alone: approved by them at exactly `head`, live, and not settled.
     list: ({ owner }) => liveFixes(owner), // [{ id, repo, pull, head, branch, base }]
     merged: async ({ owner }, { id, outcome }) => {
-      await db.run(sql`update fixes set outcome = ${JSON.stringify(outcome)}
-        where id = ${id} and owner = ${owner} and outcome is null`);
+      await db.run(sql`update fixes
+        set outcome = ${JSON.stringify(outcome)}, settled = ${settles(outcome) ? 1 : 0}
+        where id = ${id} and owner = ${owner} and settled = 0`);
       const kept = await outcomeOf(id, owner);
       return kept !== null && sameOutcome(kept, outcome); // sent twice is fine, another one isn't
     },
@@ -292,7 +293,9 @@ you know. `branch` has to be named as a fix's
 `incident` summons. Wake asks GitHub itself whether it may be merged, and
 says `merged: false` with a `why` when not
 ([the reasons](../../docs/spec/wake-v1.md#waketomerge-query-and-wakemerged-mutation-both-optional)):
-then it is the owner's to do. Without `merges` neither route is served.
+then it is the owner's to do. `rights` is about that machine alone and settles
+nothing: show it, and go on listing the fix for the owner's other machines.
+Without `merges` neither route is served.
 Wake calls the first only on a machine whose owner ran `wakectl merges allow`
 for that repository, so you can't tell a machine that doesn't allow it from
 one that is asleep: show the owner the pull request until an outcome comes.

@@ -53,6 +53,7 @@ const QUERY = `query($owner: String!, $name: String!, $pull: Int!) {
       baseRef {
         branchProtectionRule { requiresLinearHistory }
         rules(first: 100) {
+          totalCount
           nodes { type parameters { ... on PullRequestParameters { allowedMergeMethods } } }
         }
       }
@@ -60,13 +61,59 @@ const QUERY = `query($owner: String!, $name: String!, $pull: Int!) {
   }
 }`;
 
+/** Thrown and caught in here: a part of GitHub's answer isn't there, or isn't what it should be. */
+class Unread extends Error {}
+
+// Each reads one field in its one expected shape. A field that is missing is
+// never a "none": only GitHub's own null is, where it means that.
 type Fields = Record<string, unknown>;
-const at = (v: unknown, name: string): unknown => (isRecord(v) ? v[name] : undefined);
-const text = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
-const listed = (v: unknown): unknown[] => {
-  const nodes = at(v, "nodes");
-  return Array.isArray(nodes) ? nodes : [];
-};
+function record(v: unknown): Fields {
+  if (!isRecord(v)) throw new Unread();
+  return v;
+}
+function text(v: unknown): string {
+  if (typeof v !== "string" || v === "") throw new Unread();
+  return v;
+}
+function flag(v: unknown): boolean {
+  if (typeof v !== "boolean") throw new Unread();
+  return v;
+}
+function commitId(v: unknown): string {
+  if (!isCommit(v)) throw new Unread();
+  return v;
+}
+function list(v: unknown): unknown[] {
+  if (!Array.isArray(v)) throw new Unread();
+  return v;
+}
+function oneOf<T extends string>(known: readonly T[], v: unknown): T {
+  const found = known.find((one) => one === v);
+  if (!found) throw new Unread();
+  return found;
+}
+const orNull = <T>(v: unknown, read: (v: unknown) => T): T | null => (v === null ? null : read(v));
+
+const STATES = ["OPEN", "CLOSED", "MERGED"] as const;
+const REVIEWS = ["APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"] as const;
+const CHECKS = ["EXPECTED", "ERROR", "FAILURE", "PENDING", "SUCCESS"] as const;
+const STANDINGS = [
+  ...(["DIRTY", "UNKNOWN", "BLOCKED", "BEHIND"] as const),
+  ...(["DRAFT", "UNSTABLE", "HAS_HOOKS", "CLEAN"] as const),
+];
+const METHODS = ["MERGE", "SQUASH", "REBASE"] as const;
+
+/** One rule of the branch: whether it asks for a linear history, and the methods it names, if it does. */
+function ruleOf(v: unknown): { linear: boolean; only: string[] } {
+  const rule = record(v);
+  const type = text(rule.type);
+  const parameters = orNull(rule.parameters, record);
+  const named = type === "PULL_REQUEST" ? list(record(parameters).allowedMergeMethods) : METHODS;
+  return {
+    linear: type === "REQUIRED_LINEAR_HISTORY",
+    only: named.map((one) => oneOf(METHODS, one)),
+  };
+}
 
 /**
  * The ways of merging nothing forbids, a merge commit first: it keeps the
@@ -74,57 +121,66 @@ const listed = (v: unknown): unknown[] => {
  * read here, since GitHub doesn't hold an administrator to them.
  */
 function methodsOf(repository: Fields, base: unknown): Method[] {
-  const rules = listed(at(base, "rules"));
-  const linear =
-    at(at(base, "branchProtectionRule"), "requiresLinearHistory") === true ||
-    rules.some((rule) => at(rule, "type") === "REQUIRED_LINEAR_HISTORY");
-  const lists = rules
-    .map((rule) => at(at(rule, "parameters"), "allowedMergeMethods"))
-    .filter((one): one is unknown[] => Array.isArray(one));
-  const all: [Method, unknown][] = [
-    ["merge", repository.mergeCommitAllowed === true && !linear],
-    ["squash", repository.squashMergeAllowed],
-    ["rebase", repository.rebaseMergeAllowed],
+  const allowed: [Method, boolean][] = [
+    ["merge", flag(repository.mergeCommitAllowed)],
+    ["squash", flag(repository.squashMergeAllowed)],
+    ["rebase", flag(repository.rebaseMergeAllowed)],
   ];
-  return all
-    .filter(([method, allowed]) => {
-      return allowed === true && lists.every((list) => list.includes(method.toUpperCase()));
-    })
-    .map(([method]) => method);
+  const branch = orNull(base, record);
+  // The base is gone: there is nothing to merge into.
+  if (!branch) return [];
+  const protection = orNull(branch.branchProtectionRule, record);
+  const connection = record(branch.rules);
+  const rules = list(connection.nodes).map(ruleOf);
+  // One more than fits in the answer could be the one that forbids it.
+  if (connection.totalCount !== rules.length) throw new Unread();
+  const linear =
+    (protection !== null && flag(protection.requiresLinearHistory)) ||
+    rules.some((rule) => rule.linear);
+  return allowed
+    .filter(([method, on]) => on && !(method === "merge" && linear))
+    .map(([method]) => method)
+    .filter((method) => rules.every((rule) => rule.only.includes(method.toUpperCase())));
 }
 
-/** The answer to QUERY as a Pull; null for one with a field missing, which is no answer. */
-export function pullOf(answer: unknown): Pull | null {
-  const repository = at(at(answer, "data"), "repository");
-  const pull = at(repository, "pullRequest");
-  if (!isRecord(repository) || !isRecord(pull)) return null;
-  const { state } = pull;
-  const repo = text(repository.nameWithOwner);
-  const defaultBranch = text(at(repository.defaultBranchRef, "name"));
-  const [head, branch, base] = [pull.headRefOid, pull.headRefName, pull.baseRefName].map(text);
-  const status = text(pull.mergeStateStatus);
-  if (state !== "OPEN" && state !== "CLOSED" && state !== "MERGED") return null;
-  if (!repo || !defaultBranch || !head || !branch || !base || !status) return null;
-  const commit = at(pull.mergeCommit, "oid");
-  const [last] = listed(pull.commits);
+function read(answer: unknown): Pull {
+  // GitHub answers what it could, and says beside it what it couldn't.
+  if (record(answer).errors !== undefined) throw new Unread();
+  const repository = record(record(record(answer).data).repository);
+  const pull = record(repository.pullRequest);
+  const commits = list(record(pull.commits).nodes);
+  if (commits.length !== 1) throw new Unread();
+  const { statusCheckRollup } = record(record(commits[0]).commit);
+  const permission = orNull(repository.viewerPermission, text);
+  const [inQueue, hasQueue] = [flag(pull.isInMergeQueue), flag(pull.isMergeQueueEnabled)];
   return {
-    repo,
-    defaultBranch,
-    archived: repository.isArchived !== false,
-    mayWrite: ["ADMIN", "MAINTAIN", "WRITE"].includes(String(repository.viewerPermission)),
+    repo: text(repository.nameWithOwner),
+    defaultBranch: text(record(repository.defaultBranchRef).name),
+    archived: flag(repository.isArchived),
+    mayWrite: ["ADMIN", "MAINTAIN", "WRITE"].some((one) => one === permission),
     methods: methodsOf(repository, pull.baseRef),
-    state,
-    draft: pull.isDraft !== false,
-    head,
-    branch,
-    base,
-    from: text(at(pull.headRepository, "nameWithOwner")),
-    commit: isCommit(commit) ? commit : null,
-    status,
-    review: text(pull.reviewDecision),
-    queue: pull.isInMergeQueue !== false || pull.isMergeQueueEnabled !== false,
-    checks: text(at(at(at(last, "commit"), "statusCheckRollup"), "state")),
+    state: oneOf(STATES, pull.state),
+    draft: flag(pull.isDraft),
+    head: commitId(pull.headRefOid),
+    branch: text(pull.headRefName),
+    base: text(pull.baseRefName),
+    from: orNull(pull.headRepository, (one) => text(record(one).nameWithOwner)),
+    commit: orNull(pull.mergeCommit, (one) => commitId(record(one).oid)),
+    status: oneOf(STANDINGS, pull.mergeStateStatus),
+    review: orNull(pull.reviewDecision, (one) => oneOf(REVIEWS, one)),
+    queue: inQueue || hasQueue,
+    checks: orNull(statusCheckRollup, (one) => oneOf(CHECKS, record(one).state)),
   };
+}
+
+/** The answer to QUERY as a Pull; null for one with a part missing or unknown, which is no answer. */
+export function pullOf(answer: unknown): Pull | null {
+  try {
+    return read(answer);
+  } catch (error) {
+    if (error instanceof Unread) return null;
+    throw error;
+  }
 }
 
 function jsonOf(done: Spawned): unknown {
@@ -145,8 +201,8 @@ const statusOf = (done: Spawned): number =>
 function unseen(done: Spawned, answer: unknown): boolean {
   if (LIMITED.test(done.stderr)) return false;
   if (done.code === SIGNED_OUT || [401, 403, 404].includes(statusOf(done))) return true;
-  const errors = at(answer, "errors");
-  const kinds = (Array.isArray(errors) ? errors : []).map((one) => at(one, "type"));
+  const errors = isRecord(answer) ? answer.errors : null;
+  const kinds = (Array.isArray(errors) ? errors : []).map((one) => isRecord(one) && one.type);
   return kinds.some((one) => one === "NOT_FOUND" || one === "FORBIDDEN");
 }
 
@@ -165,7 +221,7 @@ export function github(gh: Gh): GitHub {
         throw new NoAnswer(lastLine(done.stderr));
       }
       const pull = pullOf(answer);
-      if (!pull) throw new NoAnswer("GitHub's answer has something missing");
+      if (!pull) throw new NoAnswer("GitHub's answer has a part missing that Wake goes by");
       return pull;
     },
     merge: async (fix, method) => {
@@ -177,8 +233,9 @@ export function github(gh: Gh): GitHub {
         ]);
         if (!done) return { refused: "rights", says: "gh isn't installed" };
         const answer = jsonOf(done);
-        const commit = at(answer, "sha");
-        if (done.code === 0 && at(answer, "merged") === true && isCommit(commit)) return { commit };
+        if (done.code === 0 && isRecord(answer) && answer.merged === true && isCommit(answer.sha)) {
+          return { commit: answer.sha };
+        }
         const says = lastLine(done.stderr) || "GitHub didn't say that it merged it";
         const status = statusOf(done);
         if (LIMITED.test(says)) return { refused: "unsure", says };

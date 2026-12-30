@@ -48,6 +48,14 @@ export function readOutcome(sent: unknown): MergeOutcome | null {
   return merged === false && commit === undefined && known ? { merged, why: known } : null;
 }
 
+/**
+ * Whether it ends the fix. `rights` is a word about one machine alone: the
+ * fix stays listed for the owner's others, and any other outcome replaces it.
+ */
+export function settles(outcome: MergeOutcome): boolean {
+  return outcome.merged || outcome.why !== "rights";
+}
+
 /** Whether two are the same, as when Wake sends one again after an answer that got lost. */
 export function sameOutcome(a: MergeOutcome, b: MergeOutcome): boolean {
   if (a.merged) return b.merged && a.commit === b.commit;

@@ -29,6 +29,7 @@ export {
   mergeOutcome,
   type NotMerged,
   sameOutcome,
+  settles,
 } from "../component/merges.js";
 export {
   type AnyProof,

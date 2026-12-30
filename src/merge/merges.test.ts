@@ -2,9 +2,9 @@
 // where this machine's owner said so.
 import { describe, expect, test } from "bun:test";
 import { type Config, defaults } from "../config";
-import { fakeApp, fakeGitHub, fix, HEAD, MADE, NEWER } from "../test-merge";
+import { fakeApp, fakeGitHub, fix, HEAD, MADE, NEWER, open } from "../test-merge";
 import { NoAnswer } from "./github";
-import type { KeptMerge } from "./kept";
+import { fixKey, type KeptMerge, TELL_MS } from "./kept";
 import { type MergePlace, Merges, type MergesDeps, MOST_REFUSED, WAIT_MS } from "./merges";
 
 const DOMAIN = "acme.dev";
@@ -35,7 +35,10 @@ function machine(github: MergesDeps["github"], config = allowing(), file: KeptMe
     isPaused: () => state.paused,
     kept: async () => state.file,
     keep: async (one) => {
-      state.file = [...state.file.filter((other) => other.id !== one.id), one];
+      state.file = [
+        ...state.file.filter((other) => fixKey(other.domain, other) !== fixKey(one.domain, one)),
+        one,
+      ];
     },
     note: (line) => notes.push(line),
     now: () => state.now,
@@ -65,6 +68,7 @@ test("a live fix is merged once, at its commit, and the app hears it once", asyn
     `acme/widgets#12 is merged, as ${MADE.slice(0, 7)}: the version that went live on acme.dev.`,
   ]);
   // Nor after a restart, while the app still lists it.
+  app.list([fix]);
   const again = machine(hub.github, allowing(), one.state.file);
   await again.tick({ [DOMAIN]: app.place });
   expect(app.told).toHaveLength(1);
@@ -133,6 +137,70 @@ test("a fix the app takes off its list while GitHub is asked isn't merged", asyn
   hub.hooks.look = () => app.list([]);
   await machine(hub.github).tick({ [DOMAIN]: app.place });
   expect(hub.calls).toEqual(["look"]);
+});
+
+describe("a list that is withdrawn", () => {
+  const ways: [string, (app: ReturnType<typeof fakeApp>) => void][] = [
+    ["by a 404", (app) => app.none(true)],
+    ["by an answer that didn't come", (app) => app.none(false)],
+    ["by one Wake can't read", (app) => app.list({ fixes: [fix] })],
+    ["by a connection that went", (app) => Object.assign(app.app, { connected: false })],
+    ["for another pull request under the same id", (app) => app.list([{ ...fix, pull: 14 }])],
+    [
+      "for another branch under the same id",
+      (app) => app.list([{ ...fix, branch: "x-incident-fix-2" }]),
+    ],
+  ];
+  for (const [how, withdraw] of ways) {
+    test(`${how}: what was on it isn't merged once its checks pass`, async () => {
+      const hub = fakeGitHub({ status: "BLOCKED", checks: "PENDING" });
+      const app = fakeApp();
+      const one = machine(hub.github);
+      await one.tick({ [DOMAIN]: app.place });
+      withdraw(app);
+      const seen = hub.calls.length;
+      if (hub.at.pull) Object.assign(hub.at.pull, { status: "CLEAN", checks: "SUCCESS" });
+      // Only the one that is listed now may be asked about: this GitHub has it on another branch.
+      for (let i = 0; i < 3; i += 1) await one.tick({ [DOMAIN]: app.place }, MINUTE);
+      if (!how.includes("under the same id")) expect(hub.calls).toHaveLength(seen);
+      else if (how.includes("branch")) expect(app.told).toEqual(no("branch") as never);
+      if (!how.includes("pull request")) expect(hub.made).toEqual([]);
+    });
+
+    test(`${how}, while GitHub is asked`, async () => {
+      const hub = fakeGitHub();
+      const app = fakeApp();
+      hub.hooks.look = () => {
+        if (hub.calls.length === 1) withdraw(app);
+      };
+      const asked: number[] = [];
+      const { github } = hub;
+      const one = machine({
+        ...github,
+        merge: async (which, method) => {
+          asked.push(which.pull);
+          return await github.merge(which, method);
+        },
+      });
+      await one.tick({ [DOMAIN]: app.place });
+      expect(asked).not.toContain(fix.pull);
+    });
+  }
+
+  test("counts again once it is back", async () => {
+    const hub = fakeGitHub();
+    const app = fakeApp();
+    app.app.connected = false;
+    const one = machine(hub.github);
+    await one.tick({ [DOMAIN]: app.place });
+    app.none(false);
+    app.app.connected = true;
+    await one.tick({ [DOMAIN]: app.place }, MINUTE);
+    expect(hub.calls).toEqual([]);
+    app.list([fix]);
+    await one.tick({ [DOMAIN]: app.place }, MINUTE);
+    expect(hub.made).toHaveLength(1);
+  });
 });
 
 test("another head is refused, also when it moves just before the merge", async () => {
@@ -204,19 +272,101 @@ describe("an answer that gets lost", () => {
     await after.tick({ [DOMAIN]: app.place });
     expect([hub.made.length, app.told]).toEqual([1, yes as never]);
   });
+
+  // The PR 88 review, point 2: a merge that was kept became `rights` after a restart.
+  test("what was decided is what is told, whatever GitHub says by then", async () => {
+    for (const [start, said] of [
+      [{}, yes],
+      [{ status: "DIRTY" }, no("conflict")],
+    ] satisfies [object, unknown][]) {
+      const hub = fakeGitHub(start);
+      const app = fakeApp();
+      app.app.reachable = false;
+      const one = machine(hub.github);
+      await one.tick({ [DOMAIN]: app.place });
+      const asked = hub.calls.length;
+      app.app.reachable = true;
+      // Signed out by now, or free to merge by now.
+      hub.at.pull = hub.made.length > 0 ? null : { ...open };
+      const after = machine(hub.github, allowing(), one.state.file);
+      await after.tick({ [DOMAIN]: app.place });
+      expect(app.told).toEqual(said as never);
+      expect(hub.calls).toHaveLength(asked);
+      expect(after.state.file).toHaveLength(1);
+    }
+  });
+
+  test("an app that never answers is told for a day, a restart in between or not", async () => {
+    const hub = fakeGitHub();
+    const app = fakeApp();
+    app.app.reachable = false;
+    let tells = 0;
+    const { tell } = app.place.merges;
+    app.place.merges.tell = async (id, outcome) => {
+      tells += 1;
+      return await tell(id, outcome);
+    };
+    let one = machine(hub.github);
+    let now = one.state.now;
+    const until = now + TELL_MS;
+    let last = now;
+    for (let i = 0; i < 7 * 24 * 2; i += 1) {
+      if (i % 5 === 0) {
+        one = machine(hub.github, allowing(), one.state.file);
+        one.state.now = now;
+      }
+      const before = tells;
+      await one.tick({ [DOMAIN]: app.place }, 30 * MINUTE);
+      now = one.state.now;
+      if (tells > before) last = now;
+    }
+    expect(tells).toBeGreaterThan(5);
+    expect(tells).toBeLessThan(60);
+    expect(last).toBeLessThan(until + 30 * MINUTE);
+    expect(hub.calls).toEqual(["look", "merge"]);
+    expect(one.state.file).toMatchObject([{ told: false, outcome: { merged: true } }]);
+    expect(one.notes.join()).toContain("never confirmed what became of acme/widgets#12");
+  });
 });
 
-test("two machines of one owner: one merges, the other finds it done", async () => {
-  const hub = fakeGitHub();
-  const app = fakeApp();
-  const [mine, other] = [machine(hub.github), machine(hub.github)];
-  await Promise.all([mine.tick({ [DOMAIN]: app.place }), other.tick({ [DOMAIN]: app.place })]);
-  expect(hub.made).toHaveLength(1);
-  // Both say the same of it, which the app takes.
-  expect(app.told.map(([, outcome]) => outcome)).toEqual([
-    { merged: true, commit: MADE },
-    { merged: true, commit: MADE },
-  ]);
+describe("two machines of one owner", () => {
+  test("at the same moment: both see it open, one merges, the other finds it done", async () => {
+    const hub = fakeGitHub();
+    // Neither goes on before both have looked: each has its own turns, as two processes have.
+    const both = Promise.withResolvers<void>();
+    hub.hooks.look = async () => {
+      if (hub.calls.filter((one) => one === "look").length >= 2) both.resolve();
+      await both.promise;
+    };
+    const app = fakeApp();
+    const [mine, other] = [machine(hub.github), machine(hub.github)];
+    await Promise.all([mine.tick({ [DOMAIN]: app.place }), other.tick({ [DOMAIN]: app.place })]);
+    expect(hub.calls.slice(0, 2)).toEqual(["look", "look"]);
+    expect(hub.calls.filter((one) => one === "merge")).toHaveLength(2);
+    expect(hub.made).toHaveLength(1);
+    // Both say the same of it, which the app takes.
+    expect(app.told).toEqual([...(yes as never[]), ...(yes as never[])]);
+    for (const one of [mine, other]) expect(one.state.file).toMatchObject([{ told: true }]);
+  });
+
+  // The PR 88 review, point 5: `rights` of one took the fix from the other, whose checks still ran.
+  test("one that can't merge says so once, and the other still does", async () => {
+    const hub = fakeGitHub({ status: "BLOCKED", checks: "PENDING" });
+    const app = fakeApp();
+    const able = machine(hub.github);
+    const unable = machine({ ...hub.github, look: async () => null });
+    const tick = async () => {
+      await able.tick({ [DOMAIN]: app.place }, MINUTE);
+      await unable.tick({ [DOMAIN]: app.place }, MINUTE);
+    };
+    for (let i = 0; i < 3; i += 1) await tick();
+    expect(app.told).toEqual(no("rights") as never);
+    if (hub.at.pull) Object.assign(hub.at.pull, { status: "CLEAN", checks: "SUCCESS" });
+    for (let i = 0; i < 3; i += 1) await tick();
+    expect(hub.made).toHaveLength(1);
+    expect(app.told).toEqual([...(no("rights") as never[]), ...(yes as never[])]);
+    expect(app.kept.get("row1")).toEqual({ merged: true, commit: MADE });
+  });
 });
 
 test("two agents of this machine paired with the app: one asks GitHub", async () => {
@@ -250,18 +400,6 @@ describe("what may still change", () => {
     expect(app.told).toEqual([]);
     await one.tick({ [DOMAIN]: app.place }, MINUTE);
     expect([hub.made, app.told]).toEqual([[], no("checks") as never]);
-  });
-
-  test("a sign-in that can't leaves another machine the time to, then says so", async () => {
-    const hub = fakeGitHub();
-    hub.at.pull = null;
-    const app = fakeApp();
-    const one = machine(hub.github);
-    await one.tick({ [DOMAIN]: app.place });
-    await one.tick({ [DOMAIN]: app.place }, MINUTE);
-    expect(app.told).toEqual([]);
-    await one.tick({ [DOMAIN]: app.place }, MINUTE);
-    expect(app.told).toEqual(no("rights") as never);
   });
 
   test("a refusal that passes is asked again, and one that stays is a rule's", async () => {

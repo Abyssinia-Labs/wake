@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { MERGE_COMMIT, mergeCases } from "../../merge-cases";
 import { wakeHandler } from "./handler";
-import { type LiveFix, type MergeHooks, type MergeOutcome, sameOutcome } from "./merges";
+import { type LiveFix, type MergeHooks, type MergeOutcome, sameOutcome, settles } from "./merges";
 import { pairedKey, STORES, testWake } from "./test-db";
 
 const fix: LiveFix = {
@@ -22,18 +22,22 @@ for (const kind of STORES) {
       const kept = new Map<string, MergeOutcome>();
       const fixes: LiveFix[] = [fix];
       const asked: unknown[] = [];
+      const settled = (id: string): boolean => {
+        const outcome = kept.get(id);
+        return outcome !== undefined && settles(outcome);
+      };
       let mine = owner;
       const merges: MergeHooks = {
         list: (who) => {
           asked.push(who);
           mine ??= who.owner;
-          return who.owner === mine ? fixes.filter((one) => !kept.has(one.id)) : [];
+          return who.owner === mine ? fixes.filter((one) => !settled(one.id)) : [];
         },
         merged: (who, { id, outcome }) => {
           mine ??= who.owner;
           if (who.owner !== mine || !fixes.some((one) => one.id === id)) return false;
           const before = kept.get(id);
-          if (before) return sameOutcome(before, outcome);
+          if (before && settles(before)) return sameOutcome(before, outcome);
           kept.set(id, outcome);
           return true;
         },
@@ -78,6 +82,20 @@ for (const kind of STORES) {
       expect(await tell(second, done)).toEqual([200, { taken: true }]);
       expect(await tell(second, { merged: false, why: "rights" })).toEqual([200, { taken: false }]);
       expect(await call(key, "merges")).toEqual([200, []]);
+    });
+
+    test("`rights` settles nothing: the fix stays listed, and another machine's outcome counts", async () => {
+      const { wake, key, call } = await ready();
+      const second = await pairedKey(wake, "Ada's other Mac");
+      const tell = (by: string, outcome: unknown) => call(by, "merged", { id: "f1", outcome });
+      const rights = { merged: false, why: "rights" };
+      expect(await tell(key, rights)).toEqual([200, { taken: true }]);
+      expect(await tell(second, rights)).toEqual([200, { taken: true }]);
+      expect(await call(second, "merges")).toEqual([200, [fix]]);
+      expect(await tell(second, done)).toEqual([200, { taken: true }]);
+      expect(await call(key, "merges")).toEqual([200, []]);
+      // One that comes late takes nothing back.
+      expect(await tell(key, rights)).toEqual([200, { taken: false }]);
     });
 
     test("another owner's machine gets nothing, and another key a 401", async () => {

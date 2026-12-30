@@ -123,16 +123,14 @@ describe("a Convex app's incidents", () => {
     const { calls, heard, notes, unpaired, merges } = connected();
     // Connecting alone asks for none: only a machine that may merge does (merge/merges.ts).
     expect(heard.has("wake:toMerge")).toBe(false);
-    let missing = 0;
+    const none: boolean[] = [];
     merges.watch(
       () => undefined,
-      () => {
-        missing += 1;
-      },
+      (missing) => none.push(missing),
     );
     heard.get("wake:toMerge")?.error(new Error("Could not find public function"));
-    expect([missing, unpaired, notes, calls]).toEqual([1, [], [], []]);
+    expect([none, unpaired, notes, calls]).toEqual([[true], [], [], []]);
     heard.get("wake:toMerge")?.error(new ConvexError("UNPAIRED"));
-    expect([missing, unpaired]).toEqual([1, ["app.example/claude"]]);
+    expect([none, unpaired]).toEqual([[true, false], ["app.example/claude"]]);
   });
 });

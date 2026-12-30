@@ -60,13 +60,59 @@ describe.skipIf(program === null)("a page of staging", () => {
     const made = await look();
     if ("none" in made) throw new Error(made.none);
     expect(made.seen).toMatchObject({
-      detail: "1280 by 800, signed in as nobody",
+      detail: "1280 by 800, signed in as nobody; both pictures are identical",
       before: { commit: base },
       after: { commit },
     });
     expect(made.seen.after.jpeg[0]).toBe(0xff);
     expect(pages()).toEqual(["staging.example", "old.staging.example"]);
     expect(said).toEqual([]);
+  }, 60_000);
+
+  test("says how many requests weren't sent, and nothing of two that differ", async () => {
+    staging.answer(({ host, path }) => {
+      if (path.startsWith("/version?")) return new Response(version.get(host) ?? "none");
+      const post = `<script>fetch("/count",{method:"POST"}).catch(()=>{})</script>`;
+      return new Response(`<!doctype html><p>${host}</p>${post}`, {
+        headers: { "content-type": "text/html" },
+      });
+    });
+    const made = await look();
+    expect("seen" in made && made.seen.detail).toBe(
+      "1280 by 800, signed in as nobody; requests refused, not being GET or HEAD: 2",
+    );
+  }, 60_000);
+
+  test("is none when it then names both versions at once", async () => {
+    // The two begin alike, as any two can for seven digits.
+    const near = `${commit.slice(0, 7)}${"c".repeat(33)}`;
+    let asked = 0;
+    staging.answer(({ path }) => {
+      if (!path.startsWith("/version?")) {
+        return new Response(page, { headers: { "content-type": "text/html" } });
+      }
+      asked += 1;
+      return new Response(asked === 1 ? commit : commit.slice(0, 7));
+    });
+    expect(await look({ settings: [fixed], base: near })).toEqual({
+      none: "https://staging.example: it no longer says that it runs that version",
+    });
+    expect(asked).toBe(2);
+  }, 60_000);
+
+  test("ends at once when it is stopped, not with its time", async () => {
+    const stop = new AbortController();
+    let from = 0;
+    staging.answer(({ path }) => {
+      if (path.startsWith("/version?")) return new Response(commit);
+      from = Date.now();
+      stop.abort();
+      // A page that never comes would hold it for its whole time.
+      return new Promise(() => {});
+    });
+    expect(await look({ settings: [fixed], signal: stop.signal })).toHaveProperty("none");
+    expect(from).toBeGreaterThan(0);
+    expect(Date.now() - from).toBeLessThan(5_000);
   }, 60_000);
 
   test("names what it asked for elsewhere, and loads that once it is listed", async () => {
@@ -115,7 +161,7 @@ test("nothing is opened without a Chrome, a listed staging or the fix on it", as
   });
   version.set("staging.example", commit);
   expect(await look({ chrome })).toEqual({
-    none: "https://staging.example: Chrome stopped, or couldn't open it",
+    none: "https://staging.example: Chrome was started and ended",
   });
   expect(pages()).toEqual([]);
 });

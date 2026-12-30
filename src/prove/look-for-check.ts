@@ -21,10 +21,12 @@ import { scrubLine } from "./scrub";
 import { type StagingSetting, stagingFor } from "./staging";
 import type { WhereOptions } from "./which-staging";
 
+/** What was begun when its time ended, or somebody ended it, may still take to put its things away. */
+const TIDY_MS = 4_000;
 /** All of it, however many addresses there are, and what it leaves for sending it and for the answer. */
 const LOOK_MS = 5 * 60_000;
 const ANSWER_MS = 2 * 60_000;
-const TAKEN_BACK = "its owner took it back meanwhile, or there was no time left";
+const TAKEN_BACK = "its owner took it back meanwhile or stopped it, or there was no time left";
 
 /** Where Wake may look for this summons, as `config` has it. */
 export function stagingOf(config: Config, app: PairedApp, summons: Summons): StagingSetting[] {
@@ -39,23 +41,33 @@ const REAL: LookWork = { request: look, picture: lookAtPage };
 
 /** What the check's yes names to look at there. */
 export type Named = Pick<Answer, "request" | "picture">;
-type Ready = { proof: AnyProof; saw: string } | { none: string };
+/** `there` is what the app has of it before any proof, for the log. */
+type Ready = ({ proof: AnyProof; saw: string } | { none: string }) & { there?: string };
 
 /** The app's own ids for what was photographed; the one without the fix may be missing, never the other. */
 async function sent(
   { detail, before, after }: Pictures,
   path: string,
   o: RunOptions,
+  signal: AbortSignal,
   still: () => Promise<boolean>,
-): Promise<PictureProof | null> {
+): Promise<({ proof: PictureProof } | { none: string }) & { there: string }> {
+  let taken = 0;
   const upload = async (one: PictureSide): Promise<PictureProofSide | null> => {
     // Asked before each goes out, not only before the proof that names them.
-    const picture = (await still()) ? ((await o.picture?.(one.jpeg)) ?? null) : null;
+    const picture = (await still()) ? ((await o.picture?.(one.jpeg, signal)) ?? null) : null;
+    if (picture !== null) taken += 1;
     return picture === null ? null : { commit: one.commit, picture };
   };
   const fix = await upload(after);
-  if (!fix) return null;
-  const old = before ? await upload(before) : null;
+  const old = fix && before ? await upload(before) : null;
+  const there = ["", "one picture is with the app", "both pictures are with the app"][taken] ?? "";
+  if (!(await still())) return { none: TAKEN_BACK, there };
+  if (!fix) return { none: "the app takes none, or couldn't be reached", there };
+  // One picture can't stand for two versions, and which it is nobody could tell.
+  if (old?.picture === fix.picture) {
+    return { none: "the app gave both pictures the same id", there };
+  }
   const name = scrubLine(path, [], PROOF_NAME);
   const proof: PictureProof = {
     what: "picture",
@@ -64,7 +76,7 @@ async function sent(
     ...(old ? { before: old } : {}),
     after: fix,
   };
-  return proof;
+  return { proof, there };
 }
 
 export async function lookAnswer(
@@ -76,21 +88,23 @@ export async function lookAnswer(
 ): Promise<void> {
   const { base = "", commit = "", staging } = summons;
   const { request, picture } = named;
-  const { signal } = o;
   if (!o.left || (!request && !picture)) return;
   const say = (line: string): void => o.onEvent?.(line);
   // One end for all of it, reading the owner's settings and tokens included: a staging
   // or a disk that hangs costs what it would have shown, and never the check's yes.
   const until = Date.now() + Math.min(LOOK_MS, o.left() - ANSWER_MS);
   const left = (): number => until - Date.now();
-  const late = { none: "there was no time left for it" };
+  const late: Ready = { none: "there was no time left for it" };
   if (left() <= 0) return say(`nothing from staging: ${late.none}`);
+  const time = AbortSignal.timeout(left());
+  // The only word on whether any of it goes on: what is running hears it, and nothing begins after it.
+  const signal = o.signal ? AbortSignal.any([time, o.signal]) : time;
   const now = async (): Promise<StagingSetting[]> =>
     stagingOf((await o.readConfig?.()) ?? o.config, app, summons);
   // Word for word: an address listed another way since is another consent.
   const listed = async (one: StagingSetting): Promise<boolean> =>
     (await now()).some((other) => Bun.deepEquals(other, one));
-  const over = (): boolean => signal?.aborted === true || (o.left?.() ?? 0) <= 0;
+  const over = (): boolean => signal.aborted;
 
   /** One kind of proof, from the owner's setting to the app. */
   const one = async (
@@ -103,7 +117,9 @@ export async function lookAnswer(
     let settings: StagingSetting[] = [];
     // Which of them it was about isn't in a proof, so all of them have to be there still.
     const still = async (): Promise<boolean> =>
-      (await soon(Promise.all(settings.map(listed)), left(), [false])).every((yes) => yes);
+      !over() &&
+      (await soon(Promise.all(settings.map(listed)), left(), [false], signal)).every(Boolean) &&
+      !over();
     const looking = async (): Promise<Ready | null> => {
       const all = await now();
       settings = all.filter(may);
@@ -112,19 +128,26 @@ export async function lookAnswer(
         settings,
         listed,
         ...(staging === undefined ? {} : { named: staging }),
-        ...{ base, commit, left, say },
-        ...(signal ? { signal } : {}),
+        ...{ base, commit, left, say, signal },
       };
       return await make(where, still);
     };
-    const ready = await soon(looking(), left(), late).catch((error: unknown) => {
+    const work = looking().catch((error: unknown): Ready => {
       say(`looking at staging stopped: ${messageOf(error)}`);
       return { none: "Wake hit an error on this machine" };
     });
-    if (ready === null || signal?.aborted) return;
-    if ("none" in ready) return say(`${what}: ${ready.none}`);
-    if (!(await still())) return say(`${what}: ${TAKEN_BACK}`);
-    await deliver(ready.proof, ready.saw, summons, app, o, over, still);
+    // Whatever it began ends by the same signal: a Chrome isn't left behind, nor its folder.
+    const ready =
+      (await soon(work, left(), undefined, signal)) ?? (await soon(work, TIDY_MS, late));
+    if (ready === null) return;
+    const { there } = ready;
+    // Whoever stopped the run knows, but not that something had gone out by then.
+    if (o.signal?.aborted && !there) return;
+    const no = (none: string): void =>
+      say(`${what}: ${none}${there ? `; ${there}, without a proof` : ""}`);
+    if ("none" in ready) return no(ready.none);
+    if (!(await still())) return no(TAKEN_BACK);
+    await deliver(ready.proof, ready.saw, summons, app, o, { over, may: still, there });
   };
 
   if (request) {
@@ -149,10 +172,11 @@ export async function lookAnswer(
         const made = await work.picture({ ...where, path, signedIn });
         if ("none" in made) return made;
         if (!(await still())) return { none: TAKEN_BACK };
-        const proof = await sent(made.seen, path, o, still);
-        if (!proof) return { none: "the app takes none, or couldn't be reached" };
+        const at = await sent(made.seen, path, o, signal, still);
+        if ("none" in at) return at;
+        const { proof, there } = at;
         const sides = proof.before ? "without the fix and with it" : "with the fix";
-        return { proof, saw: `staging, a picture of ${proof.name} ${sides}` };
+        return { proof, saw: `staging, a picture of ${proof.name} ${sides}`, there };
       },
       (all) =>
         all.some((setting) => setting.pictures)

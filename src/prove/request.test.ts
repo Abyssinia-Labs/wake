@@ -105,6 +105,17 @@ test("nothing when a deploy came in between, or it answers now this and now that
   expect(await ask({ settings: [fixed] })).toEqual({
     none: "https://staging.example: it no longer says that it runs that version",
   });
+  // What it answers then is how both versions begin, which says neither.
+  const near = `${commit.slice(0, 7)}${"c".repeat(33)}`;
+  n = 0;
+  staging.answer(({ path }) => {
+    if (!path.startsWith("/version?")) return new Response("ok");
+    n += 1;
+    return new Response(n === 1 ? commit : commit.slice(0, 7));
+  });
+  expect(await ask({ settings: [fixed], base: near })).toEqual({
+    none: "https://staging.example: it no longer says that it runs that version",
+  });
   staging.answer(({ path }) => {
     if (path.startsWith("/version?")) return new Response(commit);
     n += 1;

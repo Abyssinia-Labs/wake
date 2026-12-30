@@ -41,7 +41,7 @@ export {
   proofFields,
   requestProofFields,
 } from "../component/views.js";
-export type { KeepPicture } from "./pictures.js";
+export type { KeepPicture, PictureHooks } from "./pictures.js";
 export {
   exposeProve,
   type KeepPictureProof,

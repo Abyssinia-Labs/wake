@@ -41,6 +41,12 @@ const PAGES: Record<string, string> = {
   "/plain": `<form action="/submitted">${FIELDS}<button>Go</button></form>`,
   "/away": `<form action="https://b.staging.example/take" method=post>${FIELDS}<button>Go</button></form>`,
   "/code": `<form>${FIELDS}<input name=code><button>Go</button></form>${SEND}`,
+  // Beside the sign-in itself it tells others, before it, at the same time and after it.
+  "/chatty": `<form>${FIELDS}<button>Go</button></form><script>
+    const tell = (to) => fetch(to, { method: "POST" }).catch(() => {});
+    tell("/before"); addEventListener("submit", () => tell("https://b.staging.example/meanwhile"));
+  </script>${SEND}`,
+  "/after": `<p>words</p><script>fetch("/then", { method: "POST" }).catch(() => {})</script>`,
   "/home": "<p>Home</p>",
   "/orders": `<p>Orders of ${account.name}</p>`,
   "/secret": `<p>${account.password}</p>`,
@@ -66,10 +72,10 @@ beforeEach(() => {
 });
 afterAll(staging.stop);
 
-const look = (path: string, kept: Account | null = account) => {
+const look = (path: string, kept: Account | null = account, over: Partial<StagingSetting> = {}) => {
   const until = Date.now() + 60_000;
   return lookAtPage({
-    settings: [{ ...setting, signIn: "/login" }],
+    settings: [{ ...setting, signIn: "/login", ...over }],
     listed: async () => true,
     base: "a1".repeat(20),
     commit,
@@ -124,6 +130,19 @@ describe.skipIf(program === null)("signing in on staging", () => {
     for (const one of [code, none]) expect(one).toContain("shows no form with one password field");
     expect(written()).not.toContain("horse");
   }, 90_000);
+
+  test("may send its own address a POST for that, and nothing else one", async () => {
+    const also = ["https://b.staging.example"];
+    const made = await look("/after", account, { signIn: "/chatty", also });
+    expect(made).toMatchObject({
+      seen: {
+        detail:
+          "1280 by 800, signed in as a test account; requests refused, not being GET or HEAD: 3",
+      },
+    });
+    const posts = staging.seen.filter((one) => one.method !== "GET").map((one) => one.path);
+    expect(posts).toEqual(["/api/sign-in"]);
+  }, 60_000);
 
   test("isn't tried without its account", async () => {
     expect(await look("/orders", null)).toEqual({

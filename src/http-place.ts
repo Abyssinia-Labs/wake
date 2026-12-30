@@ -117,7 +117,7 @@ export function connectHttpPlace(
         return null;
       }
     },
-    picture: (summons, jpeg) => sendPicture(app, key, summons, jpeg, deps.fetch),
+    picture: (summons, jpeg, signal) => sendPicture(app, key, summons, jpeg, signal, deps.fetch),
   };
 
   const list = (value: unknown): void => {

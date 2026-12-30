@@ -310,9 +310,9 @@ And of a `picture`:
 | Field | Rule |
 | --- | --- |
 | `proof.name` | The page's path: `/orders`. As a request's, without the method. |
-| `proof.detail` | Optional: how large the page was opened and as whom, as above. |
+| `proof.detail` | Optional: how large the page was opened and as whom, whether both pictures are the same byte for byte, and how many requests of the page Wake refused for their method, as above. |
 | `proof.before` | Optional: the same as `after` on the version that broke. |
-| `proof.after` | `{ commit, picture }`: on the fix. `picture` is the id the app gave this picture when Wake sent it ([`prove/picture`](#post-httpbasewakev1provepictureid-optional)), 1 to 128 printable ASCII characters. The app MUST take only ids it gave for this very check, and answers any other with `other_proof`. |
+| `proof.after` | `{ commit, picture }`: on the fix. `picture` is the id the app gave this picture when Wake sent it ([`prove/picture`](#post-httpbasewakev1provepictureid-optional)), 1 to 128 printable ASCII characters. The app MUST take only ids it gave for this very check, and answers any other with `other_proof`. The same id in `before` and `after` is `shape`: one picture can't show two versions. |
 
 The app takes it only while the place that sends it holds the claim on that
 `incident-check`, only with `before.commit`, where there is one, its `base`
@@ -424,8 +424,10 @@ for it, or with `{ "taken": false, "why": "…" }`, where `why` is `not_yours`,
 `over`, `shape` (no JPEG, or too large) or `other_proof` (the app has as many
 for this check as it takes, which is at least two). `401` with
 `error: "unpaired"` as elsewhere. The app MUST check the key and the running
-check before it reads the body, MUST keep the picture with the check it was
-sent for, and MUST NOT serve it as anything but an image. Wake sends it to
+check before it reads the body, and the check again before it stores the
+picture, since it can end while the body arrives. It MUST give each picture an
+id of its own, two with the same bytes included, MUST keep it with the check
+it was sent for, and MUST NOT serve it as anything but an image. Wake sends it to
 the `httpBase` it knows from pairing, follows no redirect, and doesn't send
 it again. An app that takes no pictures doesn't serve it, and answers `404`.
 
@@ -960,25 +962,46 @@ owner's setting read again, the one end. Beside that:
 - Its page can load only from the address and from
   the others the owner listed for it (`--also`), all over `https` and at
   public addresses. The page itself has to end at the address.
+- Only `GET` and `HEAD` go out, whichever part of the page asks. Everything
+  else is refused, the question a browser asks another address first
+  (`OPTIONS`) included, and `detail` says how many were. The one exception is
+  a `POST` to the address itself while Wake signs in: from sending the form
+  until it is gone. That alone is no
+  reason for no picture, and what a page loads that way is missing on it.
+  **A WebSocket to a listed address stays open**, since
+  some pages show nothing without one, and Wake can't tell what goes over it:
+  a page that changes something that way by itself does so here too.
 - No script of the page runs any more when the picture is made. Wake empties
-  every form field first, then reads all the text the page shows, in its
-  frames and shadow roots too. The account's e-mail or name is blanked wherever it shows.
-  Where the text holds the account's password, or anything Wake would take out
-  of an output, there is no picture, and none where a part of the page can't
-  be read, such as a PDF. The machine's log says which kind of thing it was.
+  what is typed first: text, numbers, dates, searches, passwords, file names
+  and anything else that can be written in. What is only set stays, since it
+  is often what the fix is about: checkboxes, radio buttons, sliders, colours
+  and the choice of a list. Then Wake reads all the text the page shows, in
+  its frames and shadow roots too, the choices and the words beside such a
+  control included. The account's e-mail or name is blanked wherever it
+  shows. Where the text holds the account's password, or anything Wake would
+  take out of an output, there is no picture, and none where a part of the page can't be
+  read, such as a PDF. The machine's log says which kind of thing it was.
+- The owner's setting is read once more right before the picture is taken.
 - **What it can't see** is what is drawn: text in an image, a video or a
-  canvas goes with the picture as it is, and so does a secret in pieces that
-  don't touch. An owner SHOULD list only a staging whose pages the app's
-  people may see, SHOULD give an account made for this alone, and an app SHOULD show a picture only
-  to people who may read the repository.
+  canvas goes with the picture as it is, and so does a secret whose pieces
+  stand apart on the page. An owner SHOULD list only a staging
+  whose pages the app's people may see and SHOULD give an account made for
+  this alone, and an app SHOULD show a picture only to people who may read
+  the repository.
 - The pictures are sent first, each by
   [`prove/picture`](#post-httpbasewakev1provepictureid-optional), then the
   proof with the ids the app gave them. An app that takes none gets no proof
-  of it, and the pictures stay nowhere. A picture whose proof never comes is
-  the app's to remove: once its check has ended, no proof will name it.
+  of it, and the pictures stay nowhere. Two pictures may look the same, but
+  where the app gave both one id, Wake sends no proof.
+- A stop, or the end of the look's time, ends all of it at once: the browser
+  with everything it started, a picture on its way, and whatever would have
+  come after it. So a picture can reach an app and its proof never. It is the
+  app's to remove: now and then, it removes the pictures no proof names a
+  while after their check has ended. Doing that only at the moment the check
+  ends isn't enough, since a picture can arrive in that very moment.
 
 A `GET` that changes something is the app's own fault, and Wake can't tell
-that it does; it is made up to six times. Any other method stays out: the
+that it does; one a check names is made up to six times. Any other method stays out: the
 request that failed for a person is somebody's own data, sent again it would
 be done again, and on staging it could reach payments or people. An app that
 wants such a failure replayed gives the check a tool of its own for that.

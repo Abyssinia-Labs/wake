@@ -21,8 +21,8 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
   `wakectl staging allow`, a check may also name one page. Wake opens it in the Chrome on this
   machine, signed in as nobody, and sends the app a picture with the fix, and one without it where
   another address still runs the broken version. The page loads only from its address and each
-  `--also https://…` you list. Fields are emptied first, and a page that shows anything Wake would
-  hide isn't photographed. Wake can't read text inside images or a canvas, so use it only for a
+  `--also https://…` you list, and sends nothing but `GET` and `HEAD`. What is typed into a field is
+  emptied first, and a page that shows anything Wake would hide isn't photographed. Wake can't read text inside images or a canvas, so use it only for a
   staging the app's people may see. Off until you say so.
 - **Wake can sign in on staging for a picture, with an account you made for it.** `wakectl staging
   sign-in <owner/name> --url https://staging.example.com --at /login` asks for its e-mail and

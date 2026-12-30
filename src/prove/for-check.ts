@@ -82,7 +82,7 @@ export async function proveAnswer(
   }
   const { proof } = proved;
   const saw = `${titleOf(test)}: ${proof.before.result} without the fix, ${proof.after.result} with it`;
-  const taken = await deliver(proof, saw, summons, app, o, over);
+  const taken = await deliver(proof, saw, summons, app, o, { over });
   if (!shows(proof)) return against(proof);
   if (taken?.taken) return undefined;
   return taken

@@ -123,6 +123,8 @@ export function pictureCases(
     [good, null],
     [bare, null],
     [{ ...bare, before: null }, "shape"],
+    // One picture can't show both versions.
+    [{ ...good, before: { ...before, picture: ids.after } }, "shape"],
     [{ ...bare, name: "orders" }, "shape"],
     [{ ...bare, name: "GET /orders" }, "shape"],
     [{ ...bare, name: "//staging.example/orders" }, "shape"],

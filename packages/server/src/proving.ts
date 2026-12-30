@@ -40,7 +40,8 @@ export type PictureProofHook = (
  * Keeps one picture, a JPEG of at most a megabyte, and answers your own id
  * for it (1 to 128 printable characters), or null to refuse it. The proof
  * that names it comes a moment later, or never: keep which check it was for,
- * and remove those no proof names once the check has ended (`hooks.ended`).
+ * and now and then remove those no proof names, a while after their check has
+ * ended.
  */
 export type PictureHook = (
   check: SummonsRow,
@@ -103,11 +104,14 @@ export async function picture(
 ): Promise<PictureTaken | null> {
   if (!c.onPicture) return null;
   const place = await placeOf(c, key);
+  const before = notRunning(await c.store.summonsById(id), place.id);
+  if (before) return { taken: false, why: before };
+  const jpeg = await read();
+  if (!jpeg || !isPicture(jpeg)) return { taken: false, why: "shape" };
+  // A megabyte takes its time, and the check can have ended while it came.
   const row = await c.store.summonsById(id);
   const not = notRunning(row, place.id);
   if (not || !row) return { taken: false, why: not ?? "not_yours" };
-  const jpeg = await read();
-  if (!jpeg || !isPicture(jpeg)) return { taken: false, why: "shape" };
   const kept = await c.onPicture(row, jpeg);
   return kept === null ? { taken: false, why: "other_proof" } : { picture: kept };
 }

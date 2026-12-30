@@ -127,7 +127,7 @@ export function connectPlace(
         return null;
       }
     },
-    picture: (id, jpeg) => sendPicture(app, key, id, jpeg),
+    picture: (id, jpeg, signal) => sendPicture(app, key, id, jpeg, signal),
   };
 
   /** The summonses in one list, those Wake can't read said and left out. */

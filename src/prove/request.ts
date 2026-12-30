@@ -9,8 +9,7 @@ import { type Answered, type Ask, ask } from "./ask-staging";
 import { scrub, scrubLine } from "./scrub";
 import { type StagingRequest, targetOf } from "./staging";
 import { openWay } from "./staging-proxy";
-import { commitAt } from "./version-at";
-import { type At, found, inTime, unlisted, type WhereOptions } from "./which-staging";
+import { type At, found, inTime, stillRuns, unlisted, type WhereOptions } from "./which-staging";
 
 /** On each version, so six are the most of a whole look: one address for the fix, and one without it. */
 const TIMES = 3;
@@ -47,7 +46,8 @@ function shown(answered: Answered, access: AccessToken | undefined): string {
 type Series = { side: RequestSide; cached: boolean } | { none: string };
 
 /** The request at one address, three times, and its version once more. */
-async function series({ setting, ask: at }: At, commit: string, once: Once): Promise<Series> {
+async function series(o: LookOptions, one: At, commit: string, once: Once): Promise<Series> {
+  const at = one.ask;
   const first = await once(at);
   if ("none" in first) return first;
   let { cached } = first;
@@ -58,8 +58,7 @@ async function series({ setting, ask: at }: At, commit: string, once: Once): Pro
     cached ||= again.cached;
   }
   // A deploy in the middle would have answered for another version.
-  const now = await commitAt(setting, at);
-  if ("none" in now || !commit.startsWith(now.commit)) {
+  if (!(await stillRuns(o, one, commit))) {
     return { none: "it no longer says that it runs that version" };
   }
   const output = shown(first, at.access);
@@ -82,9 +81,9 @@ export async function look(o: LookOptions): Promise<{ proof: RequestProof } | { 
       return await ask(o.request, one);
     };
     // The fix first: nothing about the old version may cost it.
-    const after = await series(at.fix, o.commit, once);
+    const after = await series(o, at.fix, o.commit, once);
     if ("none" in after) return { none: `${at.fix.setting.origin}: ${after.none}` };
-    const before = at.old ? await series(at.old, o.base, once) : null;
+    const before = at.old ? await series(o, at.old, o.base, once) : null;
     if (before && "none" in before) o.say(`${at.old?.setting.origin}: ${before.none}`);
     if (!inTime(o)) return { none: "there was no time left for it" };
     const old = before && "side" in before ? before : null;

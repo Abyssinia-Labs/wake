@@ -5,12 +5,11 @@
 // which version it runs, before the picture and after it.
 import { soon } from "../proc-end";
 import { type AccessToken, type Account, accountOf } from "./access";
-import { findChrome, startChrome } from "./chrome";
+import { type Chrome, ChromeError, findChrome, startChrome } from "./chrome";
 import { HIGH, type PageOptions, photograph, trySignIn, WIDE } from "./page";
 import { type StagingSetting, targetOf } from "./staging";
 import { type Dial, openWay } from "./staging-proxy";
-import { commitAt } from "./version-at";
-import { type At, found, inTime, unlisted, type WhereOptions } from "./which-staging";
+import { type At, found, inTime, stillRuns, unlisted, type WhereOptions } from "./which-staging";
 
 export type PictureSide = { commit: string; jpeg: Uint8Array };
 export type Pictures = { detail: string; before?: PictureSide; after: PictureSide };
@@ -25,6 +24,7 @@ export type PictureOptions = WhereOptions & {
 
 const CLOSE_MS = 10_000;
 const TRY_MS = 60_000;
+const LATE = { none: "there was no time left for it" };
 /** Named in the log, for the owner to list; a page can ask for any number. */
 const MOST_HOSTS = 8;
 
@@ -46,23 +46,30 @@ async function pictureOf(
   at: At,
   commit: string,
   program: string,
-  dial: Dial | undefined,
+  unsent: () => void,
 ): Promise<PictureSide | { none: string }> {
+  if (!inTime(o)) return LATE;
   const { origin, also = [], signIn } = at.setting;
   let account: PageOptions["account"];
   if (o.signedIn) {
-    const kept = signIn ? await soon((o.account ?? accountOf)(origin), o.left(), null) : null;
+    const kept = signIn
+      ? await soon((o.account ?? accountOf)(origin), o.left(), null, o.signal)
+      : null;
     if (!kept || !signIn) return { none: "there is no account to sign in with; give it again" };
     account = { ...kept, at: signIn };
   }
   // A Chrome and a way of its own for each address: what one may reach is no word for the other.
-  const way = await openWay(new Set([origin, ...also].map(targetOf)), dial, { browser: true });
-  const chrome = await startChrome(program, {
-    proxy: way.proxy,
-    ...(o.chrome ? { flags: o.chrome.flags } : {}),
+  const way = await openWay(new Set([origin, ...also].map(targetOf)), o.dial, {
+    browser: true,
   });
   const asked = new Set<string>();
+  let chrome: Chrome | undefined;
   try {
+    chrome = await startChrome(program, {
+      proxy: way.proxy,
+      ...(o.signal ? { signal: o.signal } : {}),
+      ...(o.chrome ? { flags: o.chrome.flags } : {}),
+    });
     const shot = await soon(
       photograph(chrome, {
         origin,
@@ -71,24 +78,25 @@ async function pictureOf(
         may: at.ask.may,
         left: o.left,
         asked: (url) => asked.add(targetOf(url)),
+        unsent,
         ...(at.ask.access ? { access: at.ask.access } : {}),
         ...(account ? { account } : {}),
       }),
       o.left(),
-      { none: "there was no time left for it" },
+      LATE,
+      o.signal,
     );
     if ("none" in shot) return shot;
-    const now = await commitAt(at.setting, at.ask);
-    if ("none" in now || !commit.startsWith(now.commit)) {
+    if (!(await stillRuns(o, at, commit))) {
       return { none: "it no longer says that it runs that version" };
     }
     return { commit, jpeg: shot.jpeg };
-  } catch {
-    // Its words can hold the page's, and one side's trouble is none of the other's.
-    return { none: "Chrome stopped, or couldn't open it" };
+  } catch (error) {
+    // Others' words can hold the page's, and one side's trouble is none of the other's.
+    return { none: error instanceof ChromeError ? error.message : "Chrome couldn't open it" };
   } finally {
     sayRefused(o, at, asked, way.refused);
-    await soon(chrome.close(), CLOSE_MS, undefined);
+    if (chrome) await soon(chrome.close(), CLOSE_MS, undefined);
     way.close();
   }
 }
@@ -103,17 +111,26 @@ export async function lookAtPage(
   const way = await openWay(new Set(o.settings.map((one) => targetOf(one.origin))), o.dial);
   try {
     const at = await found(o, way.proxy, way.refused);
-    if (!inTime(o)) return { none: "there was no time left for it" };
+    if (!inTime(o)) return LATE;
     if (!at.fix) return { none: "no staging listed here says that it runs the fix" };
-    const after = await pictureOf(o, at.fix, o.commit, program, o.dial);
+    let unsent = 0;
+    const count = (): void => {
+      unsent += 1;
+    };
+    const after = await pictureOf(o, at.fix, o.commit, program, count);
     if ("none" in after) return { none: `${at.fix.setting.origin}: ${after.none}` };
-    const old = at.old ? await pictureOf(o, at.old, o.base, program, o.dial) : null;
+    const old = at.old ? await pictureOf(o, at.old, o.base, program, count) : null;
     if (old && "none" in old) o.say(`${at.old?.setting.origin}: ${old.none}`);
-    if (!inTime(o)) return { none: "there was no time left for it" };
+    if (!inTime(o)) return LATE;
+    const before = old && "jpeg" in old ? old : null;
+    const detail = [`${WIDE} by ${HIGH}, signed in as ${o.signedIn ? "a test account" : "nobody"}`];
+    if (before && Buffer.from(before.jpeg).equals(after.jpeg))
+      detail.push("both pictures are identical");
+    if (unsent > 0) detail.push(`requests refused, not being GET or HEAD: ${unsent}`);
     return {
       seen: {
-        detail: `${WIDE} by ${HIGH}, signed in as ${o.signedIn ? "a test account" : "nobody"}`,
-        ...(old && "jpeg" in old ? { before: old } : {}),
+        detail: detail.join("; "),
+        ...(before ? { before } : {}),
         after,
       },
     };
@@ -133,14 +150,15 @@ export async function signInNow(
   if (program === null) return "there is no Chrome on this machine to try it with";
   const hosts = new Set([origin, ...also].map(targetOf));
   const way = await openWay(hosts, how.dial, { browser: true });
-  const chrome = await startChrome(program, {
-    proxy: way.proxy,
-    ...(how.chrome ? { flags: how.chrome.flags } : {}),
-  });
+  let chrome: Chrome | undefined;
   const until = Date.now() + TRY_MS;
   const left = (): number => until - Date.now();
   const asked = new Set<string>();
   try {
+    chrome = await startChrome(program, {
+      proxy: way.proxy,
+      ...(how.chrome ? { flags: how.chrome.flags } : {}),
+    });
     const not = await soon(
       trySignIn(chrome, {
         origin,
@@ -157,10 +175,10 @@ export async function signInNow(
     );
     const more = not === null ? [] : refusedOf(asked, way.refused);
     return more.length > 0 ? `${not}. It asked for ${more.join(", ")}, not listed (--also)` : not;
-  } catch {
-    return "Chrome stopped, or couldn't open it";
+  } catch (error) {
+    return error instanceof ChromeError ? error.message : "Chrome couldn't open it";
   } finally {
-    await soon(chrome.close(), CLOSE_MS, undefined);
+    if (chrome) await soon(chrome.close(), CLOSE_MS, undefined);
     way.close();
   }
 }

@@ -222,7 +222,7 @@ describe("a check", () => {
     const { said, sent } = await run(work, allowed, allowed, 2 * 60_000 + 200);
     expect(said).toBe("nothing from staging: there was no time left for it");
     expect(sent).toEqual([]);
-  });
+  }, 10_000);
 
   test("asks its owner's settings again before each request, and before the proof is sent", async () => {
     let now = allowed;

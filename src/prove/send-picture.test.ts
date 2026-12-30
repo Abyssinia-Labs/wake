@@ -16,6 +16,7 @@ test("a picture goes to the base the place was paired with, over its key", async
     "key-1",
     "a/b",
     jpeg,
+    new AbortController().signal,
     send(() => Response.json({ picture: "id-1" })),
   );
   expect(said).toBe("id-1");
@@ -33,6 +34,18 @@ test("a picture goes to the base the place was paired with, over its key", async
       throw new Error("offline");
     },
   ]) {
-    expect(await sendPicture(app, "key-1", "a", jpeg, send(answer))).toBeNull();
+    expect(
+      await sendPicture(app, "key-1", "a", jpeg, new AbortController().signal, send(answer)),
+    ).toBeNull();
   }
+});
+
+test("a picture on its way ends with the signal it was sent with", async () => {
+  const stop = new AbortController();
+  const send = (async (_url: string, init?: RequestInit) => {
+    stop.abort();
+    init?.signal?.throwIfAborted();
+    return Response.json({ picture: "id-1" });
+  }) as unknown as typeof fetch;
+  expect(await sendPicture(app, "key-1", "a", jpeg, stop.signal, send)).toBeNull();
 });

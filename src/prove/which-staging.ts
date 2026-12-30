@@ -18,6 +18,7 @@ export type WhereOptions = {
   base: string;
   commit: string;
   left: () => number;
+  /** One end for all of it: whoever stopped it, or its time. */
   signal?: AbortSignal;
   say: (line: string) => void;
   access?: (origin: string) => Promise<AccessToken | null>;
@@ -50,6 +51,18 @@ export async function commitNow(
   }
 }
 
+/** Which of the two `said` is, or null: one that is the beginning of both says neither. */
+function runsOf({ base, commit }: Pick<WhereOptions, "base" | "commit">, said: string) {
+  const [one, ...more] = [base, commit].filter((it) => it.startsWith(said));
+  return one === undefined || more.length > 0 ? null : one;
+}
+
+/** Whether it still says that it runs `commit`, by the rule it was found with. */
+export async function stillRuns(o: WhereOptions, at: At, commit: string): Promise<boolean> {
+  const now = await commitAt(at.setting, at.ask);
+  return !("none" in now) && runsOf(o, now.commit) === commit;
+}
+
 /** Which address runs the fix, and which still runs what broke: the first of each. */
 export async function found(
   o: WhereOptions,
@@ -64,7 +77,7 @@ export async function found(
   for (const setting of o.settings) {
     const { origin } = setting;
     const access = setting.access
-      ? await soon((o.access ?? accessOf)(origin), o.left(), null)
+      ? await soon((o.access ?? accessOf)(origin), o.left(), null, o.signal)
       : null;
     if (setting.access && !access) {
       o.say(`${origin}: its service token isn't on this machine any more; list it again`);
@@ -73,7 +86,8 @@ export async function found(
     const how: Ask = {
       origin,
       proxy,
-      may: async () => inTime(o) && (await soon(o.listed(setting), o.left(), false)) && inTime(o),
+      may: async () =>
+        inTime(o) && (await soon(o.listed(setting), o.left(), false, o.signal)) && inTime(o),
       left: o.left,
       ...(access ? { access } : {}),
       ...(o.signal ? { signal: o.signal } : {}),
@@ -85,10 +99,10 @@ export async function found(
       o.say(`${origin} doesn't say which version it runs: ${refused[before] ?? said.none}`);
       continue;
     }
-    const runs = [o.base, o.commit].filter((one) => one.startsWith(said.commit));
-    if (runs.length !== 1) {
+    const runs = runsOf(o, said.commit);
+    if (runs === null) {
       o.say(`${origin} runs neither version, or doesn't say which: ${said.commit}`);
-    } else if (runs[0] === o.base) at.old ??= { setting, ask: how };
+    } else if (runs === o.base) at.old ??= { setting, ask: how };
     // The app said where the fix is: another place that has it too isn't what it asked about.
     else if (named === undefined || origin === named) at.fix ??= { setting, ask: how };
   }

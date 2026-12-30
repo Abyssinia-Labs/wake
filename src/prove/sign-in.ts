@@ -50,6 +50,8 @@ export type SignInOptions = {
   account: Account;
   left: () => number;
 };
+/** Whether the page may send a POST to its own address now: only while it signs in. */
+type Sending = { sending: (now: boolean) => void };
 
 async function step(
   chrome: Chrome,
@@ -94,7 +96,7 @@ async function until(
 }
 
 /** Signs in on the page that is open; why it couldn't, or null. */
-export async function signIn(chrome: Chrome, o: SignInOptions): Promise<string | null> {
+export async function signIn(chrome: Chrome, o: SignInOptions & Sending): Promise<string | null> {
   const found = await until(chrome, o, (said) => said === "form", FORM_MS);
   if (found === "elsewhere") return ELSEWHERE;
   if (found !== "form") return NO_FORM;
@@ -110,9 +112,15 @@ export async function signIn(chrome: Chrome, o: SignInOptions): Promise<string |
       return "its sign-in form can't be filled";
   }
   const enter = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" };
-  await chrome.send("Input.dispatchKeyEvent", { type: "keyDown", ...enter }, o.page);
-  await chrome.send("Input.dispatchKeyEvent", { type: "keyUp", ...enter }, o.page);
-  const after = await until(chrome, o, (said) => said === "none", DONE_MS);
+  let after: string;
+  o.sending(true);
+  try {
+    await chrome.send("Input.dispatchKeyEvent", { type: "keyDown", ...enter }, o.page);
+    await chrome.send("Input.dispatchKeyEvent", { type: "keyUp", ...enter }, o.page);
+    after = await until(chrome, o, (said) => said === "none", DONE_MS);
+  } finally {
+    o.sending(false);
+  }
   if (after === "elsewhere") return "signing in led to another address";
   return after === "none" ? null : "signing in didn't work: the form is still there";
 }

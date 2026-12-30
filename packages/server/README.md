@@ -274,7 +274,7 @@ the ids you gave:
 onPicture: async (check, jpeg) => {
   if ((await picturesOf(check.id)).length >= 2) return null; // no more for this check
   const id = crypto.randomUUID();
-  await db.run(sql`insert into pictures (id, check_id) values (${id}, ${check.id})`);
+  await db.run(sql`insert into pictures (id, check_id, sent_at, named) values (${id}, ${check.id}, ${Date.now()}, 0)`);
   await bucket.put(id, jpeg);
   return id;
 },
@@ -282,19 +282,33 @@ onPictureProof: async (check, proof) => {
   const ours = await picturesOf(check.id);
   const named = [proof.before, proof.after].flatMap((one) => (one ? [one.picture] : []));
   if (!named.every((id) => ours.includes(id))) return "other_proof"; // not one you gave for this check
-  return await keep(check, proof); // as in onProof
+  const kept = await keep(check, proof); // as in onProof
+  if (kept === "kept") for (const id of named) await db.run(sql`update pictures set named = 1 where id = ${id}`);
+  return kept;
 },
 ```
 
 The key, the running check and that it is a JPEG of at most a megabyte are
-checked already; which ids are this check's, only you know. It takes both
-hooks: with one alone, none is taken.
+checked already; which ids are this check's, only you know. Give each picture
+an id of its own, also when two have the same bytes. It takes both hooks:
+with one alone, none is taken.
 
-A picture's proof can fail to come: the check ends, or the network does.
-Keep each picture with the check it was for, and when that check has ended,
-remove those no proof names. Show pictures only to people who may read the
-repository, and serve them as `image/jpeg` and nothing else.
-For that, look through the check's rows in `hooks.ended`.
+A picture's proof can fail to come: the check ends, or the network does. So
+remove, now and then, the pictures no proof names a while after their check
+has ended, where you run your other clean-ups:
+
+```ts
+// Two days are longer than any check lasts. `named` is set where the proof is kept.
+const left = await db.all(sql`select id from pictures where named = 0 and sent_at < ${Date.now() - 2 * 86_400_000}`);
+for (const { id } of left) {
+  await bucket.delete(id);
+  await db.run(sql`delete from pictures where id = ${id}`);
+}
+```
+
+`hooks.ended` alone isn't enough for that: a picture can arrive in the moment
+its check ends. Show pictures only to people who may read the repository, and
+serve them as `image/jpeg` and nothing else.
 
 **Keep your own record in step: `hooks.ended`.** A summons ends in many
 ways, some of them on its own: a run's finish, your `settle`, the owner's

@@ -12,6 +12,7 @@ export async function sendPicture(
   key: string,
   id: string,
   jpeg: Uint8Array,
+  signal: AbortSignal,
   send: typeof fetch = fetch,
 ): Promise<string | null> {
   try {
@@ -21,7 +22,7 @@ export async function sendPicture(
       headers: { authorization: `Bearer ${key}`, "content-type": "image/jpeg" },
       body: Buffer.from(jpeg),
       redirect: "error",
-      signal: AbortSignal.timeout(SEND_MS),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(SEND_MS)]),
     });
     const said = res.ok ? asPicture(await res.json()) : null;
     return said && "picture" in said ? said.picture : null;

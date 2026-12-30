@@ -54,6 +54,8 @@ export type StatusJson = {
   paused: boolean;
   apps: AppJson[];
   repos: Record<string, string[]>;
+  /** Where each app's incidents may start runs by themselves (`wakectl incidents`). */
+  incidents: Record<string, string[]>;
   runs: RunJson[];
   settings: {
     run: RunMode;
@@ -63,6 +65,7 @@ export type StatusJson = {
     roots: string[];
     maxRuns: number;
     runTimeoutMinutes: number;
+    incidentTimeoutMinutes: number;
     trustCodexWorktrees: boolean;
   };
 };
@@ -127,6 +130,7 @@ export function statusJson(input: {
     paused,
     apps,
     repos: config.repos,
+    incidents: config.incidents,
     runs,
     settings: {
       run: config.run,
@@ -136,6 +140,7 @@ export function statusJson(input: {
       roots: config.roots,
       maxRuns: config.maxRuns,
       runTimeoutMinutes: config.runTimeoutMinutes,
+      incidentTimeoutMinutes: config.incidentTimeoutMinutes,
       trustCodexWorktrees: config.trustCodexWorktrees,
     },
   };

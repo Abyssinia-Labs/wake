@@ -16,6 +16,7 @@ import { mcpOwner } from "./mcp-owner";
 import { readDenials, TOOLCHAINS } from "./read-fence";
 import { configHash, findFence, writeFence } from "./run-fence";
 import { pushArgs } from "./run-tools";
+import { type CheckServers, checkServers } from "./runners/codex-check";
 import { gitDirsOf, pointersHold } from "./worktree-pointers";
 
 export type Guarded = {
@@ -27,6 +28,8 @@ export type Guarded = {
    */
   writeDenials: string[];
   mcpRefused: boolean;
+  /** For a check, which of the tool's MCP servers are the app's (runners/codex-check.ts). */
+  servers?: CheckServers;
   /** Where the refused server points, for the log. */
   elsewhere?: string;
   /** How the person's Claude Code signs in (claude-user.ts). */
@@ -40,7 +43,14 @@ export type GuardInput = {
   app: PairedApp;
   cwd: string;
   /** The run's repository, when it has one: a room has none. */
-  repo?: { name: string; branch: string; defaultBranch: string; clone: string };
+  repo?: {
+    name: string;
+    branch: string;
+    defaultBranch: string;
+    clone: string;
+    /** The commit it checks, when it is a check. */
+    check?: string;
+  };
 };
 
 export type Guard = (o: GuardInput) => Promise<Guarded>;
@@ -109,6 +119,10 @@ export function realGuard(
           "packed-refs",
           "shallow",
           `refs/heads/${o.repo.defaultBranch}`,
+          // One would show another commit in place of the one a check reads.
+          "refs/replace",
+          // What Wake last saw on origin (commit.ts).
+          "refs/wake",
         ].map((part) => join(commonDir, part)),
         // The pointers that say which git folder is this worktree's (the PR 68 review, round 2).
         join(cwd, ".git"),
@@ -124,6 +138,7 @@ export function realGuard(
         repo: o.repo.name,
         branch: o.repo.branch,
         defaultBranch: o.repo.defaultBranch,
+        ...(o.repo.check ? { check: o.repo.check } : {}),
         domain: o.app.domain,
         git: Bun.which("git") ?? "/usr/bin/git",
         gh: Bun.which("gh"),
@@ -136,6 +151,14 @@ export function realGuard(
       writeDenials,
       ...(o.tool === "claude" ? { signIn: await readSignIn(home) } : {}),
       mcpRefused: !owner.ok,
+      ...(o.repo?.check
+        ? {
+            servers: await checkServers(
+              { name: o.app.mcpServer ?? o.app.app, domain: o.app.domain },
+              home,
+            ),
+          }
+        : {}),
       ...(owner.ok ? {} : { elsewhere: owner.elsewhere }),
       // Beside the fence records, where no run may write.
       bin: await writeLaunchers(join(dirname(fences), "bin"), self),
@@ -150,7 +173,7 @@ export function realGuard(
  */
 export async function pushAfterRun(run: Exec, fences: string, cwd: string): Promise<string | null> {
   const record = await findFence(fences, cwd);
-  if (!record) return null;
+  if (!record || record.check) return null;
   try {
     await pointersHold(record);
   } catch (error) {

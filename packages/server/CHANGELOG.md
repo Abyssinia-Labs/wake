@@ -6,6 +6,33 @@ that serves wake/v1 over HTTP. What changed in `wakectl` is in
 
 ## Unreleased
 
+### Added
+
+- **Ask for a fix when something breaks, and for a check of it.** `summon` takes two new kinds:
+  `incident`, which Claude Code works on from `commit`, and `incident-check`, which Codex answers
+  with `yes <commit> evidence=none: why`, or the same with `no`, as the summons's `reason`. That is
+  an agent's opinion, not proof: never ship on it alone. A check also names the version that broke
+  (`base`) and may name the app's `tools` it may call and a `staging` address.
+- **Only a machine whose Wake asks its owner's consent is shown an incident.** The handler lists
+  one for `GET pending?incidents=1` and lets it be claimed with `incidents: true`, and in no other
+  case. Until an agent has a machine that asked so, `summon` throws `NO_INCIDENT_PLACE`. That
+  needs the Wake release after 0.7.2.
+
+### Changed
+
+- **Upgrading from 0.6: add two columns before you deploy.** `wake_summonses` gains `incident` and
+  `wake_places` gains `incidents_at`, with two indexes: drizzle-kit finds them, `WAKE_TABLES_SQL`
+  run again adds them, and on SQLite and D1 run `WAKE_SQLITE_0_7_UPGRADE` once. The new release
+  reads the columns, so it fails without them. A `WakeStore` of your own keeps both, answers
+  `summonsesOf` with incidents or without, and adds `staleIncidents`.
+- **`summon` keeps the kinds `incident` and `incident-check` for incidents.** If you already used
+  either name, it is now refused with `INVALID_SUMMONS` without a `repo` and a whole `commit`; any
+  other kind that begins `incident-` or `incident_` is refused too.
+- **A summons past its deadline can't be claimed.** `pending` leaves it out and a claim ends it, even
+  when your `sweep` hasn't run since.
+- **An incident nobody claims within an hour fails, and `settle` never answers a check.** A settled
+  check ends `dropped`, and one that finishes without a yes or a no for its commit ends `failed`.
+
 ## 0.6.0 — 2026-12-03
 
 ### Changed

@@ -15,9 +15,11 @@ import {
   isNull,
   lt,
   ne,
+  notInArray,
   type SQL,
 } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
+import { INCIDENT_KINDS } from "../incidents";
 import { present } from "../rows";
 import type { CodeRow, PlaceRow, State, SummonsPatch, SummonsRow, WakeStore } from "../store";
 import { drizzleDeviceStore } from "./device-store";
@@ -117,10 +119,29 @@ export function drizzleStore<H extends PgQueryResultHKT, S extends Record<string
         .limit(200);
       return rows.map(summons);
     },
-    async summonsesOf(agent, state, limit) {
+    async summonsesOf(agent, state, limit, incidents) {
+      const only =
+        incidents === undefined
+          ? undefined
+          : incidents
+            ? inArray(wakeSummonses.kind, [...INCIDENT_KINDS])
+            : notInArray(wakeSummonses.kind, [...INCIDENT_KINDS]);
       const rows = await summonses()
-        .where(and(eq(wakeSummonses.agent, agent), eq(wakeSummonses.state, state)))
+        .where(and(eq(wakeSummonses.agent, agent), eq(wakeSummonses.state, state), only))
         .orderBy(asc(wakeSummonses.at))
+        .limit(limit);
+      return rows.map(summons);
+    },
+    async staleIncidents(before, limit) {
+      const rows = await summonses()
+        .where(
+          and(
+            eq(wakeSummonses.state, "open"),
+            inArray(wakeSummonses.kind, [...INCIDENT_KINDS]),
+            lt(wakeSummonses.updatedAt, before),
+          ),
+        )
+        .orderBy(asc(wakeSummonses.updatedAt))
         .limit(limit);
       return rows.map(summons);
     },

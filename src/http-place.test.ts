@@ -95,7 +95,7 @@ test("the pending stream lists summonses, with the key as a bearer token", async
   await run.close();
   expect(run.lists[0]).toEqual([summons]);
   expect(calls[0]).toMatchObject({
-    url: "https://api.acme.dev/wake/v1/pending",
+    url: "https://api.acme.dev/wake/v1/pending?incidents=1",
     auth: "Bearer ak_secret",
     accept: "text/event-stream",
   });
@@ -148,4 +148,30 @@ test("a list answered instead of a stream is still used", async () => {
   await run.done;
   await run.close();
   expect(run.lists[0]).toEqual([summons]);
+});
+
+// The PR 81 review, point 4: only a Wake that says it takes incidents is handed one.
+test("an incident is asked for by name, on the list and at the claim; nothing else is", async () => {
+  const fix = {
+    ...summons,
+    id: "i1",
+    kind: "incident",
+    repo: "acme/widgets",
+    branch: "inc-1",
+    commit: "a".repeat(40),
+  };
+  const { calls, deps } = server((call) =>
+    call.url.endsWith("/claim")
+      ? Response.json({ claimed: false })
+      : stream(`event: pending\ndata: ${JSON.stringify([fix, summons])}\n\n`),
+  );
+  const run = listen(deps);
+  await run.done;
+  await run.place()?.claim("i1");
+  await run.place()?.claim("s1");
+  await run.close();
+  expect(calls.filter((c) => c.method === "POST").map((c) => c.body)).toEqual([
+    { id: "i1", incidents: true },
+    { id: "s1" },
+  ]);
 });

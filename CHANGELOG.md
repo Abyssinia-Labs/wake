@@ -8,6 +8,47 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
 
 ## Unreleased
 
+### Added
+
+- **An app's incidents can start a fix by themselves, where you allow it.** `wakectl incidents
+  allow <owner/name>` lets an app that notices something broke start a run in that repository
+  with nobody asking; `wakectl incidents remove` takes it back. Nothing changes until you do.
+  Then one of your two runs at once is kept for incidents and one for other work, so neither
+  waits behind the other. An incident's run has 45 minutes from its claim (`wakectl limits
+  incident-stop-after`) and two attempts, starts from the version that broke rather than the
+  default branch, and never merges.
+- **Codex can check an incident's fix without being able to change it.** The check is a new
+  session in a folder of its own at the exact commit, where nothing the fix brings along can
+  instruct it. It can't commit or push, and may call only the app's tools the app names. Its yes
+  or no goes to the app as an opinion (`evidence=none`): Wake proves none of it yet.
+- **`wakectl status --json` says where incidents may start runs.** `incidents` lists them by
+  app, and `settings.incidentTimeoutMinutes` is their limit.
+
+### Changed
+
+- **No run starts while Wake can't read or keep the day's count of them.** A damaged count used to
+  read as an empty day. `wakectl logs` says so; delete `daily.json` in Wake's folder to start over.
+- **Only one listener runs at a time.** A second `wakectl listen` on the same settings says which
+  process listens already, and stops. Two would each start as many runs as you allow one.
+- **A run in the background ends when the listener stops.** `wakectl uninstall`, an update or a
+  restart used to leave its agent going with nobody watching it. A run in herdr stays in its tab.
+
+### Fixed
+
+- **A run that ignores its time limit or `wakectl stop` is ended for certain.** Wake asks first,
+  and ten seconds later kills it with what it started, a command that outlived the agent too, so
+  it no longer holds one of your runs. It never touches a program the run didn't start.
+- **Two `wakectl` commands at once no longer undo each other's change.** Each now changes its own
+  entry in the settings as they are at that moment, `wakectl setup` too, which asks for minutes.
+  Before, an approval you took away in one terminal could come back from another.
+
+### Security
+
+- **A clone counts as GitHub's only when its address is exactly github.com.** One at a host that
+  merely contains the name, such as `evil-github.com`, matched an approved repository too.
+- **A Claude Code run can no longer write git's replacement refs.** They could show one commit's
+  content in place of another's in your clone.
+
 ## 0.7.2 — 2026-12-14
 
 ### Fixed

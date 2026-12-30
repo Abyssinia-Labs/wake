@@ -26,6 +26,12 @@ export type Summons = {
   target: Target;
   repo?: string;
   branch?: string;
+  /** An incident's commit: where its fix starts, or what its check reads (the spec's "Incidents"). */
+  commit?: string;
+  /** A check's: the version that broke, where to replay it, and the app's tools it may call. */
+  base?: string;
+  staging?: string;
+  tools?: string[];
   at: number;
 };
 export type Run = { prompt: string };
@@ -55,6 +61,21 @@ export const waitingRef = makeFunctionReference<
   { key: string; id: string; waiting: boolean },
   unknown
 >("wake:waiting");
+
+// Incidents have a list and a claim of their own (the spec's "Incidents"),
+// so a Wake that doesn't know to ask its owner's consent is never shown one.
+export const incidentsRef = makeFunctionReference<"query", { key: string }, unknown>(
+  "wake:incidents",
+);
+export const claimIncidentRef = makeFunctionReference<
+  "mutation",
+  { key: string; id: string },
+  unknown
+>("wake:claimIncident");
+/** Says that this place's Wake takes them: until one does, the app can't summon for an incident. */
+export const takesIncidentsRef = makeFunctionReference<"mutation", { key: string }, unknown>(
+  "wake:takesIncidents",
+);
 
 /** What a wake:* function throws for a key that no longer opens anything. */
 export const UNPAIRED = "UNPAIRED";
@@ -137,6 +158,30 @@ export function isBranch(v: unknown): v is string {
   );
 }
 
+/**
+ * The kinds that start by themselves when something breaks (the spec's
+ * "Incidents"): one agent fixes, another checks. Any other kind that begins
+ * so is a later spec's, and is refused rather than run as an ordinary one.
+ */
+export const INCIDENT = "incident";
+export const INCIDENT_CHECK = "incident-check";
+
+export function isIncidentKind(kind: string): boolean {
+  return /^incident(?![a-z])/.test(kind);
+}
+
+/** A whole commit id, SHA-1 or SHA-256: a short one or a branch's name can come to mean another. */
+export function isCommit(v: unknown): v is string {
+  return typeof v === "string" && /^([0-9a-f]{40}|[0-9a-f]{64})$/.test(v);
+}
+
+/** Tools by their own names: no pattern, nothing that could be read as another setting. */
+function isTools(v: unknown): v is string[] {
+  const named = (one: unknown): boolean =>
+    typeof one === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(one);
+  return Array.isArray(v) && v.length > 0 && v.length <= 16 && v.every(named);
+}
+
 export function asDiscovery(v: unknown): Discovery {
   if (!isRecord(v)) throw new ContractError("discovery");
   if (v.version !== CONTRACT) {
@@ -197,11 +242,30 @@ export function asSummons(v: unknown): Summons | null {
     target: { kind, ref, url },
     at: v.at,
   };
-  // A repository and a branch come as a pair or not at all.
-  if (v.repo !== undefined || v.branch !== undefined) {
+  if (v.kind === INCIDENT_CHECK) {
+    // A check reads one commit and has no branch: a Wake from before checks
+    // drops it for that, rather than run it as work on the branch.
+    if (v.repo !== undefined && !isRepo(v.repo)) return null;
+    if (v.repo !== undefined) summons.repo = v.repo;
+  } else if (v.repo !== undefined || v.branch !== undefined) {
+    // A repository and a branch come as a pair or not at all.
     if (!isRepo(v.repo) || !isBranch(v.branch)) return null;
     summons.repo = v.repo;
     summons.branch = v.branch;
+  }
+  if (!isIncidentKind(v.kind)) return summons;
+  // A commit is left out when it isn't one, so the run is refused with a
+  // reason the app shows (incidents.ts).
+  if (isCommit(v.commit)) summons.commit = v.commit;
+  if (isCommit(v.base)) summons.base = v.base;
+  // Both end up in what a check is told and may do: a wrong one, and it is no summons.
+  if (v.staging !== undefined) {
+    if (!isAppUrl(v.staging)) return null;
+    summons.staging = v.staging;
+  }
+  if (v.tools !== undefined) {
+    if (!isTools(v.tools)) return null;
+    summons.tools = v.tools;
   }
   return summons;
 }

@@ -1,7 +1,7 @@
 // `wakectl model [tool] [name|default] [--effort level|default]`: the model
 // and effort each tool runs a summons with. Written to the config the
 // listener reads on every run, so the next run uses it with no restart.
-import { type Config, loadConfig, saveConfig } from "../config";
+import { type Config, changeConfig, loadConfig } from "../config";
 import { AGENT_TOOLS, type AgentTool } from "../contract";
 import { type Exec, exec } from "../exec";
 import { say } from "../log";
@@ -97,15 +97,15 @@ export async function model(
     );
     return;
   }
-  const next = nextModel(chosenTool, config.models[chosenTool], name, effort);
-  const models = { ...config.models };
-  if (next.model || next.effort) models[chosenTool] = next;
-  else delete models[chosenTool];
-  await saveConfig({ ...config, models });
+  const { models } = changeConfig((now) => {
+    const next = nextModel(chosenTool, now.models[chosenTool], name, effort);
+    const { [chosenTool]: _before, ...rest } = now.models;
+    return { ...now, models: next.model || next.effort ? { ...rest, [chosenTool]: next } : rest };
+  });
   say(
     `${mark.ok()} ${TOOL_NAMES[chosenTool]} runs use ${bold(describeModel(chosenTool, models[chosenTool]))}`,
   );
-  const note = await unlisted(chosenTool, next, run);
+  const note = await unlisted(chosenTool, models[chosenTool] ?? {}, run);
   if (note) say(`${mark.warn()} ${note}`);
 }
 

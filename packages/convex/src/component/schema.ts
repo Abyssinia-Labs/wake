@@ -72,6 +72,8 @@ export default defineSchema({
     lastSeenAt: v.optional(v.number()),
     /** When it last won a claim, for its owner's devices (`wake:places`). */
     lastClaimAt: v.optional(v.number()),
+    /** When its Wake first said it takes incidents: one that never did can't be given one. */
+    incidentsAt: v.optional(v.number()),
     forgottenAt: v.optional(v.number()),
   })
     .index("by_key_hash", ["keyHash"])
@@ -165,6 +167,15 @@ export default defineSchema({
     target,
     repo: v.optional(v.string()),
     branch: v.optional(v.string()),
+    /** An incident's: the commits, and what its check may use (incidents.ts). */
+    incident: v.optional(
+      v.object({
+        commit: v.string(),
+        base: v.optional(v.string()),
+        staging: v.optional(v.string()),
+        tools: v.optional(v.array(v.string())),
+      }),
+    ),
     /**
      * Only on summonses made before 0.5.0: the prompt is in `prompts` now,
      * off this row that every list reads. `claim` still reads it here.
@@ -196,6 +207,7 @@ export default defineSchema({
     .index("by_subject_state", ["subject", "state", "agent"])
     .index("by_subject_updated", ["subject", "updatedAt"])
     .index("by_agent_state", ["agent", "state", "at"])
+    .index("by_agent_state_kind", ["agent", "state", "kind", "at"])
     .index("by_agent_at", ["agent", "at"])
     .index("by_owner_state", ["owner", "state", "at"])
     .index("by_owner_state_updated", ["owner", "state", "updatedAt"])

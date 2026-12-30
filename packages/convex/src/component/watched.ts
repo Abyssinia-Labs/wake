@@ -7,6 +7,7 @@ import type { Doc, Id } from "./_generated/dataModel.js";
 import type { QueryCtx } from "./_generated/server.js";
 import { state, target, tool } from "./schema.js";
 import { cleanName } from "./shape.js";
+import { whereOf } from "./views.js";
 
 export const watchedSummons = v.object({
   id: v.string(),
@@ -15,6 +16,7 @@ export const watchedSummons = v.object({
   target,
   repo: v.optional(v.string()),
   branch: v.optional(v.string()),
+  commit: v.optional(v.string()),
   at: v.number(),
   state,
   asker: v.optional(v.object({ name: v.string() })),
@@ -65,7 +67,7 @@ export async function watchedOf(
       app,
       kind: row.kind,
       target: row.target,
-      ...(row.repo && row.branch ? { repo: row.repo, branch: row.branch } : {}),
+      ...whereOf(row),
       at: row.at,
       state: row.state,
       // Said only while it asks: the owner decides on a name, and needs no more.

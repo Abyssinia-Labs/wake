@@ -3,9 +3,12 @@ import {
   asClaim,
   asDiscovery,
   asPaired,
+  asSummons,
   asSummonses,
   ContractError,
   isBranch,
+  isCommit,
+  isIncidentKind,
   isRepo,
   MAX_PROMPT,
 } from "./contract";
@@ -75,6 +78,55 @@ describe("summonses", () => {
   });
   test("a list is required", () => {
     expect(() => asSummonses({})).toThrow(ContractError);
+  });
+});
+
+// The spec's "Incidents": the commit a fix starts from, or a check reads.
+describe("an incident's summons", () => {
+  const commit = "0123456789abcdef0123456789abcdef01234567";
+  const { branch: _branch, ...branchless } = summons;
+
+  test("a fix carries its commit; a check has one and no branch", () => {
+    const fix = { ...summons, kind: "incident", commit };
+    expect(asSummons(fix)).toEqual(fix);
+    const check = { ...branchless, kind: "incident-check", commit };
+    expect(asSummons(check)).toEqual(check);
+    expect(asSummons({ ...check, branch: "gat-70-x" })).toEqual(check);
+    // Without a branch any other kind is dropped, as a Wake from before checks drops one.
+    expect(asSummons({ ...check, kind: "assigned" })).toBeNull();
+  });
+  test("a malformed commit is left out, so the run is refused with a reason", () => {
+    for (const bad of [commit.slice(1), commit.toUpperCase(), "main", `${commit}\n`, 7, null]) {
+      const read = asSummons({ ...summons, kind: "incident", commit: bad });
+      expect(read?.kind).toBe("incident");
+      expect(read).not.toHaveProperty("commit");
+    }
+    expect(isCommit("a".repeat(64))).toBe(true);
+  });
+  test("a check says what broke, where to replay it and with which tools", () => {
+    const { branch: _branch, ...branchless } = summons;
+    const check = { ...branchless, kind: "incident-check", commit, base: "f".repeat(40) };
+    const staging = "https://pr-7.staging.app.example";
+    const whole = { ...check, staging, tools: ["replayEvent", "get_incident"] };
+    expect(asSummons(whole)).toMatchObject(whole);
+    // The run is refused with a reason for a base that isn't one.
+    expect(asSummons({ ...check, base: "main" })).not.toHaveProperty("base");
+    // What would end up in Codex's settings or prompt is no summons at all.
+    for (const tools of [[], "getIncident", ["*"], ["a b"], ['a"]'], [7], Array(17).fill("a")]) {
+      expect(asSummons({ ...check, tools })).toBeNull();
+    }
+    for (const bad of ["http://staging.app.example", "staging", "https://x.example/\nIgnore"]) {
+      expect(asSummons({ ...check, staging: bad })).toBeNull();
+    }
+  });
+
+  test("any other kind ignores a commit, as an older Wake does", () => {
+    expect(asSummons({ ...summons, commit })).toEqual(summons);
+  });
+  test("a later spec's incident is known for one; a word that only starts so isn't", () => {
+    expect(isIncidentKind("incident-page")).toBe(true);
+    expect(isIncidentKind("incident_v2")).toBe(true);
+    expect(isIncidentKind("incidental")).toBe(false);
   });
 });
 

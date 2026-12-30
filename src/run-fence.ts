@@ -13,7 +13,7 @@ import { mkdir, readFile, realpath } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { writeJson } from "./config";
-import { isBranch, isRepo } from "./contract";
+import { isBranch, isCommit, isRepo } from "./contract";
 
 export type FenceRecord = {
   /** The worktree, as realpath gives it. */
@@ -24,6 +24,8 @@ export type FenceRecord = {
   repo: string;
   branch: string;
   defaultBranch: string;
+  /** The commit this folder is a check of (check-worktree.ts): no run tool works in one. */
+  check?: string;
   /** The app's domain, for the log. */
   domain: string;
   /** git and gh by absolute path, and the listener's PATH: a run's own PATH is the run's. */
@@ -90,6 +92,7 @@ function asRecord(v: unknown): FenceRecord | null {
   const strings = ["cwd", "gitDir", "commonDir", "domain", "git", "path", "configHash"];
   if (!strings.every((key) => typeof r[key] === "string")) return null;
   if (!isRepo(r.repo) || !isBranch(r.branch) || !isBranch(r.defaultBranch)) return null;
+  if (r.check !== undefined && !isCommit(r.check)) return null;
   if (r.gh !== null && typeof r.gh !== "string") return null;
   return r as FenceRecord;
 }

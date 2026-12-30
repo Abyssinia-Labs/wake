@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ClaudeRun, claudeArgs, rules } from "./claude";
 import { askModels, model, nextModel } from "./commands/model";
-import { defaults, loadConfig, saveConfig } from "./config";
+import { changeConfig, defaults, loadConfig } from "./config";
 import type { Exec } from "./exec";
 import { nativeArgs } from "./herdr";
 import {
@@ -212,7 +212,7 @@ test("setup asks once for each tool the pairings run on", async () => {
     codex: { model: "gpt-6.1-sol" },
     cursor: { model: "my-model[effort=high]" },
   });
-  await saveConfig(next);
+  changeConfig(() => next);
   // Run again, Enter keeps each answer as it is.
   expect((await askModels(scripted([]), cursor, next, home)).models).toEqual(next.models);
 });

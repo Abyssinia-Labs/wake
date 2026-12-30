@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkLines, readPairLine, setupFlow } from "./commands/setup";
-import { loadConfig, saveConfig } from "./config";
+import { changeConfig, loadConfig } from "./config";
 import type { Probe } from "./doctor";
 import { type Exec, exec, git } from "./exec";
 import type { Io } from "./prompt";
@@ -62,7 +62,7 @@ test("an agent's pair command is read as it prints it, or as bare words", () => 
 });
 
 test("a first setup: folders, pairing, repositories, runs, install", async () => {
-  await saveConfig({ ...(await loadConfig()), roots: [join(dir, "nowhere")] });
+  changeConfig((now) => ({ ...now, roots: [join(dir, "nowhere")] }));
   const installed: string[] = [];
   let plist = false;
   const probe = async (): Promise<Probe> => ({
@@ -100,7 +100,7 @@ test("a first setup: folders, pairing, repositories, runs, install", async () =>
         httpBase: "https://h",
         pairedAt: 1,
       };
-      await saveConfig(config);
+      changeConfig(() => config);
     },
     install: async () => {
       installed.push("yes");
@@ -152,8 +152,7 @@ test("approving more than ten repositories at once is confirmed, and no asks aga
       clone,
     );
   }
-  const config = await loadConfig();
-  await saveConfig({ ...config, roots: [many], repos: {} });
+  changeConfig((now) => ({ ...now, roots: [many], repos: {} }));
   const io = scripted([
     "", // folders: keep ~/many
     "", // no new pairing
@@ -188,4 +187,54 @@ test("approving more than ten repositories at once is confirmed, and no asks aga
   expect((await loadConfig()).repos).toEqual({ "app.example.com": ["acme/r00", "acme/r01"] });
   expect(io.said.join("\n")).not.toContain("acme/r00, acme/r01, acme/r02, acme/r03");
   expect(io.said.join("\n")).toContain("Listening (pid 9)");
+});
+
+// The second PR 81 review, point 4: setup asks for minutes, and what was taken away meanwhile came back.
+test("what another terminal took away while setup asked stays away", async () => {
+  const widgets = "acme/widgets";
+  const gadgets = "acme/gadgets";
+  const both = { "app.example.com": [gadgets, widgets] };
+  changeConfig((now) => ({ ...now, roots: [join(dir, "code")], repos: both, incidents: both }));
+  const io = scripted(["", "", "", "", "", "", ""]);
+  const ask = io.ask;
+  let asked = 0;
+  // After the folders and the pairing, as it asks which repositories are approved; and again at the end.
+  io.ask = async (question) => {
+    asked += 1;
+    if (asked === 3) {
+      changeConfig((now) => ({ ...now, repos: { "app.example.com": [gadgets] } }));
+    }
+    if (asked === 4) {
+      // Enter keeps what setup shows, which is not a new answer.
+      const stricter = {
+        permissionMode: "dontAsk",
+        models: { codex: { model: "gpt-6" } },
+      } as const;
+      changeConfig((now) => ({ ...now, incidents: {}, ...stricter }));
+    }
+    return await ask(question);
+  };
+  await setupFlow({
+    io,
+    run: ready,
+    probe: async () => ({
+      platform: "darwin",
+      bunVersion: "1.3.3",
+      exists: (path) => existsSync(path),
+      plist: "/p.plist",
+      appAgent: { app: "com.example.listener" },
+      listener: 9,
+      paused: false,
+    }),
+    home: dir,
+    pair: async () => {},
+    install: async () => {},
+    askedPath: join(dir, "asked-none.json"),
+  });
+  expect(asked).toBeGreaterThan(4);
+  const config = await loadConfig();
+  expect(config.repos).toEqual({ "app.example.com": [gadgets] });
+  expect(config.incidents).toEqual({});
+  expect(config.permissionMode).toBe("dontAsk");
+  expect(config.models).toEqual({ codex: { model: "gpt-6" } });
 });

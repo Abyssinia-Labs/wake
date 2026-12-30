@@ -8,6 +8,7 @@ import {
   CODE_KEEP_MS,
   ENDED_KEEP_MS,
   FORGOTTEN_KEEP_MS,
+  INCIDENT_OPEN_MS,
   LEASE_MS,
   OPEN_MS,
   overdue,
@@ -87,8 +88,16 @@ export async function sweep(c: WakeContext): Promise<{ changed: number; done: bo
     ["asking", now - ASK_MS, undefined],
     ["open", now - OPEN_MS, undefined],
   ];
-  for (const [state, before, waiting] of stale) {
-    const rows = await c.store.staleSummonses(state, before, BATCH, waiting);
+  const reads = [
+    () => c.store.staleIncidents(now - INCIDENT_OPEN_MS, BATCH),
+    ...stale.map(
+      ([state, before, waiting]) =>
+        () =>
+          c.store.staleSummonses(state, before, BATCH, waiting),
+    ),
+  ];
+  for (const read of reads) {
+    const rows = await read();
     for (const row of rows) {
       const patch = overdue(row, now);
       if (patch && (await end(c, row, patch, true))) changed += 1;

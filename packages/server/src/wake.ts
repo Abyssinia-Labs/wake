@@ -25,6 +25,7 @@ import { type PendingSummons, type PlaceView, placeViewOf, type SummonsView } fr
 import { answerAsk, WatchCalls } from "./watch";
 import { type AlertTarget, alertTargetOf, type DeviceView, deviceViewOf } from "./watched";
 import {
+  type Asks,
   type ClaimResult,
   claim,
   finish,
@@ -33,6 +34,7 @@ import {
   placeOf,
   type RunReport,
   started,
+  takesIncidents,
   type WakeContext,
   type WakeHooks,
   waiting,
@@ -242,11 +244,16 @@ export class Wake {
   placeOf(key: string): Promise<PlaceRow> {
     return placeOf(this.context, key);
   }
-  pending(key: string): Promise<PendingSummons[]> {
-    return pending(this.context, key);
+  /** Incidents only to a caller that asks for them (the spec's "Incidents"). */
+  pending(key: string, asks?: Asks): Promise<PendingSummons[]> {
+    return pending(this.context, key, asks);
   }
-  claim(key: string, id: string): Promise<ClaimResult> {
-    return claim(this.context, key, id);
+  claim(key: string, id: string, asks?: Asks): Promise<ClaimResult> {
+    return claim(this.context, key, id, asks);
+  }
+  /** A place whose Wake asks for incidents; kept once. */
+  takesIncidents(place: PlaceRow): Promise<void> {
+    return takesIncidents(this.context, place);
   }
   started(key: string, id: string, run: RunReport): Promise<void> {
     return started(this.context, key, id, run);

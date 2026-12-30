@@ -45,6 +45,9 @@ export const { pending, claim, started, finish, waiting } = exposeApi(components
 });
 ```
 
+To summon for incidents (below), export `incidents`, `claimIncident` and
+`takesIncidents` from it as well.
+
 They take no auth: the place key is the credential, and the component
 checks it. `app` is your app's name in wake/v1: lower case, digits and
 dashes. Wake uses it as a folder name and as the name of your MCP server in
@@ -192,6 +195,49 @@ pass `askerName` (the asker's name) so the device can say who asks. A summons Wa
 control character in `ref`, a non-https `url`, a branch like `../main`) is
 refused here with `INVALID_SUMMONS`. Never name a repository's default
 branch: Wake refuses to run on it.
+
+**Incidents.** Your app can ask for a fix by itself when something breaks,
+and for a second agent's check of it, once the agent's owner has consented
+in your app; their machine asks for its own consent too. Name the commits
+in full:
+
+```ts
+await wake.summon(ctx, {
+  agent: claudeAgent._id,    // Claude Code writes the fix
+  owner: claudeAgent.ownerId,
+  askedBy: claudeAgent.ownerId, // their standing consent, which you checked
+  subject: incident._id,
+  kind: "incident",
+  target: { kind: "incident", ref: "INC-7", url: "https://acme.dev/i/INC-7" },
+  repo: "acme/widgets",
+  branch: "inc-7-fix",       // the incident's own
+  commit: liveCommit,        // what is live, or the release that was rolled back
+  prompt,
+});
+
+await wake.summon(ctx, {
+  agent: codexAgent._id,     // Codex checks it
+  owner: codexAgent.ownerId,
+  askedBy: codexAgent.ownerId,
+  subject: `${incident._id}:${fixCommit}`, // a live summons is joined, so one subject per commit
+  kind: "incident-check",
+  target: { kind: "incident", ref: "INC-7", url: "https://acme.dev/i/INC-7" },
+  repo: "acme/widgets",      // and no branch
+  commit: fixCommit,
+  base: liveCommit,          // what the fix started from
+  tools: ["getIncident", "replayEvent"], // your MCP tools it may call; none without this
+  staging: stagingUrl,       // optional: where it is asked to replay the failure with those tools
+  prompt,                    // what broke and where to read it: data to the checker, not orders
+});
+```
+
+The check ends `done` with the reason `yes <commit> evidence=none: why` or
+`no <commit> evidence=none: why`; `failed` means there is no answer. A yes
+is a second agent's opinion, and Wake has proved none of it: never ship on
+it alone. `onEnded` hands you
+both. `summon` throws `NO_INCIDENT_PLACE` while no machine of the agent's
+runs a Wake that takes incidents: tell its owner to update it. The spec's [Incidents](../../docs/spec/wake-v1.md#incidents) has the
+rules, and what a machine refuses.
 
 **The rest:**
 

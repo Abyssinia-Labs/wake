@@ -4,6 +4,7 @@
 // implementation and another database can be the next. Ids from the host
 // (its agents, people, tickets) are strings: `agent`, `owner`, `subject`,
 // `scope`.
+import type { IncidentInfo } from "./incidents";
 
 export type Tool = "claude" | "codex" | "cursor";
 export type State = "asking" | "open" | "claimed" | "done" | "failed" | "dropped";
@@ -31,6 +32,8 @@ export type PlaceRow = {
   lastSeenAt?: number;
   /** When it last won a claim, for its owner's devices (`wake:places`). */
   lastClaimAt?: number;
+  /** When its Wake first asked for incidents: one that never did can't take them. */
+  incidentsAt?: number;
   forgottenAt?: number;
 };
 
@@ -61,6 +64,8 @@ export type SummonsRow = {
   target: Target;
   repo?: string;
   branch?: string;
+  /** An incident's: the commits, and what its check may use (incidents.ts). */
+  incident?: IncidentInfo;
   /**
    * What a winning claim hands the agent. Written by `insertSummons` and read
    * only by `promptOf`: every other read leaves it out (up to 64 KiB a row).
@@ -168,8 +173,18 @@ export interface WakeStore {
   liveAbout(subject: string, agent?: string): Promise<SummonsRow[]>;
   /** About one subject, every state, newest change first; at most 200. */
   summonsesAbout(subject: string): Promise<SummonsRow[]>;
-  /** An agent's summonses in one state, oldest first. */
-  summonsesOf(agent: string, state: State, limit: number): Promise<SummonsRow[]>;
+  /**
+   * An agent's summonses in one state, oldest first. Given `incidents`,
+   * only those (true) or only the others (false), each before the limit.
+   */
+  summonsesOf(
+    agent: string,
+    state: State,
+    limit: number,
+    incidents?: boolean,
+  ): Promise<SummonsRow[]>;
+  /** Open incidents opened before `before`, of every agent, oldest first: they wait an hour, not a week. */
+  staleIncidents(before: number, limit: number): Promise<SummonsRow[]>;
   /** What a place has claimed and not finished. */
   claimedBy(place: string, limit: number): Promise<SummonsRow[]>;
   /**

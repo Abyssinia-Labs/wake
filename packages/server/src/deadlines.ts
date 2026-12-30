@@ -3,6 +3,7 @@
 // went quiet fails, an ask nobody answers and an open summons nobody takes
 // are dropped, each with a reason people read. The same numbers as the
 // Convex component's.
+import { isIncident } from "./incidents";
 import type { SummonsPatch, SummonsRow } from "./store";
 
 const HOUR = 3_600_000;
@@ -17,6 +18,9 @@ export const ASK_MS = 7 * DAY;
 /** An open summons no machine has claimed this long is dropped. */
 export const OPEN_MS = 7 * DAY;
 
+/** An open incident no machine has claimed this long fails: a fix that starts days later helps nobody. */
+export const INCIDENT_OPEN_MS = HOUR;
+
 /** A pair or watch code is deleted this long after it expires. */
 export const CODE_KEEP_MS = HOUR;
 /** A forgotten place or device is deleted this long after. */
@@ -28,6 +32,8 @@ export const QUIET = "No word from the machine in 24 hours.";
 export const QUIET_WAITING = "No word from the machine in 7 days.";
 export const UNANSWERED = "Nobody answered in 7 days.";
 export const UNTAKEN = "No machine took it in 7 days.";
+export const INCIDENT_UNTAKEN =
+  "No machine that takes incidents claimed it in an hour. Is Wake running and up to date?";
 export const PLACE_FORGOTTEN = "The machine was forgotten.";
 export const REVOKED = "The agent was revoked.";
 
@@ -46,6 +52,10 @@ export function overdue(row: SummonsRow, now: number): SummonsPatch | null {
   }
   if (row.state === "asking" && quiet > ASK_MS) {
     return { state: "dropped", reason: UNANSWERED, updatedAt: now };
+  }
+  if (row.state === "open" && isIncident(row.kind)) {
+    if (quiet <= INCIDENT_OPEN_MS) return null;
+    return { state: "failed", reason: INCIDENT_UNTAKEN, finishedAt: now, updatedAt: now };
   }
   if (row.state === "open" && now - (row.openedAt ?? row.updatedAt) > OPEN_MS) {
     return { state: "dropped", reason: UNTAKEN, updatedAt: now };

@@ -6,8 +6,10 @@ import type { ClaudeRun } from "./claude";
 import { defaults, type PairedApp, type Paths } from "./config";
 import type { Summons } from "./contract";
 import { exec } from "./exec";
-import { composePrompt, oneAtATime, type RunDeps, roomOf, runSummons } from "./run";
+import { composePrompt, type RunDeps, runSummons } from "./run";
+import { roomOf } from "./run-place";
 import { STOPPED } from "./stop";
+import { oneAtATime } from "./turns";
 
 const home = await mkdtemp(join(tmpdir(), "wake-run-"));
 afterAll(() => rm(home, { recursive: true, force: true }));
@@ -19,10 +21,15 @@ const p: Paths = {
   paused: join(home, "paused"),
   worktrees: join(home, "worktrees"),
   made: join(home, "worktrees.json"),
+  desks: join(home, "desks.json"),
+  listener: join(home, "listener.lock"),
+  groups: join(home, "groups.json"),
   branches: join(home, "branches.json"),
   fences: join(home, "fences"),
   clones: join(home, "clones.json"),
   daily: join(home, "daily.json"),
+  attempts: join(home, "incidents.json"),
+  fixes: join(home, "fixes.json"),
   asked: join(home, "asked-repos.json"),
   history: join(home, "runs.json"),
   stops: join(home, "stop"),

@@ -146,6 +146,12 @@ export class Wake {
       target: Target;
       repo?: string;
       branch?: string;
+      /** An incident's alone (the spec's "Incidents"): where a fix starts, or what a check reads. */
+      commit?: string;
+      /** A check's: the version that broke, where to replay it, and the app's tools it may call. */
+      base?: string;
+      staging?: string;
+      tools?: string[];
       prompt: string;
     },
   ): Promise<string> {
@@ -246,11 +252,12 @@ export class Wake {
 }
 
 /**
- * wake:pending, wake:claim, wake:started, wake:finish and wake:waiting, for
- * the host's `convex/wake.ts`:
+ * wake:pending, wake:claim, wake:started, wake:finish and wake:waiting, and
+ * the three calls incidents need, for the host's `convex/wake.ts`:
  *
- *   export const { pending, claim, started, finish, waiting } =
- *     exposeApi(components.wake, { app: "acme" });
+ *   export const {
+ *     pending, claim, started, finish, waiting, incidents, claimIncident, takesIncidents,
+ *   } = exposeApi(components.wake, { app: "acme" });
  *
  * They take no auth: the place key is the credential (the spec), and the
  * component checks it.
@@ -266,6 +273,20 @@ export function exposeApi(component: ComponentApi, options: WakeOptions) {
     claim: mutationGeneric({
       args: { key: v.string(), id: v.string() },
       handler: async (ctx, args) => await ctx.runMutation(component.wire.claim, args),
+    }),
+    // Leave these three out and no Wake takes an incident from your app.
+    incidents: queryGeneric({
+      args: { key: v.string() },
+      handler: async (ctx, args) =>
+        await ctx.runQuery(component.wire.incidents, { key: args.key, app }),
+    }),
+    claimIncident: mutationGeneric({
+      args: { key: v.string(), id: v.string() },
+      handler: async (ctx, args) => await ctx.runMutation(component.wire.claimIncident, args),
+    }),
+    takesIncidents: mutationGeneric({
+      args: { key: v.string() },
+      handler: async (ctx, args) => await ctx.runMutation(component.wire.takesIncidents, args),
     }),
     started: mutationGeneric({
       args: {

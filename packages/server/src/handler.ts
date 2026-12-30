@@ -113,17 +113,19 @@ async function placeRoute(
   if (!key) return unpaired();
   if (req.method === "GET" && route === "pending") {
     const place = await wake.placeOf(key);
+    const asks = { incidents: new URL(req.url).searchParams.get("incidents") === "1" };
+    if (asks.incidents) await wake.takesIncidents(place);
     if (req.headers.get("accept")?.includes("text/event-stream")) {
-      return pendingStream(wake, key, place.agent, o);
+      return pendingStream(wake, key, place.agent, o, asks);
     }
-    return json(200, await wake.pending(key));
+    return json(200, await wake.pending(key, asks));
   }
   if (req.method !== "POST") return null;
   const body = await bodyOf(req);
   const id = text(body.id, 128);
   if (route === "claim") {
     if (!id) return invalidBody("{ id }");
-    return json(200, await wake.claim(key, id));
+    return json(200, await wake.claim(key, id, { incidents: body.incidents === true }));
   }
   if (route === "started") {
     const run = typeof body.run === "object" && body.run !== null ? body.run : null;
@@ -139,8 +141,15 @@ async function placeRoute(
   }
   if (route === "finish") {
     const outcome = body.outcome === "done" || body.outcome === "failed" ? body.outcome : null;
-    const reason = body.reason === undefined ? undefined : text(body.reason, 2000);
-    if (!id || !outcome || reason === null) return invalidBody("{ id, outcome, reason? }");
+    // As it was sent: a check's answer is matched whole, its ends too (incidents.ts).
+    const reason = body.reason;
+    if (
+      !id ||
+      !outcome ||
+      (reason !== undefined && (typeof reason !== "string" || reason.length > 2000))
+    ) {
+      return invalidBody("{ id, outcome, reason? }");
+    }
     await wake.finish(key, id, outcome, reason);
     return noContent();
   }

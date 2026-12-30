@@ -3,6 +3,7 @@
 // skips a summons that breaks one, so it is refused when it is made rather
 // than written as a row nobody can run.
 import { WakeError } from "./errors";
+import { badIncident, type IncidentShape, isIncident } from "./incidents";
 
 export const APP = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const KIND = /^[a-z][a-z_-]{0,31}$/;
@@ -37,12 +38,9 @@ export function isBranch(text: string): boolean {
   );
 }
 
-export type SummonsShape = {
+export type SummonsShape = IncidentShape & {
   askerName?: string;
-  kind: string;
   target: { kind: string; ref: string; url: string };
-  repo?: string;
-  branch?: string;
   prompt: string;
 };
 
@@ -56,7 +54,11 @@ export function checkSummons(s: SummonsShape): void {
   if (!KIND.test(s.target.kind)) bad("target.kind");
   if (!LABEL.test(s.target.ref)) bad("target.ref");
   if (!isUrl(s.target.url)) bad("target.url");
-  if ((s.repo === undefined) !== (s.branch === undefined)) bad("repo and branch come together");
+  const wrong = badIncident(s, isUrl);
+  if (wrong) bad(wrong);
+  if (!isIncident(s.kind) && (s.repo === undefined) !== (s.branch === undefined)) {
+    bad("repo and branch come together");
+  }
   if (s.repo !== undefined && (!REPO.test(s.repo) || s.repo.includes(".."))) bad("repo");
   if (s.branch !== undefined && !isBranch(s.branch)) bad("branch");
   if (s.prompt.trim() === "" || s.prompt.length > MAX_PROMPT) bad("prompt");

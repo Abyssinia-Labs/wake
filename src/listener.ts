@@ -6,13 +6,18 @@ import { existsSync } from "node:fs";
 import { activityIn } from "./activity";
 import { recordAsked } from "./asked";
 import { type Config, keepPrivate, loadConfig, paths } from "./config";
+import { isIncidentKind } from "./contract";
+import { dailyLedger } from "./daily-ledger";
 import { exec } from "./exec";
 import { agentName, agentOpen } from "./herdr";
 import { type RunRecord, readHistory, recordRun } from "./history";
+import { incidentRefusal, incidentSlots } from "./incidents";
+import { becomeListener } from "./listener-lock";
 import { messageOf, note } from "./log";
 import { connectPlace, type LivePlace } from "./place";
 import { realDeps, runSummons } from "./run";
-import { dailyLedger, type Place, Scheduler } from "./scheduler";
+import { endAll, endLeftovers } from "./run-groups";
+import { type Place, Scheduler } from "./scheduler";
 import { keychain } from "./secrets";
 import { type ListenerState, type RunState, writeState } from "./state";
 import { takeStops } from "./stop";
@@ -24,10 +29,19 @@ const RECONCILE_MS = 30_000;
 // Run worktrees that are finished with go (tidy.ts): a while after start, then four times a day.
 const TIDY_FIRST_MS = 2 * 60_000;
 const TIDY_MS = 6 * 60 * 60_000;
+/** How long a run has to end by itself when the listener stops: launchd gives the whole stop 20 seconds. */
+const LAST_GRACE_MS = 5_000;
+const WAKE_STOPPED = "Wake stopped before the run finished.";
 
 export async function listen(): Promise<void> {
   const p = paths();
+  becomeListener(p);
   await keepPrivate(p);
+  const left = await endLeftovers(p.groups).catch((e) => {
+    note(`Could not end the runs an earlier listener left: ${messageOf(e)}`);
+    return 0;
+  });
+  if (left > 0) note(`Ended ${left} run${left === 1 ? "" : "s"} an earlier listener left behind.`);
   const deps = realDeps(exec, p.fences);
   const startedAt = Date.now();
   const live = new Map<string, LivePlace>();
@@ -44,6 +58,7 @@ export async function listen(): Promise<void> {
   // Each run's own stop, for `wakectl stop` (stop.ts), by summons.
   const stoppers = new Map<string, AbortController>();
   let config: Config = await loadConfig();
+  let stopping = false;
 
   const takeStopRequests = async (): Promise<void> => {
     for (const id of await takeStops(p.stops)) {
@@ -98,8 +113,17 @@ export async function listen(): Promise<void> {
     // The config is read again every half minute (reconcile).
     maxRuns: () => config.maxRuns,
     perAppPerDay: () => config.runsPerAppPerDay,
-    ledger: dailyLedger(p.daily, note),
-    isPaused: () => existsSync(p.paused),
+    incidents: {
+      is: (summons) => isIncidentKind(summons.kind),
+      slots: () => incidentSlots(config),
+      perAppPerDay: () => config.incidentRunsPerAppPerDay,
+      refusal: (domain, summons) => {
+        const app = config.apps[domain];
+        return app ? incidentRefusal(config, app, summons) : null;
+      },
+    },
+    ledger: dailyLedger(p.daily),
+    isPaused: () => stopping || existsSync(p.paused),
     note,
     work: async (place, summons, run) => {
       const app = config.apps[place.domain];
@@ -114,6 +138,7 @@ export async function listen(): Promise<void> {
           paths: p,
           deps,
           signal: stopper.signal,
+          readConfig: loadConfig,
           onEvent: (line) => {
             note(`${summons.target.ref}: ${line}`);
             step(app.app, summons.id, line);
@@ -163,7 +188,9 @@ export async function listen(): Promise<void> {
             outcome: outcome.outcome,
           }).then(forgetOld);
         }
-        return outcome;
+        // Ended by the stop below, not by its owner.
+        const cut = stopping && outcome.outcome === "failed";
+        return cut ? { ...outcome, reason: WAKE_STOPPED } : outcome;
       } finally {
         active.delete(summons.id);
         stoppers.delete(summons.id);
@@ -259,17 +286,21 @@ export async function listen(): Promise<void> {
   };
 
   const stop = async (signal: string): Promise<void> => {
+    if (stopping) return;
+    stopping = true;
     note(`Stopping on ${signal}.`);
     // A run cut off here would otherwise show as under way on its ticket for good.
-    await Promise.race([
-      Promise.all(
-        [...active].map(([id, place]) =>
-          place
-            .finish({ id, outcome: "failed", reason: "Wake stopped before the run finished." })
-            .catch((e) => note(`Could not report ${id}: ${messageOf(e)}`)),
-        ),
-      ),
-      Bun.sleep(5_000),
+    const told = [...active].map(([id, place]) =>
+      place
+        .finish({ id, outcome: "failed", reason: WAKE_STOPPED })
+        .catch((e) => note(`Could not report ${id}: ${messageOf(e)}`)),
+    );
+    // Nothing goes on that nobody watches any more. One in herdr is on its
+    // owner's screen, in a program of herdr's: that stays.
+    for (const [id, stopper] of stoppers) if (!runs.get(id)?.herdr) stopper.abort();
+    await Promise.all([
+      endAll(LAST_GRACE_MS),
+      Promise.race([Promise.all(told), Bun.sleep(LAST_GRACE_MS)]),
     ]);
     await Promise.all([...live.keys()].map(disconnect));
     process.exit(0);

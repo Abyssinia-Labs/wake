@@ -5,15 +5,8 @@ import { giveAttemptBack, takeAttempt } from "./attempts";
 import { type ClaudeResult, type ClaudeRun, runClaude } from "./claude";
 import { codexSettingsIn } from "./codex-trust";
 import { type Config, type PairedApp, type Paths, paths, type RunMode, writeJson } from "./config";
-import {
-  type AgentTool,
-  type Outcome,
-  plainText,
-  type Run,
-  type RunReport,
-  type Summons,
-} from "./contract";
-import type { Proof, Taken } from "./contract-prove";
+import type { AgentTool, Outcome, Run, RunReport, Summons } from "./contract";
+import type { AnyProof, Taken } from "./contract-prove";
 import type { Exec } from "./exec";
 import { type Finished, finishCodexRun } from "./finish/finish";
 import { herdrRunning, runInHerdr } from "./herdr";
@@ -34,6 +27,7 @@ import { CannotList } from "./processes";
 import { type Guard, type Guarded, realGuard } from "./run-guard";
 import { runName, runTitle } from "./run-name";
 import { branchTurn, type RunPlace, settlePlace } from "./run-place";
+import { composePrompt } from "./run-prompt";
 import { runCodex } from "./runners/codex";
 import { runCursor } from "./runners/cursor";
 import { STOPPED } from "./stop";
@@ -90,29 +84,6 @@ export const realDeps = (exec: Exec, fences: string = paths().fences): RunDeps =
   newId: () => crypto.randomUUID(),
 });
 
-/** The app's own prompt, with the facts Wake adds at its foot. */
-export function composePrompt(
-  run: Run,
-  summons: Summons,
-  sessionId: string | null,
-  followUp?: string,
-): string {
-  // Cleaned whole: the app's ref and URL reach the terminal in herdr too.
-  return plainText(
-    [
-      run.prompt.trim(),
-      "",
-      `Summons ${summons.id}: ${summons.kind}, ${summons.target.ref} (${summons.target.url}).`,
-      ...(followUp
-        ? [
-            `This follows up your earlier run on ${summons.target.ref}, ${followUp}: you are in its session and worktree, so what you did and said there is yours to build on.`,
-          ]
-        : []),
-      ...(sessionId ? [`Session ${sessionId}.`] : []),
-    ].join("\n"),
-  );
-}
-
 /** Well inside the day an app waits before it fails a claim it hears nothing of. */
 export const HEARTBEAT_MS = 4 * 60 * 60_000;
 
@@ -136,8 +107,8 @@ export type RunOptions = {
   /** What is left of an incident's time, and commands for after it (incident-run.ts). */
   left?: () => number;
   last?: Exec;
-  /** Sends what Wake saw of a check's test (`wake:prove`). */
-  prove?: (proof: Proof) => Promise<Taken | null>;
+  /** Sends what Wake saw of a check's fix itself (`wake:prove`). */
+  prove?: (proof: AnyProof) => Promise<Taken | null>;
   /** The clone whose branch this run has to itself; null when there was none. */
   held?: string | null;
 };
@@ -304,7 +275,15 @@ async function runAt(
         ...(summons.branch ? { branch: summons.branch } : {}),
         extraAllowedTools: o.config.extraAllowedTools,
         timeoutMs: o.left?.() ?? minutesFor(o.config, summons) * 60_000,
-        ...(check ? { check: checkAsked(summons, cwd, guarded.servers, schema) } : {}),
+        ...(check
+          ? {
+              check: checkAsked(summons, app, o.config, {
+                folder: cwd,
+                servers: guarded.servers,
+                schema,
+              }),
+            }
+          : {}),
         ...(role === "fix" && summons.commit && attempt !== null
           ? { incident: { commit: summons.commit, attempt, most: MOST_ATTEMPTS } }
           : {}),

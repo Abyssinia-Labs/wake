@@ -6,6 +6,15 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
 
 ## Unreleased
 
+### Added
+
+- **`exposeProve` takes what a fix answers on staging, when you ask for it.** Give it `{ request }`
+  as a third argument, and a Wake whose owner listed your staging sends one `GET` or `HEAD` the
+  checker named, with the status and the beginning of the answer. Keep it with
+  `requestProofFields`. It judges nothing: show it beside the test's proof, and never ship on it
+  alone. Without the argument it is refused and nothing changes. That needs the Wake release after
+  0.8.0.
+
 ## 0.6.0 — 2026-12-30
 
 ### Added

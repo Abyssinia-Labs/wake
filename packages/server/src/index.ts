@@ -15,7 +15,16 @@ export { discovery, type HandlerOptions, pairCommand, wakeHandler, watchLink } f
 export { trustHeader } from "./http";
 export { DEFAULT_LIMITS, type Limit, type LimitRoute, type LimitsOption } from "./limits";
 export type { Caller, CodeFor, Paired, Watched } from "./pairing";
-export { type Earlier, type Proof, type ProofRefusal, type ProofSide, sameProof } from "./proof";
+export {
+  type AnyProof,
+  type Earlier,
+  type Proof,
+  type ProofRefusal,
+  type ProofSide,
+  type RequestProof,
+  type RequestSide,
+  sameProof,
+} from "./proof";
 export type {
   ActivityToken,
   AlertKind,
@@ -43,6 +52,7 @@ export type {
   PlanHook,
   ProofHook,
   ProofKept,
+  RequestProofHook,
   RunReport,
   WakeHooks,
   WatchedAgent,

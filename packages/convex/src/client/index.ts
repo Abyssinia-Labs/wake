@@ -22,10 +22,23 @@ import { type ALERT_KINDS, APP } from "../component/shape.js";
 import type { EndedSummons } from "../component/views.js";
 
 export { DEFAULT_LIMITS, type Limit, type LimitRoute } from "../component/guards.js";
-export { type Earlier, type Proof, type ProofSide, sameProof } from "../component/proof.js";
+export {
+  type AnyProof,
+  type Earlier,
+  type Proof,
+  type ProofSide,
+  type RequestProof,
+  type RequestSide,
+  sameProof,
+} from "../component/proof.js";
 export { WEB_PUSH_HOSTS } from "../component/shape.js";
-export { type EndedSummons, endedArgs, proofFields } from "../component/views.js";
-export { exposeProve, type KeepProof, type ProvedCheck } from "./prove.js";
+export {
+  type EndedSummons,
+  endedArgs,
+  proofFields,
+  requestProofFields,
+} from "../component/views.js";
+export { exposeProve, type KeepProof, type KeepRequestProof, type ProvedCheck } from "./prove.js";
 export {
   type GuardOptions,
   handleForget,

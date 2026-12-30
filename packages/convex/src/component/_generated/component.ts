@@ -464,25 +464,33 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         | {
             agent: string;
             id: string;
-            proof: {
-              after: {
-                commit: string;
-                output?: string;
-                result: "passed" | "failed";
-              };
-              before: {
-                commit: string;
-                output?: string;
-                result: "passed" | "failed";
-              };
-              detail?: string;
-              earlier: {
-                files: Array<{ how: "changed" | "removed"; path: string }>;
-                more: number;
-              };
-              name: string;
-              what: "test";
-            };
+            proof:
+              | {
+                  after: {
+                    commit: string;
+                    output?: string;
+                    result: "passed" | "failed";
+                  };
+                  before: {
+                    commit: string;
+                    output?: string;
+                    result: "passed" | "failed";
+                  };
+                  detail?: string;
+                  earlier: {
+                    files: Array<{ how: "changed" | "removed"; path: string }>;
+                    more: number;
+                  };
+                  name: string;
+                  what: "test";
+                }
+              | {
+                  after: { commit: string; output?: string; status: number };
+                  before?: { commit: string; output?: string; status: number };
+                  detail?: string;
+                  name: string;
+                  what: "request";
+                };
             subject: string;
           }
         | { why: "not_yours" | "over" | "commit" | "shape" },

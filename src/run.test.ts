@@ -6,8 +6,9 @@ import type { ClaudeRun } from "./claude";
 import { defaults, type PairedApp, type Paths } from "./config";
 import type { Summons } from "./contract";
 import { exec } from "./exec";
-import { composePrompt, type RunDeps, runSummons } from "./run";
+import { type RunDeps, runSummons } from "./run";
 import { roomOf } from "./run-place";
+import { composePrompt } from "./run-prompt";
 import { STOPPED } from "./stop";
 import { oneAtATime } from "./turns";
 

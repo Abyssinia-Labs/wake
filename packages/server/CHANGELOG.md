@@ -6,6 +6,14 @@ that serves wake/v1 over HTTP. What changed in `wakectl` is in
 
 ## Unreleased
 
+### Added
+
+- **`onRequestProof` takes what a fix answers on staging.** With it, a Wake whose owner listed your
+  staging sends one `GET` or `HEAD` the checker named, with the status and the beginning of the
+  answer. Keep it as you keep `onProof`'s, in a table of its own. It judges nothing: show it beside
+  the test's proof, and never ship on it alone. Without it nothing changes. That needs the Wake
+  release after 0.8.0.
+
 ## 0.7.0 — 2026-12-30
 
 ### Added

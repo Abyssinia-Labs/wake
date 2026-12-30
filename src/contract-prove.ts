@@ -24,6 +24,20 @@ export type Proof = {
   after: ProofSide;
 };
 
+/** What staging answered on one commit: `status` as it came, judged by nobody. */
+export type RequestSide = { commit: string; status: number; output?: string };
+/** A GET or HEAD that Wake made on a staging its owner listed (prove/request.ts). */
+export type RequestProof = {
+  what: "request";
+  /** The method and the path: `GET /api/orders`. */
+  name: string;
+  detail?: string;
+  /** Only where a staging still ran the version that broke. */
+  before?: RequestSide;
+  after: RequestSide;
+};
+export type AnyProof = Proof | RequestProof;
+
 /** What the app takes of each, in characters. */
 export const PROOF_NAME = 200;
 export const PROOF_DETAIL = 120;
@@ -34,7 +48,7 @@ export const PROOF_PATH = 200;
 
 export const proveRef = makeFunctionReference<
   "mutation",
-  { key: string; id: string; proof: Proof },
+  { key: string; id: string; proof: AnyProof },
   unknown
 >("wake:prove");
 

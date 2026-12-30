@@ -5,7 +5,7 @@
 import { attemptsMade } from "./attempts";
 import { removeCheck, stillAt } from "./check-worktree";
 import type { ClaudeResult, ClaudeRun } from "./claude";
-import type { PairedApp } from "./config";
+import type { Config, PairedApp } from "./config";
 import type { Outcome, Summons } from "./contract";
 import { Shareable } from "./errors";
 import type { Exec } from "./exec";
@@ -25,6 +25,7 @@ import { forgetWorktree } from "./made";
 import { soon } from "./proc-end";
 import { NO_LIST, processes } from "./processes";
 import { proveAnswer } from "./prove/for-check";
+import { lookAnswer, stagingOf } from "./prove/look-for-check";
 import type { RunOptions } from "./run";
 import type { RunPlace } from "./run-place";
 import { STOPPED } from "./stop";
@@ -113,19 +114,24 @@ export async function refusedAtLast(
 /** What a check's `ClaudeRun` adds: what it is asked, and which tools it has for it. */
 export function checkAsked(
   summons: Summons,
-  folder: string,
-  servers: { own: string[]; others: string[] } | undefined,
-  schema: string,
+  app: PairedApp,
+  config: Config,
+  o: {
+    folder: string;
+    servers: { own: string[]; others: string[] } | undefined;
+    schema: string;
+  },
 ): NonNullable<ClaudeRun["check"]> {
   return {
     commit: summons.commit ?? "",
     base: summons.base ?? "",
-    folder,
+    folder: o.folder,
     ...(summons.staging ? { staging: summons.staging } : {}),
+    ...(stagingOf(config, app, summons).length > 0 ? { looks: true } : {}),
     tools: summons.tools ?? [],
-    own: servers?.own ?? [],
-    others: servers?.others ?? [],
-    schema,
+    own: o.servers?.own ?? [],
+    others: o.servers?.others ?? [],
+    schema: o.schema,
   };
 }
 
@@ -148,6 +154,7 @@ export async function outcomeOfCheck(
   // A yes is the agent's word; what Wake saw itself goes to the app by a call of its own.
   const unproved =
     answer.pass && answer.test ? await proveAnswer(summons, app, answer.test, place, o) : undefined;
+  if (answer.pass && answer.request) await lookAnswer(summons, app, answer.request, o);
   return { id, outcome: "done", reason: answerReason(answer, commit, folders, unproved) };
 }
 

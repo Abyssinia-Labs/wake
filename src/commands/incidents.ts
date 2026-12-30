@@ -7,6 +7,7 @@ import { type Config, changeConfig, loadConfig, repoApproved } from "../config";
 import { isRepo } from "../contract";
 import { MOST_ATTEMPTS } from "../incidents";
 import { say } from "../log";
+import { forgetUnlisted } from "../prove/access";
 import { toolOf } from "../tools";
 import { bold, cyan, dim, mark } from "../ui";
 import { approveLine, domainOf, withoutRepo } from "./repos";
@@ -76,6 +77,7 @@ export async function incidents(
   if (!isRepo(repo)) throw new Error(`${repo} isn't owner/name, as on GitHub.`);
   const domain = domainOf(config, app);
   const next = changeConfig((now) => nextIncidents(now, action, domain, repo));
+  await forgetUnlisted(config, next);
   const name = bold(repo.toLowerCase());
   if (action === "remove") {
     return say(`${mark.ok()} ${bold(domain)}'s incidents no longer start runs in ${name} here`);

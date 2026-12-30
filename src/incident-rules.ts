@@ -24,6 +24,8 @@ export type CheckAsked = {
   /** The candidate's folder, inside the one Codex starts in (check-worktree.ts). */
   folder: string;
   staging?: string;
+  /** Whether Wake may ask staging itself, by a request the check names (prove/request.ts). */
+  looks?: boolean;
   /** The app's tools it may call. */
   tools: readonly string[];
 };
@@ -46,6 +48,9 @@ export function checkRules(o: Pick<ClaudeRun, "runName">, check: CheckAsked): st
         ]
       : []),
     `Your final message is one JSON object, and nothing else counts as your answer. commit: ${commit}. verdict: yes, no or unsure. reason: why, in one sentence, naming no folder of this machine; for a no it goes back to the agent that fixes. test: the test that shows the fix. Its file is the path inside ./candidate, such as src/save.test.ts, and its name is the test's whole name: its groups' names and its own, with " > " between them. Name one test, never a whole file. null when there is none.`,
+    check.looks
+      ? "In the same object, request: the one request that would show on staging that the failure is gone. Its method is GET or HEAD, and its path starts with / and is written as it is sent, such as /api/orders?limit=1, without a host and with no secret or name of a person in it. Wake makes it itself, signed in as nobody, and the app hears what came back. null when no such request shows it, or when it would change, send or delete anything."
+      : "In the same object, request: null.",
     "Your answer is passed on as your opinion, not as proof, with the test you name. Wake may run that test itself, on both versions, and the app then hears what it saw. Say yes only when you saw that test fail without the fix and pass with it. Say no if there is no such test, if it passes without the fix, if other tests now fail, or if the change does more than the fix needs. If you couldn't tell, say unsure: it is never held against you, and a wrong yes breaks what people use.",
     ...(o.runName
       ? [`Anything you post through the app ends with: Codex via Wake · run ${o.runName}.`]

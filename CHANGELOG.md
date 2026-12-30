@@ -8,6 +8,18 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
 
 ## Unreleased
 
+### Added
+
+- **Wake can look at a fix on staging itself, where you allow it.** After `wakectl staging allow
+  <owner/name> --url https://staging.example.com --commit-at /api/version`, a check may name one
+  `GET` or `HEAD`, and Wake makes it while that address says it runs the fix: three times, and three
+  more where another address still runs the broken version. The app gets the status and the
+  beginning of the answer. Wake goes only to the addresses you list, over https and never into your
+  own network, and `--access` keeps a Cloudflare Access service token for one of them. Nothing
+  changes until you allow it, and it uses no tokens of your agent's plan.
+- **`wakectl status --json` says where Wake looks at staging.** `staging` lists the addresses by
+  app, beside `incidents` and `proofs`.
+
 ## 0.8.0 — 2026-12-30
 
 ### Added

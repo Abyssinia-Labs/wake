@@ -202,11 +202,34 @@ describe("a test's output", () => {
     expect(out(text)).toBe("[hidden]\n(fail) saves");
   });
 
-  test("is read whole in a moment, however long a run may print, and says nothing when it is all secrets", () => {
-    const began = Date.now();
-    out("x".repeat(4 * 1024 * 1024));
-    out("a sentence with a session in it\n".repeat(130_000));
-    expect(Date.now() - began).toBeLessThan(4_000);
+  // Measured against itself, in work done and not by the clock: a busy machine is no fault of the rules.
+  test("takes about twice the work for twice the text, whatever it is made of", () => {
+    const work = (text: string): number => {
+      const each = Array.from({ length: 3 }, () => {
+        const began = process.cpuUsage();
+        out(text);
+        return process.cpuUsage(began).user;
+      });
+      return Math.min(...each);
+    };
+    const shapes = [
+      "x",
+      "a-",
+      "token ",
+      "basic   ",
+      "http://a:b",
+      "-----BEGIN A-----",
+      "a session\n",
+    ];
+    for (const shape of shapes) {
+      const text = shape.repeat(200_000 / shape.length);
+      work(text);
+      // Four times as much is what a rule that starts over at every character would take.
+      expect([shape, work(text + text) / work(text) < 3.2]).toEqual([shape, true]);
+    }
+  }, 30_000);
+
+  test("says nothing at all when it is all secrets", () => {
     const hooks = Array.from(
       { length: 300 },
       (_, i) => `hooks.slack${".com/services/"}${String(i).padStart(4, "0")}${"aB1/".repeat(10)}`,

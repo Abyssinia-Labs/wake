@@ -91,3 +91,16 @@ export const proofFields = {
   before: proofSide,
   after: proofSide,
 };
+const requestSide = v.object({
+  commit: v.string(),
+  status: v.number(),
+  output: v.optional(v.string()),
+});
+/** The same of what came back from staging. */
+export const requestProofFields = {
+  what: v.literal("request"),
+  name: v.string(),
+  detail: v.optional(v.string()),
+  before: v.optional(requestSide),
+  after: requestSide,
+};

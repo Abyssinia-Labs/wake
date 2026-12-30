@@ -1,6 +1,6 @@
 // The watch calls' rules (the spec's "Devices that watch"): what a device may send.
 import { describe, expect, test } from "bun:test";
-import { isBranch, isDevice, isPush, isPushToken, NOT_IN_PLAN } from "./shape";
+import { checkSummons, isBranch, isDevice, isPush, isPushToken, NOT_IN_PLAN } from "./shape";
 
 const hex = "8d3f".repeat(16);
 const apns = { token: hex, environment: "production" };
@@ -90,5 +90,30 @@ describe("a summons's branch", () => {
     ]) {
       expect(isBranch(bad)).toBe(false);
     }
+  });
+});
+
+// The spec's "Incidents": what a fix and a check must name, so an app hears at once and not from Wake.
+describe("an incident's summons", () => {
+  const commit = "0123456789abcdef0123456789abcdef01234567";
+  const target = { kind: "incident", ref: "INC-1", url: "https://acme.dev/i/1" };
+  const check = { kind: "incident-check", target, repo: "acme/widgets", commit, prompt: "Check." };
+  const fix = { ...check, kind: "incident", branch: "inc-1" };
+
+  test("a fix names a repository, a branch and a commit; a check has no branch", () => {
+    expect(() => checkSummons(fix)).not.toThrow();
+    expect(() => checkSummons(check)).not.toThrow();
+    expect(() => checkSummons({ ...fix, branch: undefined })).toThrow("branch");
+    expect(() => checkSummons({ ...check, branch: "inc-1" })).toThrow("a check has no branch");
+    for (const one of [fix, check]) {
+      expect(() => checkSummons({ ...one, repo: undefined })).toThrow("repo");
+    }
+  });
+  test("the commit is a whole id, and only an incident's", () => {
+    for (const bad of [undefined, "", "main", commit.slice(0, 12), commit.toUpperCase()]) {
+      expect(() => checkSummons({ ...fix, commit: bad })).toThrow("commit");
+    }
+    expect(() => checkSummons({ ...fix, kind: "assigned" })).toThrow("commit is an incident's");
+    expect(() => checkSummons({ ...fix, kind: "assigned", commit: undefined })).not.toThrow();
   });
 });

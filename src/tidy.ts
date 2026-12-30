@@ -137,6 +137,8 @@ async function judge(
   repo?: string;
   commonDir?: string;
   force?: boolean;
+  /** Its uncommitted changes go with it: only ever a check's. */
+  dirty?: boolean;
 }> {
   if (inUse.has(path)) return { remove: false, why: "a run is in it" };
   const run = deps.exec;
@@ -147,6 +149,16 @@ async function judge(
   // a clone whose settings are as Wake first saw them (the PR 68 review).
   const dirs = await trustedDirs(path, deps);
   if (typeof dirs === "string") return { remove: false, why: dirs };
+  // A check's folder outlived its check (Wake stopped mid-run): its edits were only ever a trial.
+  if (deps.fences && (await findFence(deps.fences, path))?.check) {
+    return {
+      remove: true,
+      why: "its check is over",
+      repo: cloneOf(dirs.commonDir),
+      commonDir: dirs.commonDir,
+      dirty: true,
+    };
+  }
   // Every git call names the vouched folders, so a .git swapped after the
   // check is never followed (the PR 68 review, round 3).
   const inTree = (args: string[]): string[] => [
@@ -247,7 +259,11 @@ export async function tidyWorktrees(
         continue;
       }
       const inClone = [...SAFE, "--git-dir", verdict.commonDir];
-      await git(deps.exec, [...inClone, "worktree", "remove", path], verdict.repo);
+      await git(
+        deps.exec,
+        [...inClone, "worktree", "remove", ...(verdict.dirty ? ["--force"] : []), path],
+        verdict.repo,
+      );
       await forgetWorktree(o.paths.made, path);
       await untrustCodexFolder(path);
       // A squash-merged branch is in its pull request, not in an ancestor: -D, as GitHub has it.

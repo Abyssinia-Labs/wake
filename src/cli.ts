@@ -9,6 +9,7 @@ import pkg from "../package.json";
 import { check } from "./commands/check";
 import { doctor, setup } from "./commands/doctor";
 import { hook } from "./commands/hook";
+import { incidents } from "./commands/incidents";
 import { JSON_COMMANDS, printJson, takesJson } from "./commands/json";
 import { limits } from "./commands/limits";
 import { model } from "./commands/model";
@@ -124,6 +125,8 @@ async function main(argv: string[]): Promise<void> {
       return allow(rest[0], values.remove);
     case "repos":
       return repos(rest[0], rest[1], values.app);
+    case "incidents":
+      return incidents(rest[0], rest[1], values.app);
     case "roots":
       return roots(rest[0], rest[1]);
     case "limits":

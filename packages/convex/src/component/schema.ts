@@ -165,6 +165,8 @@ export default defineSchema({
     target,
     repo: v.optional(v.string()),
     branch: v.optional(v.string()),
+    /** An incident's: where its fix starts, or what its check reads. */
+    commit: v.optional(v.string()),
     /**
      * Only on summonses made before 0.5.0: the prompt is in `prompts` now,
      * off this row that every list reads. `claim` still reads it here.

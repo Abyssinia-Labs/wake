@@ -6,6 +6,20 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
 
 ## Unreleased
 
+### Added
+
+- **Ask for a fix when something breaks, and for a check of it.** `summon` takes `commit` with two
+  new kinds: `incident`, which Claude Code works on from that commit, and `incident-check`, which
+  Codex answers with `yes <commit>: why` or `no <commit>: why` as the summons's `reason`.
+  `commit` is a new optional field, so there is nothing to migrate and an app that sends neither
+  kind changes nothing. A machine runs them only where its owner allowed incidents, and needs the
+  Wake release after 0.7.2.
+
+### Changed
+
+- **`summon` keeps the kinds `incident` and `incident-check` for incidents.** If you already used
+  either name, it is now refused with `INVALID_SUMMONS` without a `repo` and a whole `commit`.
+
 ## 0.5.0 — 2026-12-03
 
 ### Changed

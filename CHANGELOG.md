@@ -8,6 +8,26 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
 
 ## Unreleased
 
+### Added
+
+- **An app's incidents can start a fix by themselves, where you allow it.** `wakectl incidents
+  allow <owner/name>` lets an app that notices something broke start a run in that repository
+  with nobody asking; `wakectl incidents remove` takes it back. Nothing changes until you do.
+  Then one of your two runs at once is kept for incidents, so one never waits behind two long
+  tasks and other work goes one at a time. An incident's run has 45 minutes (`wakectl limits
+  incident-stop-after`) and two attempts, starts from the version that broke rather than the
+  default branch, and never merges.
+- **Codex can check an incident's fix without being able to change it.** The check is a new
+  session in a folder of its own at the exact commit. It can't commit, push or use any MCP server
+  but the app's, and it ends with a yes or a no for that commit, which the app hears.
+- **`wakectl status --json` says where incidents may start runs.** `incidents` lists them by
+  app, and `settings.incidentTimeoutMinutes` is their limit.
+
+### Security
+
+- **A Claude Code run can no longer write git's replacement refs.** They could show one commit's
+  content in place of another's in your clone.
+
 ## 0.7.2 — 2026-12-14
 
 ### Fixed

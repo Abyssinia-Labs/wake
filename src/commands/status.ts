@@ -75,6 +75,11 @@ export function statusLines({ config, state, paused, now }: StatusInput): string
     for (const [domain, repos] of approved) {
       lines.push(`  ${pad(bold(domain), wide)}${someOf(repos, "repositories")}`);
     }
+    for (const [domain, repos] of Object.entries(config.incidents)) {
+      lines.push(
+        `  ${pad(bold(domain), wide)}${dim("incidents may start in")} ${someOf(repos, "repositories")}`,
+      );
+    }
   }
 
   const runs = state?.runs ?? [];

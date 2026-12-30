@@ -166,6 +166,10 @@ export async function forget(domain: string): Promise<void> {
     }
     delete config.apps[key];
     say(`${mark.ok()} Forgot ${bold(app.agent.name)} on ${bold(app.domain)}`);
+    // The app is gone from here, and the consent to start runs by itself with it.
+    if (!Object.values(config.apps).some((one) => one.domain === app.domain)) {
+      delete config.incidents[app.domain];
+    }
   }
   await saveConfig(config);
 }

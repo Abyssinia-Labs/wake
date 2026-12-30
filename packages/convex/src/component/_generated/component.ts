@@ -294,6 +294,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           askedBy: string;
           askerName?: string;
           branch?: string;
+          commit?: string;
           kind: string;
           onEnded?: string;
           owner: string;
@@ -372,6 +373,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           asker?: { name: string };
           at: number;
           branch?: string;
+          commit?: string;
           endedAt?: number;
           id: string;
           kind: string;
@@ -419,6 +421,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           app: string;
           at: number;
           branch?: string;
+          commit?: string;
           id: string;
           kind: string;
           repo?: string;

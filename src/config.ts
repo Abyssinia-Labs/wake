@@ -32,6 +32,9 @@ export type Config = {
   runTimeoutMinutes: number;
   /** Runs one app may start in a day (the 2026-12-03 review, C8). */
   runsPerAppPerDay: number;
+  /** Incident runs have their own, shorter limit, and their own count for the day (incidents.ts). */
+  incidentTimeoutMinutes: number;
+  incidentRunsPerAppPerDay: number;
   /** Tools a run may use beyond Wake's list, in Claude Code's syntax. */
   extraAllowedTools: string[];
   /** Headless `claude -p`, or a tab in herdr to watch (falls back to headless). */
@@ -47,6 +50,11 @@ export type Config = {
    * an unrelated clone (the security pass, 2026-10-08).
    */
   repos: Record<string, string[]>;
+  /**
+   * Where each app's incidents may start a run with nobody asking, spelled
+   * as `repos` is: none until the machine's owner says so (`wakectl incidents`).
+   */
+  incidents: Record<string, string[]>;
   apps: Record<string, PairedApp>;
 };
 
@@ -80,6 +88,8 @@ export type Paths = {
   clones: string;
   /** When each app's runs of the last day started, kept across restarts (scheduler.ts). */
   daily: string;
+  /** When each incident's runs started, so it gets two and no more (attempts.ts). */
+  attempts: string;
   /** The repositories each app has named in a summons (asked.ts). */
   asked: string;
   /** The runs this machine made, by name, for `wakectl open` (history.ts). */
@@ -121,6 +131,7 @@ export function paths(env: NodeJS.ProcessEnv = process.env, platform = process.p
     fences: fenceDir(platform),
     clones: join(home, "clones.json"),
     daily: join(home, "daily.json"),
+    attempts: join(home, "incidents.json"),
     asked: join(home, "asked-repos.json"),
     history: join(home, "runs.json"),
     stops: join(home, "stop"),
@@ -136,12 +147,15 @@ export function defaults(): Config {
     maxRuns: 2,
     runTimeoutMinutes: 120,
     runsPerAppPerDay: 30,
+    incidentTimeoutMinutes: 45,
+    incidentRunsPerAppPerDay: 10,
     extraAllowedTools: [],
     run: "headless",
     permissionMode: "acceptEdits",
     trustCodexWorktrees: false,
     models: {},
     repos: {},
+    incidents: {},
     apps: {},
   };
 }
@@ -161,6 +175,12 @@ function approvedRepos(v: unknown): Record<string, string[]> {
 /** Whether `domain` may run in `repo` on this machine. */
 export function repoApproved(config: Config, domain: string, repo: string): boolean {
   return config.repos[domainKey(domain)]?.includes(repo.toLowerCase()) ?? false;
+}
+
+/** Whether `domain`'s incidents may start runs in `repo`: its owner's consent, on top of the approval. */
+export function incidentsAllowed(config: Config, domain: string, repo: string): boolean {
+  const allowed = config.incidents[domainKey(domain)]?.includes(repo.toLowerCase()) ?? false;
+  return allowed && repoApproved(config, domain, repo);
 }
 
 /** The domain as the config and the Keychain name it. */
@@ -193,11 +213,14 @@ export async function loadConfig(): Promise<Config> {
     maxRuns: positive(v.maxRuns) ?? base.maxRuns,
     runTimeoutMinutes: positive(v.runTimeoutMinutes) ?? base.runTimeoutMinutes,
     runsPerAppPerDay: positive(v.runsPerAppPerDay) ?? base.runsPerAppPerDay,
+    incidentTimeoutMinutes: positive(v.incidentTimeoutMinutes) ?? base.incidentTimeoutMinutes,
+    incidentRunsPerAppPerDay: positive(v.incidentRunsPerAppPerDay) ?? base.incidentRunsPerAppPerDay,
     extraAllowedTools: strings(v.extraAllowedTools) ?? base.extraAllowedTools,
     run: RUN_MODES.find((mode) => mode === v.run) ?? base.run,
     trustCodexWorktrees: v.trustCodexWorktrees === true,
     models: readModels(v.models),
     repos: approvedRepos(v.repos),
+    incidents: approvedRepos(v.incidents),
     // Anything else in the file, bypassPermissions included, is read as the default.
     permissionMode:
       PERMISSION_MODES.find((mode) => mode === v.permissionMode) ?? base.permissionMode,

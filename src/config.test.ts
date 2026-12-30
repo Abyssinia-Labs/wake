@@ -23,6 +23,7 @@ test("Wake's files are the person's alone, an older install's included", async (
     fences: join(home, "fences"),
     clones: join(home, "clones.json"),
     daily: join(home, "daily.json"),
+    attempts: join(home, "incidents.json"),
     asked: join(home, "asked-repos.json"),
     history: join(home, "runs.json"),
     stops: join(home, "stop"),

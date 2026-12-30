@@ -37,7 +37,12 @@ export {
 
 (or run `WAKE_TABLES_SQL`, which is safe to run again).
 
-**Upgrading from 0.5?** This release adds two tables (`wake_limits` for
+**Upgrading from 0.6?** Incidents add one column,
+`wake_summonses.commit`. Migrate it before you deploy the new release:
+drizzle-kit finds it, and `WAKE_TABLES_SQL` run again adds it. On SQLite,
+run `WAKE_SQLITE_0_7_UPGRADE` once.
+
+**Upgrading from 0.5?** 0.6 added two tables (`wake_limits` for
 rate limits, `wake_revoked` for revoked agents) and indexes, and no
 columns. Migrate them before you deploy it: drizzle-kit finds them,
 `WAKE_TABLES_SQL` run again adds them, and on SQLite
@@ -175,7 +180,7 @@ The same calls as the Convex component:
 | Call | When |
 | --- | --- |
 | `wake.issueCode({ agent, agentName, owner, scope?, tool? })` | Your "pair Wake" tool. Answer with `pairCommand(domain, code)`. |
-| `wake.summon({ agent, owner, askedBy, askerName?, scope?, subject, kind, target, repo?, branch?, prompt })` | A person assigned or mentioned an agent. `askerName` is how the owner's devices say who asks. |
+| `wake.summon({ agent, owner, askedBy, askerName?, scope?, subject, kind, target, repo?, branch?, commit?, prompt })` | A person assigned or mentioned an agent. `askerName` is how the owner's devices say who asks. |
 | `wake.answer({ id, yes })` | The owner answered a summons someone else made, in your app. |
 | `wake.settle({ subject, agent?, kind?, state, reason })` | It stopped being wanted: unassigned, closed, answered. |
 | `wake.forSubject(subject)` | Each agent's latest summons where it was made, with its `run` (name, tool, machine, and the session for the owner's eyes). |
@@ -194,6 +199,24 @@ summons Wake would refuse is refused at `summon` with
 `WakeError("AGENT_UNAVAILABLE")`, and a code Wake couldn't pair with (an
 agent id or name the spec refuses) at `issueCode` with
 `WakeError("INVALID_BODY")`.
+
+**Incidents.** Your app can ask for a fix by itself when something breaks,
+and for a second agent's check of it, once the agent's owner has consented
+in your app; their machine asks for its own consent too:
+
+```ts
+const target = { kind: "incident", ref: "INC-7", url: "https://acme.dev/i/INC-7" };
+const repo = "acme/widgets";
+// Claude Code writes the fix, from what is live or the release that was rolled back.
+await wake.summon({ agent: claude, owner, askedBy: owner, subject: "INC-7", kind: "incident", target, repo, branch: "inc-7-fix", commit: liveCommit, prompt });
+// Codex checks one commit of it: no branch, and a subject per commit, since a live summons is joined.
+await wake.summon({ agent: codex, owner, askedBy: owner, subject: `INC-7:${fixCommit}`, kind: "incident-check", target, repo, commit: fixCommit, prompt });
+```
+
+The check ends `done` with the reason `yes <commit>: why` or
+`no <commit>: why`; `failed` means there is no answer. `hooks.ended` hears
+both. The spec's [Incidents](../../docs/spec/wake-v1.md#incidents) has the
+rules, what the prompt should say and what a machine refuses.
 
 **Keep your own record in step: `hooks.ended`.** A summons ends in many
 ways, some of them on its own: a run's finish, your `settle`, the owner's
@@ -295,9 +318,10 @@ const wake = new Wake({ app: "acme", store: sqliteStore(drizzle(env.DB)), keyPre
 Create them with drizzle-kit from `wakePlaces`, `wakeCodes`,
 `wakeSummonses`, `wakeWatchCodes`, `wakeDevices`, `wakeLimits` and
 `wakeRevoked`, or run the statements in `WAKE_SQLITE_TABLES` (one per
-entry, as D1 takes them). Tables made by 0.5 take
-`WAKE_SQLITE_0_6_UPGRADE` (safe to run again); tables made by 0.4 or
-earlier take `WAKE_SQLITE_DEVICES_UPGRADE`, once, which includes it. Run
+entry, as D1 takes them). Tables made by 0.6 take
+`WAKE_SQLITE_0_7_UPGRADE`, once; tables made by 0.5 take
+`WAKE_SQLITE_0_6_UPGRADE` (safe to run again) and then that; tables made by
+0.4 or earlier take `WAKE_SQLITE_DEVICES_UPGRADE`, once, which includes both. Run
 them before the new release runs on the tables. The store takes an async driver (D1, libSQL); a
 sync one such as bun:sqlite goes through `drizzle-orm/sqlite-proxy`.
 

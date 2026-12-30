@@ -26,6 +26,8 @@ export type Summons = {
   target: Target;
   repo?: string;
   branch?: string;
+  /** An incident's commit: where its fix starts, or what its check reads (the spec's "Incidents"). */
+  commit?: string;
   at: number;
 };
 export type Run = { prompt: string };
@@ -137,6 +139,23 @@ export function isBranch(v: unknown): v is string {
   );
 }
 
+/**
+ * The kinds that start by themselves when something breaks (the spec's
+ * "Incidents"): one agent fixes, another checks. Any other kind that begins
+ * so is a later spec's, and is refused rather than run as an ordinary one.
+ */
+export const INCIDENT = "incident";
+export const INCIDENT_CHECK = "incident-check";
+
+export function isIncidentKind(kind: string): boolean {
+  return /^incident(?![a-z])/.test(kind);
+}
+
+/** A whole commit id, SHA-1 or SHA-256: a short one or a branch's name can come to mean another. */
+export function isCommit(v: unknown): v is string {
+  return typeof v === "string" && /^([0-9a-f]{40}|[0-9a-f]{64})$/.test(v);
+}
+
 export function asDiscovery(v: unknown): Discovery {
   if (!isRecord(v)) throw new ContractError("discovery");
   if (v.version !== CONTRACT) {
@@ -197,12 +216,20 @@ export function asSummons(v: unknown): Summons | null {
     target: { kind, ref, url },
     at: v.at,
   };
-  // A repository and a branch come as a pair or not at all.
-  if (v.repo !== undefined || v.branch !== undefined) {
+  if (v.kind === INCIDENT_CHECK) {
+    // A check reads one commit and has no branch: a Wake from before checks
+    // drops it for that, rather than run it as work on the branch.
+    if (v.repo !== undefined && !isRepo(v.repo)) return null;
+    if (v.repo !== undefined) summons.repo = v.repo;
+  } else if (v.repo !== undefined || v.branch !== undefined) {
+    // A repository and a branch come as a pair or not at all.
     if (!isRepo(v.repo) || !isBranch(v.branch)) return null;
     summons.repo = v.repo;
     summons.branch = v.branch;
   }
+  // Left out when it isn't one, so the run is refused with a reason the app
+  // shows (incidents.ts), and ignored on any other kind, as before.
+  if (isIncidentKind(v.kind) && isCommit(v.commit)) summons.commit = v.commit;
   return summons;
 }
 

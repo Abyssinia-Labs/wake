@@ -113,6 +113,7 @@ export const wakeSummonses = pgTable(
     target: jsonb("target").$type<Target>().notNull(),
     repo: text("repo"),
     branch: text("branch"),
+    commit: text("commit"),
     prompt: text("prompt").notNull(),
     state: text("state").$type<State>().notNull(),
     at: ms("at").notNull(),
@@ -180,7 +181,7 @@ CREATE INDEX IF NOT EXISTS wake_codes_scope_idx ON wake_codes (scope);
 CREATE TABLE IF NOT EXISTS wake_summonses (
   id text PRIMARY KEY, agent text NOT NULL, owner text NOT NULL, asked_by text NOT NULL,
   asker_name text, scope text, subject text NOT NULL, kind text NOT NULL, target jsonb NOT NULL,
-  repo text, branch text, prompt text NOT NULL, state text NOT NULL, at bigint NOT NULL,
+  repo text, branch text, "commit" text, prompt text NOT NULL, state text NOT NULL, at bigint NOT NULL,
   updated_at bigint NOT NULL, opened_at bigint, reason text, place text, claimed_at bigint,
   finished_at bigint, run jsonb, waiting boolean
 );
@@ -191,6 +192,7 @@ CREATE INDEX IF NOT EXISTS wake_summonses_scope_idx ON wake_summonses (scope);
 ALTER TABLE wake_places ADD COLUMN IF NOT EXISTS last_claim_at bigint;
 ALTER TABLE wake_summonses ADD COLUMN IF NOT EXISTS asker_name text;
 ALTER TABLE wake_summonses ADD COLUMN IF NOT EXISTS waiting boolean;
+ALTER TABLE wake_summonses ADD COLUMN IF NOT EXISTS "commit" text;
 CREATE INDEX IF NOT EXISTS wake_summonses_agent_at_idx ON wake_summonses (agent, at);
 CREATE TABLE IF NOT EXISTS wake_watch_codes (
   id text PRIMARY KEY, agent text NOT NULL, agent_name text NOT NULL, owner text NOT NULL,

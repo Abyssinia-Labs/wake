@@ -8,6 +8,7 @@
 import { access, appendFile, readFile, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import { onOrigin, startsFrom } from "./commit";
 import type { AgentTool } from "./contract";
 import { Shareable } from "./errors";
 import { type Exec, git, gitOk } from "./exec";
@@ -33,7 +34,7 @@ export const WORKTREES_DIR = join(".claude", "worktrees");
 // `worktree add` runs the clone's post-checkout hook, which a repository with
 // a committed hooks folder (husky) controls: Wake starts the agent, not that.
 const NO_HOOKS = ["-c", "core.hooksPath=/dev/null"];
-const SAFE = [...NO_HOOKS, "-c", "core.fsmonitor=false", "-c", "protocol.ext.allow=never"];
+export const SAFE = [...NO_HOOKS, "-c", "core.fsmonitor=false", "-c", "protocol.ext.allow=never"];
 
 /**
  * Where each tool keeps its worktrees, so a run's sits with the tool's own:
@@ -107,7 +108,7 @@ export async function excludeWorktrees(run: Exec, clone: string): Promise<void> 
   await excludeFromGit(run, clone, "/.claude/worktrees/");
 }
 
-async function defaultBranchOf(run: Exec, clone: string): Promise<string> {
+export async function defaultBranchOf(run: Exec, clone: string): Promise<string> {
   try {
     const head = await git(run, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], clone);
     return head.replace(/^origin\//, "");
@@ -135,6 +136,8 @@ export async function prepareWorktree(
     clone: string;
     branch: string;
     root: string;
+    /** The commit a new branch starts from, and an old one must have (commit.ts); the default branch when absent. */
+    from?: string;
     /** Whether Wake made this folder: a run carries on only in one it did. */
     ours?: (path: string) => Promise<boolean>;
     /** Whether Wake made this local branch: one it didn't, tracking no origin branch, is the person's. */
@@ -159,6 +162,12 @@ export async function prepareWorktree(
     );
   }
   const cwd = worktreePath(o.root, o.branch);
+  const { from } = o;
+  if (from) await onOrigin(run, o.clone, from);
+  const based = async (ref: string): Promise<void> => {
+    if (from)
+      await startsFrom(run, o.clone, { ref, branch: o.branch, commit: from, defaultBranch });
+  };
 
   if (await exists(cwd)) {
     const current = await git(run, ["rev-parse", "--abbrev-ref", "HEAD"], cwd);
@@ -168,6 +177,7 @@ export async function prepareWorktree(
       );
     }
     if (!(await ours(cwd))) throw notOurs();
+    await based(`refs/heads/${o.branch}`);
     return { cwd, defaultBranch };
   }
 
@@ -178,6 +188,7 @@ export async function prepareWorktree(
   if (elsewhere && !(await sameFolder(elsewhere, o.clone))) {
     // The person's own worktree, uncommitted work and all, is theirs.
     if (!(await ours(elsewhere))) throw notOurs();
+    await based(`refs/heads/${o.branch}`);
     return { cwd: elsewhere, defaultBranch };
   }
 
@@ -200,8 +211,10 @@ export async function prepareWorktree(
         `${o.branch} is a local branch Wake didn't make, with work origin doesn't have or no branch on origin, so Wake won't work on it.`,
       );
     }
+    await based(`refs/heads/${o.branch}`);
     await git(run, [...NO_HOOKS, "worktree", "add", "--quiet", cwd, o.branch], o.clone);
   } else if (remote) {
+    await based(`refs/remotes/origin/${o.branch}`);
     await git(
       run,
       [
@@ -229,7 +242,7 @@ export async function prepareWorktree(
         "-b",
         o.branch,
         cwd,
-        `origin/${defaultBranch}`,
+        from ?? `origin/${defaultBranch}`,
       ],
       o.clone,
     );

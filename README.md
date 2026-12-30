@@ -173,6 +173,40 @@ your task. If an MCP tool call fails, Wake reports a failed run even when
 Codex exits successfully, unless Codex retries that tool successfully on
 the same server.
 
+**Incidents: let an app start a fix by itself.** Some apps notice when
+something you run breaks, and can ask for a fix with nobody pressing
+anything. Your machine refuses that until you allow it, one repository at a
+time:
+
+```bash
+wakectl repos allow acme/widgets --app acme.dev       # runs may work there
+wakectl incidents allow acme/widgets --app acme.dev   # and incidents may start them
+wakectl incidents                                     # where they may
+wakectl incidents remove acme/widgets --app acme.dev  # take it back
+```
+
+Claude Code writes the fix and Codex checks it, so pair both with the app;
+Cursor runs neither, since its sandbox doesn't hide your credentials. Codex
+needs the app's MCP server in its `config.toml`. From the first repository
+you allow:
+
+- One of your two runs at once is kept for incidents, so an incident never
+  waits behind two long tasks, and other work goes one at a time. With
+  `wakectl limits runs 1`, an incident is next instead.
+- An incident's run is stopped after 45 minutes (`wakectl limits
+  incident-stop-after 30`), and an app starts at most 10 of them a day
+  (`incidentRunsPerAppPerDay`), counted apart from its other runs.
+- An incident gets two attempts on this machine. A third is refused, and
+  the app hears that it needs you.
+- The fix starts from the version that broke, which the app names, never
+  from the default branch. Like any run it opens a pull request and never
+  merges it.
+- The check starts fresh, in a folder of its own at the exact commit. It
+  can't commit or push, and it ends with a yes or a no for that commit. Its
+  folder is thrown away afterwards.
+
+Incident runs are always headless, whatever `wakectl mode` says.
+
 **Worktrees are tidied.** The listener removes the run worktrees it made
 once they are finished with: a day after their branch is merged (squash
 merges included, through `gh`), or a week after their last run once
@@ -190,7 +224,8 @@ last 200.
 
 **For a program.** `wakectl status --json` prints what `status` shows as
 JSON: the listener, each pairing's connection, the runs with their resume
-commands and any question they wait on, the approved repositories and the
+commands and any question they wait on, the approved repositories, those
+where incidents may start runs (`incidents`) and the
 settings. `repos`, `model`,
 `doctor` and `open` (the runs this machine remembers, newest first) take
 `--json` too, in the forms that change nothing. Each run in `status --json`
@@ -214,7 +249,8 @@ keeps them in `~/.config/wake/keys.json`, readable by you alone. Its settings:
 add ~/code` and `wakectl roots remove` change them), `maxRuns` (2, and
 never more), `runTimeoutMinutes` (120) and `runsPerAppPerDay` (30), which
 `wakectl limits runs 1`, `wakectl limits stop-after 90` and `wakectl limits
-per-app 50` change with no restart,
+per-app 50` change with no restart, `incidentTimeoutMinutes` (45) and
+`incidentRunsPerAppPerDay` (10) for incidents,
 `extraAllowedTools` for a run, and `models`, as `wakectl model` sets it.
 
 ## What a run does
@@ -268,6 +304,14 @@ commit, and Wake pushes anything already committed on its branch when it
 ends. Wake installs dependencies with `--ignore-scripts`, and approves a
 Cursor run's MCP servers only when the branch lists none of its own.
 
+**A check changes nothing.** The Codex run that checks an incident's fix
+has less than any other: no branch, git's folder read-only, no network,
+Wake's run tools refusing, never `--approve-for-me`, and every MCP server,
+connector, plugin and browser of your Codex off but the app's own. Wake
+pushes nothing for it, and counts its answer only when it is a clear yes or
+no for the commit it was given. If Wake can't read which servers your Codex
+has, it runs no check.
+
 **What an app can claim.** An app names itself when it pairs, and a run
 may use the MCP server of that name. So Wake pairs one domain per name,
 denies a run an MCP server of its name that points at another host or is a
@@ -278,6 +322,9 @@ day (`wakectl limits per-app`).
 What Wake refuses on its own:
 
 - A repository you haven't approved for the app (`wakectl repos`).
+- An incident where you haven't allowed them (`wakectl incidents`), for a
+  commit that is on no branch or tag of origin, on a branch that already
+  holds the default branch's newer work, or past its two attempts.
 - A summons for the default branch in any case (`Main`), for a branch
   checked out in a folder Wake didn't make (your own worktree, say), for a
   local branch Wake didn't make that tracks nothing on origin, or for a
@@ -322,6 +369,11 @@ can say yes for them. The key opens `wake:runs`, `wake:answer`,
 place call; a place key opens none of them. An optional `wake:waiting`
 lets Wake say a run waits on its owner. Both packages serve these, and
 `wakectl check` probes them.
+
+An app that watches what its users run can ask for a fix by itself: an
+`incident` summons with the commit to start from, then an `incident-check`
+that comes back with a yes or a no
+([Incidents](docs/spec/wake-v1.md#incidents)).
 
 - **The spec**: [docs/spec/wake-v1.md](docs/spec/wake-v1.md).
 - **On Convex**: [`@abyssinia-labs/wake-convex`](packages/convex) is the

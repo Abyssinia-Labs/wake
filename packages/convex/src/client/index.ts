@@ -146,6 +146,8 @@ export class Wake {
       target: Target;
       repo?: string;
       branch?: string;
+      /** With kind `incident` or `incident-check` only: the whole commit id to work from. */
+      commit?: string;
       prompt: string;
     },
   ): Promise<string> {

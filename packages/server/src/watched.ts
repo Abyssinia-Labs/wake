@@ -14,6 +14,7 @@ import type {
   Target,
   Tool,
 } from "./store";
+import { whereOf } from "./views";
 
 export type WatchedSummons = {
   id: string;
@@ -22,6 +23,7 @@ export type WatchedSummons = {
   target: Target;
   repo?: string;
   branch?: string;
+  commit?: string;
   at: number;
   state: State;
   asker?: { name: string };
@@ -73,7 +75,7 @@ export function watchedOf(
     app,
     kind: row.kind,
     target: row.target,
-    ...(row.repo && row.branch ? { repo: row.repo, branch: row.branch } : {}),
+    ...whereOf(row),
     at: row.at,
     state: row.state,
     // Said only while it asks: the owner decides on a name, and needs no more.

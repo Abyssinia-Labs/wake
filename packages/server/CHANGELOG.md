@@ -6,6 +6,23 @@ that serves wake/v1 over HTTP. What changed in `wakectl` is in
 
 ## Unreleased
 
+### Added
+
+- **Ask for a fix when something breaks, and for a check of it.** `summon` takes `commit` with two
+  new kinds: `incident`, which Claude Code works on from that commit, and `incident-check`, which
+  Codex answers with `yes <commit>: why` or `no <commit>: why` as the summons's `reason`. A
+  machine runs them only where its owner allowed incidents, and needs the Wake release after
+  0.7.2.
+
+### Changed
+
+- **Upgrading from 0.6: add one column before you deploy.** `wake_summonses` gains `commit`:
+  drizzle-kit finds it, `WAKE_TABLES_SQL` run again adds it, and on SQLite and D1 run
+  `WAKE_SQLITE_0_7_UPGRADE` once. The new release reads the column, so it fails without it. A
+  `WakeStore` of your own keeps and returns `commit`.
+- **`summon` keeps the kinds `incident` and `incident-check` for incidents.** If you already used
+  either name, it is now refused with `INVALID_SUMMONS` without a `repo` and a whole `commit`.
+
 ## 0.6.0 — 2026-12-03
 
 ### Changed

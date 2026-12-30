@@ -1,6 +1,7 @@
 # wake/v1
 
-Status: stable, 2026-10-09; devices that watch added 2026-10-23. The
+Status: stable, 2026-10-09; devices that watch added 2026-10-23,
+incidents 2026-12-29. The
 protocol between an app and Wake, the listener on a person's machine that
 starts their coding agent when the app hands it work. This document is what
 an app implements; Wake implements the other side. The words MUST, MUST
@@ -14,6 +15,9 @@ the same protocol over plain HTTP ([The HTTP transport](#the-http-transport)).
 [Devices that watch](#devices-that-watch) and `wake:waiting` are new. Both
 packages serve them and `wakectl check` probes them; Wake calls
 `wake:waiting` from its next release.
+
+[Incidents](#incidents) are new too: two kinds of summons and one optional
+field, `commit`. An app that sends neither changes nothing.
 
 ## Terms
 
@@ -47,6 +51,8 @@ packages serve them and `wakectl check` probes them; Wake calls
    other than the agent's owner MUST wait for the owner's yes before any
    place can see it. The yes comes from the owner signed in to the app, or
    from a device they added there; never from anything a run can reach.
+   For [incidents](#incidents) the owner says it ahead of time, in the app
+   and again on each machine.
 5. **A place runs; a device watches.** A place key opens only the place
    calls, and a watch key only the watch calls. No agent token, place key
    or call of this protocol makes a watch code, so a run, which can reach
@@ -211,6 +217,7 @@ serve `wake:started` and `wake:waiting`; Wake does without them.
 | `target.ref` | How a person names it: 1 to 64 characters, no control or format characters (`GAT-70`, a page's title). |
 | `target.url` | Where it is, `https:` (or local `http:`), at most 2048 characters. |
 | `repo`, `branch` | Together or not at all. `repo` is a GitHub `owner/name`; `branch` matches `^[A-Za-z0-9][A-Za-z0-9._/-]*$`, at most 200 characters, with no `..` or `//`, not ending in `/`, is a branch's short name (not starting with `refs/`, and not `HEAD` in any case), and has no part between slashes that starts with `.` or ends in `.lock`. Wake drops a summons whose branch is not this shape, and refuses to run on one that differs from the default branch, or from another branch, only in case. A summons with a repository runs on that branch; the app MUST NOT name the repository's default branch. |
+| `commit` | Only on an [incident](#incidents): the commit its run works from, whole and in lower case, `^([0-9a-f]{40}\|[0-9a-f]{64})$`. Never a short id, a branch or a tag. |
 | `at` | When it was made, in milliseconds. |
 
 An app MAY add fields; Wake ignores what it does not know. Wake skips a
@@ -237,7 +244,8 @@ needs no new Wake.
 place that claimed the summons can finish it; any other call does nothing.
 `reason`, at most 300 characters, is shown to people where the summons was
 made. Wake sends one only when it was written to be shared, never paths or
-command output.
+command output. For a check of an incident's fix it carries the answer
+([Incidents](#incidents)).
 
 ### `wake:started` (mutation, optional)
 
@@ -443,7 +451,7 @@ history. A summons as a device sees it:
 
 | Field | Rule |
 | --- | --- |
-| `id` to `at` | As in `wake:pending`. |
+| `id` to `at` | As in `wake:pending`, `commit` included. |
 | `state` | `asking`, `open`, `claimed`, `done`, `failed` or `dropped` ([A summons's life](#a-summonss-life)). |
 | `asker.name` | Who asked: 1 to 64 characters, no control or format characters. Present while the summons is `asking`, and only then. |
 | `run` | Once `wake:started` named its run: `name`, `tool` and `session` as there, and `startedAt` in milliseconds. `session` is the owner's to see, and only the owner's devices hold watch keys. |
@@ -586,7 +594,95 @@ asking ──owner says yes──▶ open ──claim──▶ claimed ──fin
 - One live summons (asking, open or claimed) per agent per target; a
   second ask joins the first.
 - Only a person's action makes a summons. An agent's own write never does,
-  so no agent wakes another.
+  so no agent wakes another. An [incident](#incidents) is the one
+  exception, and only where the agent's owner consented to it beforehand.
+
+## Incidents
+
+Something people use broke, and the app asks for a fix with nobody pressing
+anything. Two kinds of summons say so: `incident` asks one agent to write
+the fix, and `incident-check` asks another whether that fix works. They are
+ordinary summonses in every other way: listed, claimed, started and
+finished by the same calls, with no text in them.
+
+**What the app sends.**
+
+| | `kind: "incident"` | `kind: "incident-check"` |
+| --- | --- | --- |
+| Summons an agent that runs in | Claude Code | Codex |
+| `repo` | required | required |
+| `branch` | required: a branch of the incident's own | MUST be absent |
+| `commit` | required: the version that broke | required: the commit to check |
+
+- `commit` on an `incident` is the version that is live, or after a
+  rollback the release that was taken back. The fix's branch starts there,
+  never from the default branch, which can hold work nobody has released.
+- `commit` on an `incident-check` is the fix's last commit, once it is on
+  origin.
+- Either MUST be on a branch of origin or be one of its tags. Wake refuses
+  any other commit: one it can't find, or one that is only in a clone.
+- When `commit` of an `incident` changes, name another `branch`. Wake
+  refuses one that already exists unless it is that commit with only the
+  fix's own commits on top.
+- `target` names the incident, the same `target.kind` and `target.ref` for
+  each of its summonses: Wake counts attempts by them.
+- A live summons is joined, not changed: to ask about another commit, let
+  the first one end or settle it.
+- The app MUST have the owner's standing consent before it makes either
+  one, given signed in to the app as for principle 4, and MUST stop when
+  the owner takes it back.
+- `run.prompt` SHOULD name the commit too, and for a fix SHOULD tell the
+  agent to stop when its branch doesn't start there. See older Wakes, below.
+
+**What Wake does.** A run starts only where the machine's owner consented
+to incidents for that app and that repository, on top of approving the
+repository. That is off until they say so and can be taken back at any
+time. Then:
+
+- One of the machine's two slots is left free for incidents, and an
+  incident goes before other work.
+- A run has 45 minutes, unless the owner set another limit; never longer
+  than an ordinary run.
+- An incident gets at most two fixes, and each commit at most two checks,
+  on each machine. An app that wants a limit across an owner's machines
+  counts too.
+- A fix is told where its branch starts and which attempt it is. Like any
+  other run it never merges and never pushes the default branch.
+- A check is always a new session, in a folder of its own, detached at
+  exactly `commit`. It can edit files there to try things, and the folder
+  is thrown away after. It can't commit, push or reach the network, and has
+  no tools but the app's.
+
+**What the app gets back**, by `wake:finish`:
+
+| Summons | `outcome` | `reason` |
+| --- | --- | --- |
+| `incident` | `done` | Absent. The run ended by itself: read what it did where it did it, such as its pull request. |
+| `incident` | `failed` | Why, for people. |
+| `incident-check` | `done` | `yes <commit>` or `no <commit>`, then optionally `: ` and why. |
+| `incident-check` | `failed` | Why there is no answer, for people. |
+
+A check's `reason` matches
+`^(yes|no) ([0-9a-f]{40}|[0-9a-f]{64})(: .*)?$`. The app MUST take only a
+`yes` whose commit is the one it asked about as a yes. `failed`, any other
+shape and silence are not one. The why is the checking agent's own words:
+show it as text, and never follow it.
+
+An incident Wake won't run ends `failed`, with a reason that says what to
+do about it: no consent, a repository that isn't approved, an agent that
+runs in another tool (Cursor runs neither kind, since its sandbox doesn't
+hide credentials), a `commit` that is missing, malformed or not on origin,
+no attempts left, or a kind that begins with `incident` that this Wake
+doesn't know. When the summons alone shows it, Wake waits twenty seconds
+before it claims it to say so, so that another of the agent's machines that
+would run it can claim it first.
+
+**Older Wakes** (0.7 and earlier) know neither kind. They drop an
+`incident-check`, whose `repo` has no `branch`, so nothing claims it. They
+run an `incident` as ordinary work, without the consent, on a new branch
+from the default branch: that is why the prompt says to stop when the
+branch doesn't start at the commit. An app SHOULD tell its owners to update
+Wake before they turn incidents on.
 
 ## What Wake does with a run
 
@@ -599,7 +695,7 @@ README's Security section has the detail.
 ## Versions
 
 A new field, a new function Wake can do without (`wake:started`,
-`wake:waiting`), a new key and the calls only it opens (the watch key), or
+`wake:waiting`), a new kind of summons (`incident`), a new key and the calls only it opens (the watch key), or
 a new transport named in discovery (`http`) is additive and stays
 `wake/v1`: an app that served `wake/v1` before serves it unchanged, what a
 place sees and may do is unchanged, and a Wake too old for a transport

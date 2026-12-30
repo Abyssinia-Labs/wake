@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { Claim, Outcome, Summons } from "./contract";
+import { dailyLedger } from "./daily-ledger";
 import { PRIVATE_FAILURE, Shareable } from "./errors";
-import { dailyLedger, type Place, Scheduler, type SchedulerOptions } from "./scheduler";
+import { type Place, Scheduler, type SchedulerOptions } from "./scheduler";
 
 const s = (id: string, at: number): Summons => ({
   id,

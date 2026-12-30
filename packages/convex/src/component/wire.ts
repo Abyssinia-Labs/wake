@@ -13,6 +13,7 @@ import { isRevoked } from "./revoke.js";
 import { target, tool } from "./schema.js";
 import { cleanReason, isRunReport } from "./shape.js";
 import { scheduleDue } from "./upkeep.js";
+import { whereOf } from "./views.js";
 
 /** Oldest first, at most this many: Wake runs two at a time. */
 const PENDING_LIMIT = 50;
@@ -64,6 +65,7 @@ const pendingSummons = v.object({
   target,
   repo: v.optional(v.string()),
   branch: v.optional(v.string()),
+  commit: v.optional(v.string()),
   at: v.number(),
 });
 
@@ -82,7 +84,7 @@ export const pending = query({
       app: args.app,
       kind: row.kind,
       target: row.target,
-      ...(row.repo && row.branch ? { repo: row.repo, branch: row.branch } : {}),
+      ...whereOf(row),
       at: row.at,
     }));
   },

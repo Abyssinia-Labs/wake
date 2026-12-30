@@ -47,6 +47,10 @@ const GROUPS: readonly { title: string; entries: readonly Entry[] }[] = [
   {
     title: "How runs work",
     entries: [
+      {
+        use: "incidents [allow|remove <owner/name>]",
+        what: "Where an app's incidents may start a run by themselves; nowhere until you say",
+      },
       { use: "roots [add|remove <folder>]", what: "Where Wake looks for your clones" },
       { use: "mode [headless|herdr]", what: "In the background, or a tab in herdr you can watch" },
       { use: "permissions [mode]", what: "What a run may do unasked: acceptEdits, auto, dontAsk" },
@@ -101,6 +105,7 @@ export const COMMANDS = [
   "allow",
   "trust",
   "repos",
+  "incidents",
   "roots",
   "limits",
   "prune",

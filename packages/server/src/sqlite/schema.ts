@@ -102,6 +102,7 @@ export const wakeSummonses = sqliteTable(
     target: text("target", { mode: "json" }).$type<Target>().notNull(),
     repo: text("repo"),
     branch: text("branch"),
+    commit: text("commit"),
     prompt: text("prompt").notNull(),
     state: text("state").$type<State>().notNull(),
     at: integer("at").notNull(),
@@ -179,6 +180,14 @@ export const WAKE_SQLITE_0_6_UPGRADE: readonly string[] = [
   "CREATE TABLE IF NOT EXISTS wake_revoked (agent text PRIMARY KEY, at integer NOT NULL)",
 ];
 
+/**
+ * What 0.7 adds to 0.6's tables: the commit an incident's run works from.
+ * Run it once: SQLite can't add a column only if it is missing.
+ */
+export const WAKE_SQLITE_0_7_UPGRADE: readonly string[] = [
+  `ALTER TABLE wake_summonses ADD COLUMN "commit" text`,
+];
+
 /** The same tables as SQL, one statement per entry (D1's `batch` and `exec` take them so). */
 export const WAKE_SQLITE_TABLES: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS wake_places (id text PRIMARY KEY, agent text NOT NULL, owner text NOT NULL, scope text, tool text, machine text NOT NULL, platform text NOT NULL, key_hash text NOT NULL UNIQUE, paired_at integer NOT NULL, last_seen_at integer, last_claim_at integer, forgotten_at integer)`,
@@ -187,7 +196,7 @@ export const WAKE_SQLITE_TABLES: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS wake_codes (id text PRIMARY KEY, agent text NOT NULL, agent_name text NOT NULL, owner text NOT NULL, scope text, tool text, code_hash text NOT NULL UNIQUE, expires_at integer NOT NULL, used_at integer)`,
   "CREATE INDEX IF NOT EXISTS wake_codes_agent_idx ON wake_codes (agent)",
   "CREATE INDEX IF NOT EXISTS wake_codes_scope_idx ON wake_codes (scope)",
-  `CREATE TABLE IF NOT EXISTS wake_summonses (id text PRIMARY KEY, agent text NOT NULL, owner text NOT NULL, asked_by text NOT NULL, asker_name text, scope text, subject text NOT NULL, kind text NOT NULL, target text NOT NULL, repo text, branch text, prompt text NOT NULL, state text NOT NULL, at integer NOT NULL, updated_at integer NOT NULL, opened_at integer, reason text, place text, claimed_at integer, finished_at integer, run text, waiting integer)`,
+  `CREATE TABLE IF NOT EXISTS wake_summonses (id text PRIMARY KEY, agent text NOT NULL, owner text NOT NULL, asked_by text NOT NULL, asker_name text, scope text, subject text NOT NULL, kind text NOT NULL, target text NOT NULL, repo text, branch text, "commit" text, prompt text NOT NULL, state text NOT NULL, at integer NOT NULL, updated_at integer NOT NULL, opened_at integer, reason text, place text, claimed_at integer, finished_at integer, run text, waiting integer)`,
   "CREATE INDEX IF NOT EXISTS wake_summonses_subject_idx ON wake_summonses (subject, agent)",
   "CREATE INDEX IF NOT EXISTS wake_summonses_agent_state_idx ON wake_summonses (agent, state, at)",
   "CREATE INDEX IF NOT EXISTS wake_summonses_owner_idx ON wake_summonses (owner, updated_at)",
@@ -199,7 +208,7 @@ export const WAKE_SQLITE_TABLES: readonly string[] = [
 /**
  * What brings tables made before devices that watch (wake-server 0.4 and
  * earlier) up to these, one statement per entry, `WAKE_SQLITE_0_6_UPGRADE`
- * included. Run them once: SQLite can't add a column only if it is
+ * and `WAKE_SQLITE_0_7_UPGRADE` included. Run them once: SQLite can't add a column only if it is
  * missing, so a second run fails on the first column.
  */
 export const WAKE_SQLITE_DEVICES_UPGRADE: readonly string[] = [
@@ -208,4 +217,5 @@ export const WAKE_SQLITE_DEVICES_UPGRADE: readonly string[] = [
   "ALTER TABLE wake_summonses ADD COLUMN waiting integer",
   ...DEVICE_TABLES,
   ...WAKE_SQLITE_0_6_UPGRADE,
+  ...WAKE_SQLITE_0_7_UPGRADE,
 ];

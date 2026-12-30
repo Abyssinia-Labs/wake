@@ -6,13 +6,16 @@ import { existsSync } from "node:fs";
 import { activityIn } from "./activity";
 import { recordAsked } from "./asked";
 import { type Config, keepPrivate, loadConfig, paths } from "./config";
+import { isIncidentKind } from "./contract";
+import { dailyLedger } from "./daily-ledger";
 import { exec } from "./exec";
 import { agentName, agentOpen } from "./herdr";
 import { type RunRecord, readHistory, recordRun } from "./history";
+import { incidentRefusal, incidentSlots } from "./incidents";
 import { messageOf, note } from "./log";
 import { connectPlace, type LivePlace } from "./place";
 import { realDeps, runSummons } from "./run";
-import { dailyLedger, type Place, Scheduler } from "./scheduler";
+import { type Place, Scheduler } from "./scheduler";
 import { keychain } from "./secrets";
 import { type ListenerState, type RunState, writeState } from "./state";
 import { takeStops } from "./stop";
@@ -98,6 +101,15 @@ export async function listen(): Promise<void> {
     // The config is read again every half minute (reconcile).
     maxRuns: () => config.maxRuns,
     perAppPerDay: () => config.runsPerAppPerDay,
+    incidents: {
+      is: (summons) => isIncidentKind(summons.kind),
+      slots: () => incidentSlots(config),
+      perAppPerDay: () => config.incidentRunsPerAppPerDay,
+      refusal: (domain, summons) => {
+        const app = config.apps[domain];
+        return app ? incidentRefusal(config, app, summons) : null;
+      },
+    },
     ledger: dailyLedger(p.daily, note),
     isPaused: () => existsSync(p.paused),
     note,

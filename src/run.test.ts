@@ -6,7 +6,8 @@ import type { ClaudeRun } from "./claude";
 import { defaults, type PairedApp, type Paths } from "./config";
 import type { Summons } from "./contract";
 import { exec } from "./exec";
-import { composePrompt, oneAtATime, type RunDeps, roomOf, runSummons } from "./run";
+import { composePrompt, oneAtATime, type RunDeps, runSummons } from "./run";
+import { roomOf } from "./run-place";
 import { STOPPED } from "./stop";
 
 const home = await mkdtemp(join(tmpdir(), "wake-run-"));
@@ -23,6 +24,7 @@ const p: Paths = {
   fences: join(home, "fences"),
   clones: join(home, "clones.json"),
   daily: join(home, "daily.json"),
+  attempts: join(home, "incidents.json"),
   asked: join(home, "asked-repos.json"),
   history: join(home, "runs.json"),
   stops: join(home, "stop"),

@@ -32,6 +32,7 @@ export type PendingSummons = {
   target: Target;
   repo?: string;
   branch?: string;
+  commit?: string;
   at: number;
 };
 
@@ -65,13 +66,27 @@ export function viewOf(row: SummonsRow, now: number): SummonsView {
   };
 }
 
+/** Where a summons's run works, as Wake and a device read it: a branch, and an incident's commit. */
+export function whereOf(row: SummonsRow): {
+  repo?: string;
+  branch?: string;
+  commit?: string;
+} {
+  if (!row.repo || !(row.branch || row.commit)) return {};
+  return {
+    repo: row.repo,
+    ...(row.branch ? { branch: row.branch } : {}),
+    ...(row.commit ? { commit: row.commit } : {}),
+  };
+}
+
 export function pendingOf(row: SummonsRow, app: string): PendingSummons {
   return {
     id: row.id,
     app,
     kind: row.kind,
     target: row.target,
-    ...(row.repo && row.branch ? { repo: row.repo, branch: row.branch } : {}),
+    ...whereOf(row),
     at: row.at,
   };
 }

@@ -10,7 +10,7 @@ import { say } from "../log";
 import { bold, cyan, dim, mark } from "../ui";
 
 /** The domain a command means: the one given, or the only one paired. */
-function domainOf(config: Config, given: string | undefined): string {
+export function domainOf(config: Config, given: string | undefined): string {
   if (given) return domainKey(given);
   const domains = [...new Set(Object.values(config.apps).map((app) => app.domain))];
   const [only] = domains;
@@ -27,6 +27,11 @@ export function approveLine(domain: string, repo: string): string {
   return `wakectl repos allow ${repo.toLowerCase()} --app ${domainKey(domain)}`;
 }
 
+/** The command that lets an app's incidents start runs in a repository (incidents.ts). */
+export function incidentsLine(domain: string, repo: string): string {
+  return `wakectl incidents allow ${repo.toLowerCase()} --app ${domainKey(domain)}`;
+}
+
 export function reposLines(config: Config): string[] {
   const entries = Object.entries(config.repos);
   if (entries.length === 0) {
@@ -38,6 +43,18 @@ export function reposLines(config: Config): string[] {
     bold(domain),
     ...repos.map((repo) => `  ${mark.ok()} ${repo}`),
   ]);
+}
+
+/** The lists, with `repo` out of the domain's. */
+export function withoutRepo(
+  lists: Record<string, string[]>,
+  domain: string,
+  repo: string,
+): Record<string, string[]> {
+  const rest = (lists[domain] ?? []).filter((one) => one !== repo);
+  const next = { ...lists, [domain]: rest };
+  if (rest.length === 0) delete next[domain];
+  return next;
 }
 
 /** `wakectl repos [allow|remove <owner/name>] [--app <domain>]`. */
@@ -67,7 +84,10 @@ export async function repos(
   const next = action === "allow" ? [...rest, name] : rest;
   const all = { ...config.repos, [domain]: next };
   if (next.length === 0) delete all[domain];
-  await saveConfig({ ...config, repos: all });
+  // Taken back with it: approving the repository again doesn't bring incidents along.
+  const incidents =
+    action === "remove" ? withoutRepo(config.incidents, domain, name) : config.incidents;
+  await saveConfig({ ...config, repos: all, incidents });
   say(
     action === "allow"
       ? `${mark.ok()} ${bold(domain)} may run in ${bold(name)} on this machine`

@@ -61,6 +61,8 @@ export type SummonsRow = {
   target: Target;
   repo?: string;
   branch?: string;
+  /** An incident's: where its fix starts, or what its check reads. */
+  commit?: string;
   /**
    * What a winning claim hands the agent. Written by `insertSummons` and read
    * only by `promptOf`: every other read leaves it out (up to 64 KiB a row).

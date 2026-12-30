@@ -2,6 +2,7 @@
 // app on SQLite with Drizzle, Cloudflare D1 among them.
 export {
   WAKE_SQLITE_0_6_UPGRADE,
+  WAKE_SQLITE_0_7_UPGRADE,
   WAKE_SQLITE_DEVICES_UPGRADE,
   WAKE_SQLITE_TABLES,
   wakeCodes,

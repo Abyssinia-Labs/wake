@@ -193,6 +193,43 @@ control character in `ref`, a non-https `url`, a branch like `../main`) is
 refused here with `INVALID_SUMMONS`. Never name a repository's default
 branch: Wake refuses to run on it.
 
+**Incidents.** Your app can ask for a fix by itself when something breaks,
+and for a second agent's check of it, once the agent's owner has consented
+in your app; their machine asks for its own consent too. Name the commit,
+in full:
+
+```ts
+await wake.summon(ctx, {
+  agent: claudeAgent._id,    // Claude Code writes the fix
+  owner: claudeAgent.ownerId,
+  askedBy: claudeAgent.ownerId, // their standing consent, which you checked
+  subject: incident._id,
+  kind: "incident",
+  target: { kind: "incident", ref: "INC-7", url: "https://acme.dev/i/INC-7" },
+  repo: "acme/widgets",
+  branch: "inc-7-fix",       // the incident's own
+  commit: liveCommit,        // what is live, or the release that was rolled back
+  prompt,                    // name the commit, and say to stop if the branch doesn't start there
+});
+
+await wake.summon(ctx, {
+  agent: codexAgent._id,     // Codex checks it
+  owner: codexAgent.ownerId,
+  askedBy: codexAgent.ownerId,
+  subject: `${incident._id}:${fixCommit}`, // a live summons is joined, so one subject per commit
+  kind: "incident-check",
+  target: { kind: "incident", ref: "INC-7", url: "https://acme.dev/i/INC-7" },
+  repo: "acme/widgets",      // and no branch
+  commit: fixCommit,
+  prompt,
+});
+```
+
+The check ends `done` with the reason `yes <commit>: why` or
+`no <commit>: why`; `failed` means there is no answer. `onEnded` hands you
+both. The spec's [Incidents](../../docs/spec/wake-v1.md#incidents) has the
+rules, and what a machine refuses.
+
 **The rest:**
 
 | Call | When |

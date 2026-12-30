@@ -78,6 +78,7 @@ export const summon = mutation({
     target,
     repo: v.optional(v.string()),
     branch: v.optional(v.string()),
+    commit: v.optional(v.string()),
     prompt: v.string(),
     /** The host's `onEnded` mutation as a function handle (the client's `onEnded` option). */
     onEnded: v.optional(v.string()),

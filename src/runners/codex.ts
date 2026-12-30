@@ -10,6 +10,7 @@
 import { type ClaudeResult, type ClaudeRun, rules, type Spawn, spawnClaude } from "../claude";
 import { runEnv } from "../launchers";
 import { modelArgs } from "../models";
+import { checkFence } from "./codex-check";
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
@@ -46,6 +47,7 @@ export function codexFence(o: ClaudeRun): string[] {
     "-c",
     `permissions.wake.filesystem={${table.join(",")}}`,
     ...off,
+    ...(o.check ? checkFence(o.check.others) : []),
   ];
 }
 
@@ -123,6 +125,7 @@ export function describeCodexEvent(line: string): string | null {
 export async function runCodex(o: ClaudeRun, spawn: Spawn = spawnClaude): Promise<ClaudeResult> {
   let failure: string | null = null;
   let finished = false;
+  let last: string | undefined;
   // Codex can finish a turn (and exit zero) after a refused MCP call.
   // Only a successful retry on the same server and tool resolves it.
   const blocked = new Set<string>();
@@ -142,6 +145,7 @@ export async function runCodex(o: ClaudeRun, spawn: Spawn = spawnClaude): Promis
           }
           if (event.type === "item.completed" && isRecord(event.item)) {
             const call = event.item;
+            if (call.type === "agent_message" && typeof call.text === "string") last = call.text;
             if (call.type === "mcp_tool_call") {
               const key = JSON.stringify([call.server, call.tool]);
               const result = isRecord(call.result) ? call.result : {};
@@ -178,5 +182,5 @@ export async function runCodex(o: ClaudeRun, spawn: Spawn = spawnClaude): Promis
       ok: false,
       reason: "A Codex tool call failed. Check the connection and tool approvals before retrying.",
     };
-  return { ok: true };
+  return { ok: true, ...(last === undefined ? {} : { said: last }) };
 }

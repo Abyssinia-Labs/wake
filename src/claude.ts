@@ -6,6 +6,7 @@ import type { PermissionMode } from "./config";
 import type { AgentTool } from "./contract";
 import { claudeSettings } from "./fence";
 import type { Waiting } from "./herdr-waiting";
+import { checkRules, fixRules, type IncidentFix } from "./incident-rules";
 import { runEnv } from "./launchers";
 import { modelArgs, type ToolModel } from "./models";
 import { TOOL_NAMES } from "./tools";
@@ -32,6 +33,10 @@ export type ClaudeRun = {
   /** The run's own branch, the one it may push (fence.ts). */
   branch?: string;
   extraAllowedTools: string[];
+  /** The run fixes an incident: where its branch starts and which attempt it is (incidents.ts). */
+  incident?: IncidentFix;
+  /** The run checks this commit and changes nothing; `others` are the MCP servers it may not use (codex-check.ts). */
+  check?: { commit: string; others: readonly string[] };
   timeoutMs: number;
   /** What `/resume` shows for it, so the person finds it by ticket and run name. */
   name?: string;
@@ -61,16 +66,29 @@ export type ClaudeRun = {
   onWaiting?: (waiting: Waiting | null) => void;
 };
 
-export type ClaudeResult = { ok: boolean; reason?: string };
+export type ClaudeResult = {
+  ok: boolean;
+  reason?: string;
+  /** The last thing the agent said, where a check's verdict is (verdict.ts). */
+  said?: string;
+};
 
 export function rules(
   o: Pick<
     ClaudeRun,
-    "sessionId" | "defaultBranch" | "tool" | "acknowledged" | "runName" | "model"
+    | "sessionId"
+    | "defaultBranch"
+    | "tool"
+    | "acknowledged"
+    | "runName"
+    | "model"
+    | "incident"
+    | "check"
   > & {
     live?: boolean;
   },
 ): string {
+  if (o.check) return checkRules(o, o.check.commit);
   // Codex and Cursor pick their own session ids, which the agent cannot see;
   // Wake logs them, and `wakectl status` shows how to resume.
   const knowsId = (o.tool ?? "claude") === "claude";
@@ -125,6 +143,7 @@ export function rules(
       "Open a pull request when the work is ready. Never set a status that a pull request moves by itself.",
     );
   }
+  if (o.incident && o.defaultBranch) lines.push(...fixRules(o.incident, o.defaultBranch));
   lines.push("If you cannot finish, say why where you were asked, and stop.");
   return lines.join("\n");
 }

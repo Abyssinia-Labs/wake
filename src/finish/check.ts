@@ -2,7 +2,6 @@
 // never the worktree, so what is checked is what is committed, whatever
 // still writes there. A refusal names what is wrong and leaves everything
 // in the worktree: nothing is taken out to make the rest pass.
-import { posix } from "node:path";
 import { plain } from "../log";
 import { isSecretFile, secretsIn } from "./secrets";
 
@@ -19,8 +18,9 @@ export type Change = {
   afterId: string;
 };
 
-/** A path as a person reads it in a log line or on a ticket. */
+/** A path as a person reads it in a log line or on a ticket; never one that is itself a secret. */
 export function shown(path: string): string {
+  if (secretsIn(path).length > 0) return "a file whose name looks like a secret";
   const text = plain(path);
   return text.length > 80 ? `…${text.slice(-79)}` : text;
 }
@@ -37,16 +37,47 @@ export function isGitName(name: string): boolean {
   return /^(\.git|git~1)[ .]*$/.test(folded(name));
 }
 
-/** Whether a link leads out of the worktree or into its git folder. */
-export function linkLeaves(path: string, target: string): boolean {
-  if (target === "" || /^[/\\~]|\0/.test(target)) return true;
-  const parts = target.split("/").filter((part) => part !== "" && part !== ".");
-  const ups = parts.findIndex((part) => part !== "..");
-  const leading = ups < 0 ? parts.length : ups;
-  // `..` after a name can climb out through another link, so only leading ones count as inside.
-  if (parts.slice(leading).includes("..") || parts.some(isGitName)) return true;
-  const folder = posix.dirname(path);
-  return leading > (folder === "." ? 0 : folder.split("/").length);
+/** The links of a tree by path, each with where it points. */
+export type Links = ReadonlyMap<string, string>;
+
+/**
+ * Whether the link at `path` leads out of the worktree or into its git
+ * folder, followed through every other link of the tree on the way: one
+ * that stays inside may still pass through one that leaves (the PR 80
+ * review, item 6). `links` is by folded path, as a Mac's disk finds them.
+ */
+function leaves(path: string, links: Links): boolean {
+  const at = folded(path).split("/").slice(0, -1);
+  const todo = [folded(path).split("/").at(-1) ?? ""];
+  for (let hops = 0; todo.length > 0; ) {
+    const part = todo.shift() ?? "";
+    if (part === "" || part === ".") continue;
+    if (part === "..") {
+      if (at.length === 0) return true;
+      at.pop();
+      continue;
+    }
+    if (isGitName(part)) return true;
+    at.push(folded(part));
+    const target = links.get(at.join("/"));
+    if (target === undefined) continue;
+    // Going round in circles leads nowhere good either.
+    if (++hops > 40 || target === "" || /^[/\\~]|\0/.test(target)) return true;
+    at.pop();
+    todo.unshift(...target.split("/"));
+  }
+  return false;
+}
+
+/** The links that leave in the staged tree, but for those that already did and weren't touched. */
+export function checkLinks(changes: readonly Change[], before: Links, after: Links): string[] {
+  const byFolded = (links: Links): Links => new Map([...links].map(([k, v]) => [folded(k), v]));
+  const [old, now] = [byFolded(before), byFolded(after)];
+  const touched = new Set(changes.map((one) => one.path));
+  return [...after.keys()]
+    .filter((path) => leaves(path, now))
+    .filter((path) => touched.has(path) || !before.has(path) || !leaves(path, old))
+    .map((path) => `${shown(path)} is a link out of the worktree`);
 }
 
 /** What is wrong with the paths themselves, whatever is in the files. */
@@ -65,17 +96,16 @@ export function checkPaths(changes: readonly Change[]): string[] {
       wrong.push(`${name} can make git run a program`);
     } else if (at === ".gitmodules" || before === SUBMODULE || after === SUBMODULE) {
       wrong.push(`${name} changes a submodule`);
-    } else if (before === ABSENT && isSecretFile(path)) {
+    } else if (after !== ABSENT && isSecretFile(path)) {
       wrong.push(`${name} is a file secrets are kept in`);
     }
-    if (secretsIn(path).length > 0) wrong.push(`${name} has what looks like a secret in its name`);
+    if (after !== ABSENT && secretsIn(path).length > 0) wrong.push(`it has ${name}`);
   }
   return wrong;
 }
 
 /**
- * What is wrong in the files: a link that leaves, or a secret the change
- * adds. One that was already in a file the change touches is not the run's.
+ * What is wrong in the files: a secret the change adds. One that was already in a file the change touches is not the run's.
  */
 export function checkContents(
   changes: readonly Change[],
@@ -91,9 +121,6 @@ export function checkContents(
   for (const { path, after, afterId } of changes) {
     if (after === ABSENT || after === SUBMODULE) continue;
     const name = shown(path);
-    if (after === LINK && linkLeaves(path, contents.get(afterId)?.toString("utf8") ?? "")) {
-      wrong.push(`${name} is a link out of the worktree`);
-    }
     const added = secretsIn(text(afterId)).find((one) => !known.has(one.value));
     if (added) wrong.push(`${name} has what looks like ${added.kind}`);
   }

@@ -59,6 +59,8 @@ Codex.
   submodules or a git folder, link out of the worktree, need a git filter
   (Git LFS) or look like they hold a secret. They stay in the worktree, and
   the app shows why.
+- A push to the branch that is GitHub's default at that moment, or to any
+  repository but the one the run was summoned for.
 - Your clone's git hooks, when it makes a worktree, and your repository's
   install scripts, when it installs dependencies.
 - MCP servers a branch lists for Cursor.

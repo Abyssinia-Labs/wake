@@ -7,20 +7,30 @@
 
 export type Found = { kind: string; value: string };
 
+// Not `\b`: in `my_ghp_…` the token still starts after the underscore.
 const SHAPES: [string, RegExp][] = [
   ["a private key", /-----BEGIN (?:[A-Z0-9]{1,20} ){0,3}PRIVATE KEY(?: BLOCK)?-----[^-]{0,80}/g],
   ["an age key", /AGE-SECRET-KEY-1[0-9A-Z]{50,60}/g],
-  ["an AWS key", /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g],
-  ["a GitHub token", /\b(?:gh[pousr]_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{50,255})/g],
-  ["a GitLab token", /\bglpat-[A-Za-z0-9_-]{20,}/g],
-  ["a Slack token", /\bxox[abeoprs]-[A-Za-z0-9-]{20,}|\bxapp-[A-Za-z0-9-]{20,}/g],
+  ["an AWS key", /(?<![A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}\b/g],
+  [
+    "a GitHub token",
+    /(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{50,255})/g,
+  ],
+  ["a GitLab token", /(?<![A-Za-z0-9])glpat-[A-Za-z0-9_-]{20,}/g],
+  [
+    "a Slack token",
+    /(?<![A-Za-z0-9])xox[abeoprs]-[A-Za-z0-9-]{20,}|(?<![A-Za-z0-9])xapp-[A-Za-z0-9-]{20,}/g,
+  ],
   ["a Slack webhook", /hooks\.slack\.com\/services\/[A-Za-z0-9/]{30,}/g],
-  ["a Google key", /\bAIza[0-9A-Za-z_-]{35}/g],
-  ["a Stripe key", /\b(?:[sr]k_live_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9+/=]{24,})/g],
-  ["an AI provider's key", /\bsk-(?:ant-|proj-|or-)?[A-Za-z0-9_-]{32,}/g],
-  ["an npm token", /\bnpm_[A-Za-z0-9]{36}\b/g],
+  ["a Google key", /(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{35}/g],
+  ["a Stripe key", /(?<![A-Za-z0-9])(?:[sr]k_live_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9+/=]{24,})/g],
+  ["an AI provider's key", /(?<![A-Za-z0-9])sk-(?:ant-|proj-|or-)?[A-Za-z0-9_-]{32,}/g],
+  ["an npm token", /(?<![A-Za-z0-9])npm_[A-Za-z0-9]{36}\b/g],
   ["an npm sign-in", /_authToken\s*=\s*["']?[A-Za-z0-9_-]{16,}/g],
-  ["a signed token", /\beyJ[A-Za-z0-9_-]{10,200}\.eyJ[A-Za-z0-9_-]{10,4000}\.[A-Za-z0-9_-]{20,}/g],
+  [
+    "a signed token",
+    /(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{10,200}\.eyJ[A-Za-z0-9_-]{10,4000}\.[A-Za-z0-9_-]{20,}/g,
+  ],
 ];
 
 const NAME =
@@ -95,4 +105,9 @@ export function isSecretFile(path: string): boolean {
   const name = (path.split("/").at(-1) ?? "").toLowerCase();
   if (/\.(?:example|sample|template|dist)$/.test(name)) return false;
   return SECRET_FILE.some((one) => one.test(name));
+}
+
+/** A line for the log or the app, unless it would repeat a secret it is about. */
+export function withheld(line: string): string {
+  return secretsIn(line).length > 0 ? "(left out: it has what looks like a secret in it)" : line;
 }

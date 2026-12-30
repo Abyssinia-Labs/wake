@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Change, checkPaths, linkLeaves } from "./check";
+import { type Change, checkLinks, checkPaths } from "./check";
 import { commitText, quiet, readMessage } from "./message";
 import { isSecretFile, secretsIn } from "./secrets";
 
@@ -30,13 +30,37 @@ describe("paths", () => {
     expect(checkPaths(fine.map((path) => added(path)))).toEqual([]);
   });
 
-  test("a link stays inside only when nothing in it climbs back out", () => {
-    expect(linkLeaves("a/b/link", "../../c")).toBe(false);
-    expect(linkLeaves("a/b/link", "../../../c")).toBe(true);
-    expect(linkLeaves("a/link", "b/../c")).toBe(true);
-    expect(linkLeaves("link", ".")).toBe(false);
-    expect(linkLeaves("link", "~/x")).toBe(true);
-    expect(linkLeaves("a/link", "../.GIT/hooks")).toBe(true);
+  test("a link is followed through every other one, in the tree as it will be", () => {
+    /** Which of `now` leave, when `touched` are the run's. */
+    const out = (
+      now: Record<string, string>,
+      touched = Object.keys(now),
+      old: Record<string, string> = {},
+    ): number =>
+      checkLinks(
+        touched.map((path) => added(path, "120000")),
+        new Map(Object.entries(old)),
+        new Map(Object.entries(now)),
+      ).length;
+    expect(out({ "a/b/link": "../../c" })).toBe(0);
+    expect(out({ "a/b/link": "../../../c" })).toBe(1);
+    expect(out({ "a/link": "b/../c", link: "." })).toBe(0);
+    expect(out({ link: "~/x" })).toBe(1);
+    expect(out({ "a/link": "../.GIT/hooks" })).toBe(1);
+    expect(out({ a: "b", b: "a" })).toBe(2);
+    // The PR 80 review, item 6: a new link through one that was there and leaves.
+    const there = { out: "/etc" };
+    expect(out({ ...there, new: "OUT/passwd" }, ["new"], there)).toBe(1);
+    expect(out({ ...there, new: "in" }, ["new"], there)).toBe(0);
+    // One that was fine leaves once a folder it passes through is a link.
+    const fine = { "a/x": "d/../../z" };
+    expect(out({ ...fine, "a/d": "../b" }, ["a/d"], fine)).toBe(1);
+  });
+
+  test("a name that is itself a secret isn't repeated", () => {
+    const token = `ghp_${"aBcd".repeat(9)}1234`;
+    const said = checkPaths([added(`docs/my_${token}.txt`)]);
+    expect(said).toEqual(["it has a file whose name looks like a secret"]);
   });
 });
 

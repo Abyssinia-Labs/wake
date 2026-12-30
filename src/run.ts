@@ -72,7 +72,7 @@ export type RunDeps = {
 export const realDeps = (exec: Exec, fences: string = paths().fences): RunDeps => ({
   exec,
   guard: realGuard(fences),
-  finish: (cwd, o) => finishCodexRun(exec, fences, cwd, o),
+  finish: (cwd, o) => finishCodexRun(fences, cwd, o),
   herdrUp: () => herdrRunning(exec),
   signedIn: (tool) => toolSignedIn(exec, tool),
   claude: async (run, how) => {

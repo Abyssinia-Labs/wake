@@ -18,6 +18,15 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
   `.gitattributes`, submodules, git folders, links that leave the worktree, files that need a git
   filter (Git LFS), and anything that looks like a secret. The app shows the reason, and the
   changes stay in the worktree.
+- **Work Wake couldn't deliver isn't lost.** When a push or pull request fails, the run says so,
+  and the branch's next successful run delivers the commit.
+
+### Changed
+
+- **A run pushes only to the repository it was summoned for.** `wakectl push` now refuses when
+  your clone's git settings send a push elsewhere, such as a `pushurl` to your fork, and asks
+  GitHub which branch is the default at the time of the push. A failed Codex run no longer pushes
+  commits that were already on its branch.
 
 ### Fixed
 
@@ -28,6 +37,8 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
 
 - **A push or fetch by a run no longer goes into submodules.** Git would have run there, outside
   the sandbox, with the settings of whatever repository the run had put in that folder.
+- **Settings in files your git config includes count too.** Wake refuses to push or fetch when one
+  of them changed during the run, and a push never takes tags along.
 
 ## 0.7.2 — 2026-12-14
 

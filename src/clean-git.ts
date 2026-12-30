@@ -1,0 +1,74 @@
+// Wake's own git and gh for a run's worktree, with the person's sign-in and
+// an environment Wake picks: nothing a branch's .env or the shell Wake was
+// started from says to git through GIT_* (a trace file, another config, an
+// ssh command) reaches it. An error is an error here: only exit code 1,
+// which is git's plain "no", comes back as null.
+import { userInfo } from "node:os";
+import type { FenceRecord } from "./run-fence";
+import { SAFE_GIT } from "./run-tools";
+
+/** Long enough for a big repository or a slow network; a hung command never holds a run's place. */
+const TIMEOUT_MS = 3 * 60_000;
+
+/** The environment a run tool's git or gh gets: none of the run's GIT_* or GH_* choices. */
+const UNCLEAN = /^(GIT_|GH_|GITHUB_|XDG_|BUN_|DYLD_|LD_|SSH_ASKPASS$|BROWSER$|PAGER$|HOME$)/;
+
+export function cleanEnv(
+  r: Pick<FenceRecord, "path">,
+  env: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(env)) {
+    // HOME and XDG_* choose which git and gh config is read, and a branch's
+    // .env could once set them (the PR 68 review); DYLD_/LD_ what is loaded.
+    if (value === undefined || UNCLEAN.test(key)) continue;
+    out[key] = value;
+  }
+  out.HOME = userInfo().homedir;
+  out.PATH = r.path;
+  out.GIT_TERMINAL_PROMPT = "0";
+  out.GH_PROMPT_DISABLED = "1";
+  out.GH_NO_UPDATE_NOTIFIER = "1";
+  return out;
+}
+
+export type Spawned = { code: number; stdout: Buffer; stderr: string };
+
+/** A command with an environment of its own and, for text from an agent, its stdin. */
+export async function spawn(
+  cmd: string[],
+  o: { cwd: string; env: Record<string, string>; stdin?: string },
+): Promise<Spawned> {
+  const proc = Bun.spawn(cmd, {
+    cwd: o.cwd,
+    env: o.env,
+    stdin: o.stdin === undefined ? "ignore" : new Blob([o.stdin]),
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: TIMEOUT_MS,
+  });
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(proc.stdout).arrayBuffer(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  return { code, stdout: Buffer.from(stdout), stderr };
+}
+
+export function lastLine(text: string): string {
+  return text.trim().split("\n").at(-1) ?? "";
+}
+
+/** Git in the worktree's real git folder, hooks off, started away from the worktree. */
+export async function cleanGit(
+  r: Pick<FenceRecord, "git" | "gitDir" | "commonDir" | "path">,
+  args: string[],
+): Promise<string | null> {
+  const done = await spawn([r.git, ...SAFE_GIT, "--git-dir", r.gitDir, ...args], {
+    cwd: r.commonDir,
+    env: cleanEnv(r),
+  });
+  if (done.code === 1) return null;
+  if (done.code !== 0) throw new Error(`git ${args[0]} failed: ${lastLine(done.stderr)}`);
+  return done.stdout.toString("utf8").trim();
+}

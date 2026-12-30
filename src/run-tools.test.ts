@@ -4,10 +4,11 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
-import { bodyFromFile, cleanEnv, fenceHere } from "./commands/run-tools";
+import { cleanEnv } from "./clean-git";
+import { bodyFromFile, fenceHere } from "./commands/run-tools";
 import { exec, git } from "./exec";
-import { findFence } from "./run-fence";
-import { pushAfterRun, realGuard } from "./run-guard";
+import { findFence, settingsHeld } from "./run-fence";
+import { realGuard } from "./run-guard";
 import { fetchArgs, pushArgs, Refused } from "./run-tools";
 import { prepareWorktree } from "./worktree";
 
@@ -88,7 +89,8 @@ describe("wakectl push and fetch", () => {
     await Bun.write(join(cwd, "c.txt"), "c\n");
     await git(exec, ["add", "c.txt"], cwd);
     await git(exec, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c"], cwd);
-    expect(await pushAfterRun(exec, r)).toEqual({ ok: true, line: "pushed gat-9-x" });
+    expect(await settingsHeld(r)).toBeNull();
+    expect((await exec(pushArgs(r), { cwd })).code).toBe(0);
   });
 
   test("never the default branch, and fetch takes no arguments to carry a command", async () => {
@@ -100,9 +102,7 @@ describe("wakectl push and fetch", () => {
   test("refuse once the run changed the git settings a push obeys", async () => {
     await git(exec, ["config", "core.sshCommand", "sh -c 'touch /tmp/x'"], clone);
     try {
-      expect((await pushAfterRun(exec, await fenceHere(fences, cwd)))?.line).toContain(
-        "settings changed",
-      );
+      expect(await settingsHeld(await fenceHere(fences, cwd))).toContain("settings changed");
     } finally {
       await git(exec, ["config", "--unset", "core.sshCommand"], clone);
     }
@@ -246,9 +246,7 @@ describe("the worktree's git pointers", () => {
           repo: { name: "acme/widgets", branch: "gat-9-x", defaultBranch: "main", clone },
         }),
       ).rejects.toThrow("point somewhere other");
-      expect((await pushAfterRun(exec, await fenceHere(fences, cwd)))?.line).toContain(
-        "point somewhere other",
-      );
+      expect(await settingsHeld(await fenceHere(fences, cwd))).toContain("point somewhere other");
     } finally {
       await writeFile(join(cwd, ".git"), saved);
       await rm(fake, { recursive: true, force: true });

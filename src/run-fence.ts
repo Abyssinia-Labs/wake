@@ -11,9 +11,12 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, realpath } from "node:fs/promises";
 import { userInfo } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { cleanGit } from "./clean-git";
 import { writeJson } from "./config";
 import { isBranch, isRepo } from "./contract";
+import { messageOf } from "./log";
+import { pointersHold } from "./worktree-pointers";
 
 export type FenceRecord = {
   /** The worktree, as realpath gives it. */
@@ -51,32 +54,51 @@ function fileFor(dir: string, cwd: string): string {
   return join(dir, `${createHash("sha256").update(cwd).digest("hex").slice(0, 32)}.json`);
 }
 
+/** Every setting git obeys in the worktree, with the file each is from: included files' too. */
+async function settings(o: Pick<FenceRecord, "gitDir" | "commonDir" | "git" | "path">) {
+  return (await cleanGit(o, ["config", "--null", "--list", "--show-origin"])) ?? "";
+}
+
 /**
- * The files whose settings a push or a fetch obeys: the clone's config, the
- * worktree's own, and the pointers between them. A run that changed one
- * (core.sshCommand, a remote's URL, an insteadOf) would steer the person's
- * credentials, so a tool refuses when any differs from before the run.
+ * The settings a push or a fetch obeys, and the pointers that say whose they
+ * are. A run that changed one (core.sshCommand, a remote's URL, an
+ * insteadOf) would steer the person's credentials, so a tool refuses when
+ * any differs from before the run. As git reads them, not file by file: a
+ * file the config includes counts too (the PR 80 review, item 3).
  */
 export async function configHash(
-  o: Pick<FenceRecord, "cwd" | "gitDir" | "commonDir">,
+  o: Pick<FenceRecord, "cwd" | "gitDir" | "commonDir" | "git" | "path">,
+  listed?: string,
 ): Promise<string> {
   const hash = createHash("sha256");
-  for (const file of [
-    join(o.commonDir, "config"),
-    join(o.gitDir, "config.worktree"),
-    join(o.gitDir, "commondir"),
-    join(o.gitDir, "gitdir"),
-    join(o.cwd, ".git"),
-  ]) {
-    let text = "";
-    try {
-      text = await readFile(file, "utf8");
-    } catch {
-      text = "\0absent";
-    }
+  for (const file of [join(o.gitDir, "commondir"), join(o.gitDir, "gitdir"), join(o.cwd, ".git")]) {
+    const text = await readFile(file, "utf8").catch(() => "\0absent");
     hash.update(`${file}\n${text}\n`);
   }
+  hash.update(listed ?? (await settings(o)));
   return hash.digest("hex");
+}
+
+/** Why Wake's git shouldn't run in a worktree after its run; null when all is as it was. */
+export async function settingsHeld(r: FenceRecord): Promise<string | null> {
+  try {
+    await pointersHold(r);
+  } catch (error) {
+    return messageOf(error);
+  }
+  const listed = await settings(r);
+  if ((await configHash(r, listed)) !== r.configHash) {
+    return "the repository's git settings changed during the run";
+  }
+  // One in the worktree could still change after this look at it.
+  for (const entry of listed.split("\0")) {
+    if (!entry.startsWith("file:")) continue;
+    const file = resolve(r.commonDir, entry.slice("file:".length));
+    const real = await realpath(file).catch(() => file);
+    if (real.startsWith(`${r.cwd}/`))
+      return "the clone's git settings include a file of the worktree";
+  }
+  return null;
 }
 
 export async function writeFence(dir: string, record: FenceRecord): Promise<void> {

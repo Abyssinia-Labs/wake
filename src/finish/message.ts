@@ -2,13 +2,14 @@
 // words are the agent's, so they are only ever text: read from one plain
 // file, passed on stdin or as one checked argument, bounded, with nothing
 // hidden in them and nobody notified by them.
-import { lstat, rm } from "node:fs/promises";
+import { lstat, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import { bodyFromFile, cleanEnv } from "../commands/run-tools";
+import { cleanGit } from "../clean-git";
+import { bodyFromFile } from "../commands/run-tools";
 import { plainText } from "../contract";
 import type { FenceRecord } from "../run-fence";
-import { Refused, SAFE_GIT } from "../run-tools";
-import { spawn } from "./private-git";
+import { Refused } from "../run-tools";
+import { secretsIn } from "./secrets";
 
 /** Where the run writes it: the worktree's top folder, the one place it can write in headless and herdr alike. */
 export const MESSAGE_FILE = "wake-commit.md";
@@ -75,20 +76,28 @@ export async function messageOfRun(r: FenceRecord): Promise<Message | null> {
   const kind = await kindOf(r.cwd);
   if (kind === "none") return null;
   if (kind === "other") throw new Refused(`${MESSAGE_FILE} isn't a plain file`);
-  return readMessage(await bodyFromFile(r, MESSAGE_FILE));
+  const text = await bodyFromFile(r, MESSAGE_FILE);
+  const message = readMessage(text);
+  // Both as it was written and as it goes out: cleaning it can put a split token back together.
+  if (message && secretsIn(`${text}\n${message.title}\n${message.body}`).length > 0) {
+    throw new Refused("its message has what looks like a secret");
+  }
+  return message;
 }
 
 /**
  * Takes the message out of the worktree, before a run so an old one is never
- * committed with, and after its work is in a pull request. One the
- * repository itself has stays.
+ * committed with, and once Wake has it. Only a plain file, and not one the
+ * repository itself has: a folder or a link of that name is a person's.
  */
 export async function clearMessage(r: FenceRecord): Promise<void> {
-  if ((await kindOf(r.cwd)) === "none") return;
-  const tracked = await spawn(
-    [r.git, ...SAFE_GIT, "--git-dir", r.gitDir, "ls-files", "--", MESSAGE_FILE],
-    { cwd: r.cwd, env: cleanEnv(r) },
-  );
-  if (tracked.code !== 0 || tracked.stdout.length > 0) return;
-  await rm(join(r.cwd, MESSAGE_FILE), { recursive: true, force: true });
+  if ((await kindOf(r.cwd)) !== "file") return;
+  // Relative to git's own start, so by its whole name in the index.
+  const tracked = await cleanGit(r, [
+    "ls-files",
+    "--cached",
+    "--",
+    `:(top,literal)${MESSAGE_FILE}`,
+  ]);
+  if (tracked === "") await unlink(join(r.cwd, MESSAGE_FILE));
 }

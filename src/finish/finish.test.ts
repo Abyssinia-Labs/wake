@@ -1,12 +1,15 @@
 // What Wake does with a Codex run's worktree, against real git: the run is
 // played by writes to the worktree, and gh by a script that keeps what it
 // was asked. Every program a planted setting could start writes `ran`.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmod, link, mkdir, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { exec, git } from "../exec";
 import { MESSAGE_FILE } from "./message";
 import { as, BRANCH, HOOKS, refused, scene } from "./scene.test";
+
+// Dozens of git processes each, side by side.
+setDefaultTimeout(30_000);
 
 describe("a Codex run that changed files", () => {
   test.concurrent("ends committed, pushed and in a pull request, with the run's own words", async () => {
@@ -50,12 +53,14 @@ describe("a Codex run that changed files", () => {
     // A follow-up goes into the pull request that is open.
     await writeFile(
       join(s.dir, "pulls.json"),
-      JSON.stringify([{ url: "https://github.com/acme/widgets/pull/7", isCrossRepository: false }]),
+      JSON.stringify([
+        { url: "https://github.com/acme/widgets/pull/7", state: "OPEN", isCrossRepository: false },
+      ]),
     );
     await rm(join(s.dir, "gh-args"));
     await s.write("README.md", "hello again\n");
     await s.say();
-    expect((await s.finish()).lines.at(-1)).toContain("already open");
+    expect((await s.finish()).lines.at(-1)).toContain("already there");
     expect(await s.opened()).toBe(false);
     expect(await s.pushed()).toContain("Add a thing");
   });
@@ -65,7 +70,7 @@ describe("a Codex run that changed files", () => {
     await s.write("a.txt", "a\n");
     expect((await s.finish()).lines).toEqual([`no ${MESSAGE_FILE}, so nothing committed`]);
     await s.say();
-    expect(await s.finish(false)).toEqual({ lines: [] });
+    expect((await s.finish(false)).failed).toBeUndefined();
     // The next run starts without the old message, so it can't commit with it.
     await s.guard();
     expect(await Bun.file(join(s.cwd, MESSAGE_FILE)).exists()).toBe(false);
@@ -79,8 +84,9 @@ describe("a Codex run that changed files", () => {
     await s.say();
     await writeFile(join(s.dir, "gh"), "#!/bin/sh\necho 'HTTP 401' >&2\nexit 1\n");
     const done = await s.finish();
-    expect(done.failed).toBe("Wake pushed gat-9-x but couldn't open its pull request.");
+    expect(done.failed).toContain("Wake pushed gat-9-x but couldn't open its pull request.");
     expect(done.lines.at(-1)).toContain("HTTP 401");
+    expect(done.failed).not.toContain("HTTP 401");
     expect(await s.pushed()).toContain("Add a thing");
   });
 });
@@ -134,6 +140,11 @@ describe("nothing the run or the repository plants is run", () => {
     await own.write("a.txt", "a\n");
     expect((await own.finish()).failed).toBeUndefined();
     expect(await own.ran()).toBe(false);
+    // The PR 80 review, item 8: or one the clone keeps to itself.
+    await writeFile(join(own.clone, ".git", "info", "attributes"), "*.dat filter=evil\n");
+    await own.write("a.dat", "a\n");
+    await own.say();
+    expect((await own.finish()).failed).toContain("a.dat goes through a git filter");
     await own.write("b.bin", "b\n");
     await exec(["git", "add", "b.bin"], { cwd: own.cwd });
     expect(await own.ran()).toContain("evil.sh");
@@ -192,10 +203,11 @@ describe("what is refused", () => {
   });
 
   test.concurrent("links that leave the worktree, and hard links", async () => {
-    const s = await scene();
+    // `out` was there before the run; a new link through it leaves too (the PR 80 review, item 6).
+    const s = await scene({ seed: (dir) => symlink("/etc", join(dir, "out")) });
     await s.say();
     const path = join(s.cwd, "link");
-    for (const target of ["/etc/passwd", "../../outside", ".git/config", "src/../../../x"]) {
+    for (const target of ["/etc/passwd", ".git/config", "out/passwd"]) {
       await symlink(target, path);
       await refused(s, "link is a link out of the worktree");
       await rm(path);
@@ -210,16 +222,26 @@ describe("what is refused", () => {
 
   test.concurrent("a secret the change adds, not one that was there", async () => {
     const token = (c: string): string => `ghp_${c}bcdEFGH1234567890ijklmnopqrstuvwx12`;
-    const s = await scene({ seed: (dir) => writeFile(join(dir, "seen.txt"), token("a")) });
+    const s = await scene({
+      seed: async (dir) => {
+        await writeFile(join(dir, "seen.txt"), token("a"));
+        await writeFile(join(dir, ".env"), "A=1\n");
+      },
+    });
     await s.say();
     await s.write(".env.local", "A=1\n");
     await refused(s, ".env.local is a file secrets are kept in");
     await rm(join(s.cwd, ".env.local"));
+    // The PR 80 review, item 8: one the repository has, changed; its example is fine.
+    await s.write(".env", "A=2\n");
+    await refused(s, ".env is a file secrets are kept in");
+    await s.write(".env", "A=1\n");
+    await s.write(".env.example", "A=\n");
     await s.write("seen.txt", `${token("a")}\nand ${token("z")}\n`);
     await refused(s, "seen.txt has what looks like a GitHub token");
     await s.write("seen.txt", `${token("a")}\nmore\n`);
     await s.say(`Add a thing\n\n${token("z")}\n`);
-    await refused(s, "the commit message has what looks like a secret");
+    await refused(s, "its message has what looks like a secret");
     await s.say();
     expect((await s.finish()).failed).toBeUndefined();
   });

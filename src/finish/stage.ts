@@ -6,7 +6,7 @@ import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { FenceRecord } from "../run-fence";
 import { Refused } from "../run-tools";
-import { type Change, isGitName, LINK, SUBMODULE, shown } from "./check";
+import { type Change, isGitName, LINK, type Links, shown } from "./check";
 import { MESSAGE_FILE } from "./message";
 import type { PrivateGit } from "./private-git";
 
@@ -118,15 +118,32 @@ export async function contentsOf(
   changes: readonly Change[],
 ): Promise<Map<string, Buffer>> {
   const real = (mode: string): boolean => mode === LINK || mode.startsWith("100");
-  const ids = new Set(
+  return await blobs(
+    p,
     changes.flatMap((one) => [
-      ...(real(one.before) && one.before !== SUBMODULE ? [one.beforeId] : []),
+      ...(real(one.before) ? [one.beforeId] : []),
       ...(real(one.after) ? [one.afterId] : []),
     ]),
   );
+}
+
+/** Every symbolic link of a tree, by path, with where it points. */
+export async function linksOf(p: PrivateGit, tree: string): Promise<Links> {
+  const found = names(await p.git(["ls-tree", "-r", "-z", tree])).flatMap((entry) => {
+    const match = entry.match(/^120000 blob ([0-9a-f]+)\t(.+)$/s);
+    return match?.[1] && match[2] ? [{ id: match[1], path: match[2] }] : [];
+  });
+  const targets = await blobs(
+    p,
+    found.map((one) => one.id),
+  );
+  return new Map(found.map((one) => [one.path, targets.get(one.id)?.toString("utf8") ?? ""]));
+}
+
+async function blobs(p: PrivateGit, wanted: readonly string[]): Promise<Map<string, Buffer>> {
   const contents = new Map<string, Buffer>();
-  if (ids.size === 0) return contents;
-  const stdin = [...ids].map((id) => `${id}\n`).join("");
+  if (wanted.length === 0) return contents;
+  const stdin = [...new Set(wanted)].map((id) => `${id}\n`).join("");
   const sizes = (await p.git(["cat-file", "--batch-check"], { stdin })).toString("utf8");
   let all = 0;
   for (const line of sizes.trim().split("\n")) all += Number(line.split(" ")[2] ?? 0) || 0;

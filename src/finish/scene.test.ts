@@ -46,7 +46,16 @@ export async function scene(
   await git(exec, [...as, "commit", "-qm", "init"], seed);
   await git(exec, ["push", "--quiet", origin, "main"], seed);
   const clone = join(dir, "clone");
-  await git(exec, ["clone", "--quiet", origin, clone]);
+  // GitHub, played by an ssh that finds acme/widgets here and any other repository beside it.
+  const ssh = join(dir, "ssh");
+  const other = join(dir, "other.git");
+  await writeFile(
+    ssh,
+    `#!/bin/sh\ncase "$2" in *"'acme/widgets.git'") at='${origin}';; *) at='${other}';; esac\nverb="\${2%% *}"\nexec git "\${verb#git-}" "$at"\n`,
+  );
+  await chmod(ssh, 0o755);
+  const over = ["-c", `core.sshCommand=${ssh}`, "-c", "ssh.variant=simple"];
+  await git(exec, ["clone", "--quiet", ...over, "git@github.com:acme/widgets.git", clone]);
   await git(exec, ["config", "user.name", "Ada"], clone);
   await git(exec, ["config", "user.email", "ada@example.com"], clone);
   const ran = join(dir, "ran");
@@ -57,8 +66,15 @@ export async function scene(
   const { cwd } = await prepareWorktree(exec, { clone, branch: BRANCH, root: join(dir, "trees") });
   const wake = join(dir, "wake");
   const fences = join(wake, "fences");
-  const guard = (): Promise<unknown> =>
-    realGuard(
+  const gh = join(dir, "gh");
+  /** Changes the run's record: its gh and git are the test's. */
+  const record = async (change: Record<string, string>): Promise<void> => {
+    const [name] = await readdir(fences);
+    const file = join(fences, name ?? "");
+    await writeFile(file, JSON.stringify({ ...(await Bun.file(file).json()), ...change }));
+  };
+  const guard = async (): Promise<void> => {
+    await realGuard(
       fences,
       join(dir, "home"),
     )({
@@ -67,29 +83,31 @@ export async function scene(
       cwd,
       repo: { name: "acme/widgets", branch: BRANCH, defaultBranch: "main", clone },
     });
+    await record({ gh });
+  };
   await guard();
   await rm(ran, { force: true });
 
-  const gh = join(dir, "gh");
   await writeFile(join(dir, "pulls.json"), "[]");
   await writeFile(
     gh,
     `#!/bin/sh\nif [ "$2" = list ]; then cat '${dir}/pulls.json'; exit; fi\nprintf '%s\\n' "$@" > '${dir}/gh-args'\ncat > '${dir}/gh-body'\necho https://github.com/acme/widgets/pull/7\n`,
   );
   await chmod(gh, 0o755);
-  const [record] = await readdir(fences);
-  const file = join(fences, record ?? "");
-  await writeFile(file, JSON.stringify({ ...(await Bun.file(file).json()), gh }));
 
   return {
     dir,
     clone,
     cwd,
+    origin,
+    other,
+    wake,
     evil,
     guard,
+    record,
     write: (path: string, text: string) => Bun.write(join(cwd, path), text),
     say: (text = "Add a thing\n\nBecause.\n") => writeFile(join(cwd, MESSAGE_FILE), text),
-    finish: (ok = true) => finishCodexRun(exec, fences, cwd, { ok, name: "amber-heron" }),
+    finish: (ok = true) => finishCodexRun(fences, cwd, { ok, name: "amber-heron" }),
     ran: async () => (await Bun.file(ran).exists()) && (await Bun.file(ran).text()),
     pushed: async () =>
       (await exec(["git", "log", "-1", "--format=%B", `refs/heads/${BRANCH}`], { cwd: origin }))

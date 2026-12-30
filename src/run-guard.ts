@@ -9,15 +9,12 @@ import { readSignIn } from "./claude-user";
 import type { HookCommand } from "./commands/hook";
 import type { PairedApp } from "./config";
 import type { AgentTool } from "./contract";
-import type { Exec } from "./exec";
 import { clearMessage } from "./finish/message";
 import { writeLaunchers } from "./launchers";
-import { messageOf } from "./log";
 import { mcpOwner } from "./mcp-owner";
 import { readDenials, TOOLCHAINS } from "./read-fence";
 import { configHash, type FenceRecord, writeFence } from "./run-fence";
-import { pushArgs } from "./run-tools";
-import { gitDirsOf, pointersHold } from "./worktree-pointers";
+import { gitDirsOf } from "./worktree-pointers";
 
 export type Guarded = {
   readDenials: string[];
@@ -141,16 +138,18 @@ export function realGuard(
         ...others,
       );
       const where = { cwd, gitDir, commonDir };
+      const git = Bun.which("git") ?? "/usr/bin/git";
+      const path = process.env.PATH ?? "/usr/bin:/bin";
       const record: FenceRecord = {
         ...where,
         repo: o.repo.name,
         branch: o.repo.branch,
         defaultBranch: o.repo.defaultBranch,
         domain: o.app.domain,
-        git: Bun.which("git") ?? "/usr/bin/git",
+        git,
         gh: Bun.which("gh"),
-        path: process.env.PATH ?? "/usr/bin:/bin",
-        configHash: await configHash(where),
+        path,
+        configHash: await configHash({ ...where, git, path }),
       };
       await writeFence(fences, record);
       // An earlier run's message never commits this one's changes.
@@ -166,45 +165,4 @@ export function realGuard(
       bin: await writeLaunchers(join(dirname(fences), "bin"), self),
     };
   };
-}
-
-/** Why Wake's git shouldn't run in a worktree after its run; null when all is as it was. */
-export async function settingsHeld(record: FenceRecord): Promise<string | null> {
-  try {
-    await pointersHold(record);
-  } catch (error) {
-    return messageOf(error);
-  }
-  return (await configHash(record)) === record.configHash
-    ? null
-    : "the repository's git settings changed during the run";
-}
-
-/**
- * After a Codex run, its branch pushed, as `wakectl push` would push it: the
- * fixed command, hooks off, and only when the git settings a push obeys are
- * as they were before the run and the branch has commits of its own.
- */
-export async function pushAfterRun(
-  run: Exec,
-  record: FenceRecord,
-): Promise<{ ok: boolean; line: string } | null> {
-  const changed = await settingsHeld(record);
-  if (changed) return { ok: false, line: `could not push ${record.branch}: ${changed}` };
-  const ahead = await run(
-    [
-      record.git,
-      "--git-dir",
-      record.gitDir,
-      "rev-list",
-      "--count",
-      `origin/${record.defaultBranch}..refs/heads/${record.branch}`,
-    ],
-    { cwd: record.cwd },
-  );
-  if (ahead.code !== 0 || ahead.stdout.trim() === "0") return null;
-  const pushed = await run(pushArgs(record), { cwd: record.cwd });
-  if (pushed.code === 0) return { ok: true, line: `pushed ${record.branch}` };
-  const why = pushed.stderr.trim().split("\n").at(-1) ?? "";
-  return { ok: false, line: `could not push ${record.branch}${why ? `: ${why}` : ""}` };
 }

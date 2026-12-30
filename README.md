@@ -279,17 +279,31 @@ notify nobody. It refuses the whole change, tells the app why and leaves
 it in the worktree when the change:
 
 - touches `.github/workflows`, `.github/actions`, `.gitattributes`,
-  `.gitmodules`, a submodule or a git folder;
-- has a symbolic link that leads out of the worktree, or a hard link;
+  `.gitmodules`, a submodule, or a git folder or repository inside the
+  worktree (one that git ignores is left out of the commit, not refused);
+- has a symbolic link that leads out of the worktree, also through another
+  link, or a hard link;
 - has what looks like a secret: a file such as `.env` or `id_ed25519`, a
   known token format, a private key, a password in a URL, or a random value
-  under a name such as `API_KEY`, in a file or in the message;
+  under a name such as `API_KEY`, in a file, its name or the message. The
+  reason never repeats it, and `.env.example` and the like are fine;
 - has a file that needs a git filter, such as Git LFS;
 - is over 2,000 files, 10 MB in one file or 100 MB in all.
 
-It also refuses when the clone's git settings changed during the run, or the
+It also refuses when the clone's git settings changed during the run or
+include a file of the worktree, when something is staged there, when the
+branch has commits that Wake didn't make and origin lacks, or when the
 worktree is on another branch or in the middle of a merge. The check for
 secrets knows common shapes, not every secret: read the pull request.
+
+Wake pushes that one commit, and nothing else. A push that fails, or a pull
+request that can't be opened, fails the run and says so; the commit stays on
+the branch, and the branch's next successful run delivers it.
+
+**Where a run may push.** Before any run's push, `wakectl push` included,
+Wake asks origin for its default branch and refuses to push that one. It
+also refuses when git would push somewhere other than the summons's
+repository on GitHub, as a `pushurl` to a fork or an `insteadOf` can make it.
 
 **What an app can claim.** An app names itself when it pairs, and a run
 may use the MCP server of that name. So Wake pairs one domain per name,

@@ -3,18 +3,18 @@
 // message in `wake-commit.md`, and Wake commits, pushes and opens the pull
 // request. The message is the run's word that there is something to commit:
 // without one, what is in the worktree stays there, since it may be an
-// earlier run's or the person's own.
+// earlier run's or the person's own. A run that failed publishes nothing.
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
-import { cleanEnv } from "../commands/run-tools";
-import type { Exec } from "../exec";
+import { destination } from "../destination";
 import { messageOf } from "../log";
-import { type FenceRecord, findFence } from "../run-fence";
-import { pushAfterRun, settingsHeld } from "../run-guard";
-import { ghCall, Refused } from "../run-tools";
-import { commitRun } from "./commit";
-import { clearMessage, MESSAGE_FILE, type Message, messageOfRun, pullText } from "./message";
-import { lastLine, openPrivateGit, spawn } from "./private-git";
+import { type FenceRecord, findFence, settingsHeld } from "../run-fence";
+import { Refused } from "../run-tools";
+import { commitRun, tip } from "./commit";
+import { delivered, keep, openPull, push, type Undelivered, undelivered } from "./deliver";
+import { clearMessage, MESSAGE_FILE, messageOfRun, quiet } from "./message";
+import { openPrivateGit } from "./private-git";
+import { withheld } from "./secrets";
 
 export type Finished = {
   /** What Wake did, for the log. */
@@ -26,111 +26,94 @@ export type Finished = {
 /** The spec's limit on an outcome's reason. */
 const MAX_REASON = 300;
 
-type Committed = { files: number; message: Message | null };
-
-async function commit(r: FenceRecord, wakeDir: string): Promise<Committed> {
+/** The commit to deliver: this run's, or one an earlier delivery left; null when there is none. */
+async function commit(
+  r: FenceRecord,
+  wakeDir: string,
+  say: (line: string) => void,
+): Promise<Undelivered | null> {
+  const message = await messageOfRun(r);
+  const kept = await undelivered(r, wakeDir);
+  if (!message && !kept) {
+    say(`no ${MESSAGE_FILE}, so nothing committed`);
+    return null;
+  }
   const held = await settingsHeld(r);
   if (held) throw new Refused(held);
+  // Only while it is the branch's tip: what came after it isn't Wake's.
+  const earlier = (await tip(r)) === kept?.commit ? kept : null;
+  if (!message) return earlier;
   await mkdir(wakeDir, { recursive: true, mode: 0o700 });
   const p = await openPrivateGit(r, wakeDir);
   try {
     const own = (await p.git(["ls-files", "--", MESSAGE_FILE])).length > 0;
     if (own) throw new Refused(`the repository has a ${MESSAGE_FILE} of its own`);
-    const message = await messageOfRun(r);
-    if (!message) return { files: 0, message };
-    return { files: await commitRun(r, p, message), message };
+    const made = await commitRun(r, p, message, earlier?.commit);
+    if (made) {
+      const work = { commit: made.commit, message };
+      await keep(r, wakeDir, work);
+      say(`committed ${made.files} file${made.files === 1 ? "" : "s"} on ${r.branch}`);
+      await clearMessage(r);
+      return work;
+    }
+    say("nothing had changed, so nothing to commit");
+    await clearMessage(r);
+    return earlier;
   } finally {
     await p.remove();
   }
 }
 
-const PULL = /^https:\/\/\S{1,300}$/;
-
-/** Opens the branch's pull request unless one is open, and says which it is. */
-async function openPull(
-  r: FenceRecord,
-  o: { message: Message; run: string; cwd: string },
-): Promise<string> {
-  if (!r.gh) throw new Error("gh isn't installed");
-  // Away from the worktree: gh needn't read the branch's git settings at all.
-  const at = { cwd: o.cwd, env: cleanEnv(r) };
-  const listed = await spawn(
-    [
-      ...[r.gh, "pr", "list", "--repo", r.repo, "--head", r.branch, "--state", "open"],
-      ...["--json", "url,isCrossRepository"],
-    ],
-    at,
-  );
-  if (listed.code !== 0) throw new Error(lastLine(listed.stderr) || "gh pr list failed");
-  const pulls: unknown = JSON.parse(listed.stdout.toString("utf8"));
-  // A fork's branch may have the same name.
-  const open = (Array.isArray(pulls) ? pulls : []).find((one) => one?.isCrossRepository === false);
-  if (open) return `its pull request is already open: ${open.url}`;
-  const { args } = ghCall(r, [
-    ...["pr", "create", "--title", o.message.title],
-    ...["--body-file", "-"],
-  ]);
-  const made = await spawn(args, { ...at, stdin: pullText(o.message, o.run) });
-  if (made.code !== 0) throw new Error(lastLine(made.stderr) || "gh pr create failed");
-  const url = lastLine(made.stdout.toString("utf8"));
-  return `opened the pull request${PULL.test(url) ? `: ${url}` : ""}`;
-}
-
 export async function finishCodexRun(
-  run: Exec,
   fences: string,
   cwd: string,
   o: { ok: boolean; name: string },
 ): Promise<Finished> {
   const r = await findFence(fences, cwd);
   if (!r) return { lines: [] };
+  if (!o.ok) return { lines: ["the run failed, so Wake committed and pushed nothing"] };
   const lines: string[] = [];
+  const say = (line: string): void => void lines.push(withheld(line));
   const failed = (reason: string, why?: string): Finished => {
-    lines.push(why ? `${reason} ${why}` : reason);
-    return { lines, failed: reason.slice(0, MAX_REASON) };
+    say(why ? `${reason} ${why}` : reason);
+    return { lines, failed: quiet(withheld(reason)).slice(0, MAX_REASON) };
   };
   const wakeDir = dirname(fences);
-  let done: Committed = { files: 0, message: null };
-  // A run that failed or was cut off may have left half a change.
-  if (o.ok) {
-    try {
-      done = await commit(r, wakeDir);
-    } catch (error) {
-      return error instanceof Refused
-        ? failed(
-            `Wake didn't commit Codex's changes: ${error.message.replace(/\.$/, "")}. They are in its worktree.`,
-          )
-        : failed(
-            "Wake couldn't commit Codex's changes; they are in its worktree.",
-            messageOf(error),
-          );
-    }
-    if (done.files > 0) {
-      lines.push(`committed ${done.files} file${done.files === 1 ? "" : "s"} on ${r.branch}`);
-    } else {
-      lines.push(
-        done.message
-          ? "nothing had changed, so nothing to commit"
-          : `no ${MESSAGE_FILE}, so nothing committed`,
-      );
-    }
+  let work: Undelivered | null;
+  try {
+    work = await commit(r, wakeDir, say);
+  } catch (error) {
+    return error instanceof Refused
+      ? failed(
+          `Wake didn't commit Codex's changes: ${error.message.replace(/\.$/, "")}. They are in its worktree.`,
+        )
+      : failed("Wake couldn't commit Codex's changes; they are in its worktree.", messageOf(error));
   }
-  const pushed = await pushAfterRun(run, r);
-  if (pushed) lines.push(pushed.line);
-  if (!done.message) return { lines };
-  if (pushed?.ok === false) {
-    return failed(`Codex's work is committed on ${r.branch}, but Wake couldn't push it.`);
+  if (!work) return { lines };
+  const later = "Wake tries again after the branch's next successful run.";
+  let to: FenceRecord;
+  try {
+    to = { ...r, defaultBranch: await destination(r) };
+    await push(to, work.commit);
+    say(`pushed ${r.branch}`);
+  } catch (error) {
+    return error instanceof Refused
+      ? failed(
+          `Codex's work is committed on ${r.branch}, but Wake didn't push it: ${error.message.replace(/\.$/, "")}. ${later}`,
+        )
+      : failed(
+          `Codex's work is committed on ${r.branch}, but Wake couldn't push it. ${later}`,
+          messageOf(error),
+        );
   }
-  if (pushed) {
-    try {
-      lines.push(await openPull(r, { message: done.message, run: o.name, cwd: wakeDir }));
-    } catch (error) {
-      return failed(
-        `Wake pushed ${r.branch} but couldn't open its pull request.`,
-        messageOf(error),
-      );
-    }
+  try {
+    say(await openPull(to, { work, run: o.name, cwd: wakeDir }));
+  } catch (error) {
+    return failed(
+      `Wake pushed ${r.branch} but couldn't open its pull request. ${later}`,
+      messageOf(error),
+    );
   }
-  await clearMessage(r);
+  await delivered(r, wakeDir);
   return { lines };
 }

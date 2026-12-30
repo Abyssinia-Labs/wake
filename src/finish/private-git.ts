@@ -6,37 +6,11 @@
 // and none of the person's settings but a few that only say how files are
 // read. It shares the clone's objects and nothing else. It sits in Wake's
 // own folder, since a run may write the temporary one.
-import { copyFile, mkdtemp, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { cleanEnv } from "../commands/run-tools";
+import { cleanEnv, cleanGit, lastLine, spawn } from "../clean-git";
 import type { FenceRecord } from "../run-fence";
-import { SAFE_GIT } from "../run-tools";
-
-/** Long enough for a big repository or a slow network; a hung command never holds a run's place. */
-const TIMEOUT_MS = 3 * 60_000;
-
-export type Spawned = { code: number; stdout: Buffer; stderr: string };
-
-/** A command with an environment of its own and, for text from an agent, its stdin. */
-export async function spawn(
-  cmd: string[],
-  o: { cwd: string; env: Record<string, string>; stdin?: string },
-): Promise<Spawned> {
-  const proc = Bun.spawn(cmd, {
-    cwd: o.cwd,
-    env: o.env,
-    stdin: o.stdin === undefined ? "ignore" : new Blob([o.stdin]),
-    stdout: "pipe",
-    stderr: "pipe",
-    timeout: TIMEOUT_MS,
-  });
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(proc.stdout).arrayBuffer(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  return { code, stdout: Buffer.from(stdout), stderr };
-}
+import { Refused, SAFE_GIT } from "../run-tools";
 
 /** The settings of the person's that change how files are read and start nothing. */
 const INERT = [
@@ -50,12 +24,11 @@ const INERT = [
 export type PrivateGit = {
   /** Git in the private folder, on the worktree's files; throws when it fails. */
   git: (args: string[], o?: { stdin?: string; env?: Record<string, string> }) => Promise<Buffer>;
-  /** Git in the worktree's real git folder, hooks off, never reading the worktree; null when it fails. */
-  real: (args: string[]) => Promise<string | null>;
   /** Who the person is to git, and so who the commit is by. */
   person: { name: string | undefined; email: string | undefined };
-  /** The private index: the worktree's own, copied. */
+  /** The private index, and the worktree's own as it was when it was copied. */
   index: string;
+  before: Buffer;
   remove: () => Promise<void>;
 };
 
@@ -71,15 +44,8 @@ export async function openPrivateGit(r: FenceRecord, wakeDir: string): Promise<P
 }
 
 async function open(r: FenceRecord, dir: string, remove: () => Promise<void>): Promise<PrivateGit> {
-  const real = async (args: string[]): Promise<string | null> => {
-    const done = await spawn([r.git, ...SAFE_GIT, "--git-dir", r.gitDir, ...args], {
-      cwd: dir,
-      env: cleanEnv(r),
-    });
-    return done.code === 0 ? done.stdout.toString("utf8").trim() : null;
-  };
   // One read for all of them; the last value of a key is the one that counts.
-  const listed = (await real(["config", "--null", "--list"])) ?? "";
+  const listed = (await cleanGit(r, ["config", "--null", "--list"])) ?? "";
   const config = new Map(
     listed.split("\0").map((entry): [string, string] => {
       const at = entry.indexOf("\n");
@@ -90,9 +56,17 @@ async function open(r: FenceRecord, dir: string, remove: () => Promise<void>): P
     const value = config.get(key) ?? "";
     return /^[A-Za-z]+$/.test(value) ? ["-c", `${key}=${value}`] : [];
   });
-  const ignore =
-    (await real(["config", "--type=path", "--get", "core.excludesFile"])) ??
-    join(cleanEnv(r).HOME ?? "", ".config", "git", "ignore");
+  // Which files git ignores, and which go through a filter, is the person's to say too.
+  const lists: string[] = [];
+  for (const [key, name] of [
+    ["core.excludesFile", "ignore"],
+    ["core.attributesFile", "attributes"],
+  ] as const) {
+    const file =
+      (await cleanGit(r, ["config", "--type=path", "--get", key])) ??
+      join(cleanEnv(r).HOME ?? "", ".config", "git", name);
+    lists.push("-c", `${key}=${file}`);
+  }
 
   const gitDir = join(dir, "git");
   const index = join(dir, "index");
@@ -106,15 +80,16 @@ async function open(r: FenceRecord, dir: string, remove: () => Promise<void>): P
     GIT_TERMINAL_PROMPT: "0",
     GIT_NO_LAZY_FETCH: "1",
   };
-  const format = (await real(["rev-parse", "--show-object-format"])) ?? "sha1";
+  const format = (await cleanGit(r, ["rev-parse", "--show-object-format"])) ?? "sha1";
   const made = await spawn(
     [r.git, "init", "--quiet", "--bare", "--template=", `--object-format=${format}`, gitDir],
     { cwd: dir, env: alone },
   );
   if (made.code !== 0) throw new Error(`git init failed: ${lastLine(made.stderr)}`);
-  // What the clone keeps out of git, Wake keeps out too.
-  const exclude = await readFile(join(r.commonDir, "info", "exclude"), "utf8").catch(() => "");
-  await Bun.write(join(gitDir, "info", "exclude"), exclude);
+  for (const name of ["exclude", "attributes"]) {
+    const text = await readFile(join(r.commonDir, "info", name), "utf8").catch(() => "");
+    await Bun.write(join(gitDir, "info", name), text);
+  }
 
   const env = {
     ...alone,
@@ -130,7 +105,7 @@ async function open(r: FenceRecord, dir: string, remove: () => Promise<void>): P
         r.git,
         ...SAFE_GIT,
         ...["-c", "core.protectHFS=true", "-c", "core.protectNTFS=true"],
-        ...["-c", `core.excludesFile=${ignore}`],
+        ...lists,
         ...settings,
         ...args,
       ],
@@ -143,39 +118,47 @@ async function open(r: FenceRecord, dir: string, remove: () => Promise<void>): P
     if (done.code !== 0) throw new Error(`git ${args[0]} failed: ${lastLine(done.stderr)}`);
     return done.stdout;
   };
-  await copyIndex(join(r.gitDir, "index"), index);
+  const before = await copyIndex(join(r.gitDir, "index"), index);
   const person = { name: config.get("user.name"), email: config.get("user.email") };
-  return { git, real, person, index, remove };
+  return { git, person, index, before, remove };
 }
 
 /**
  * The index keeps its time: git rehashes a file as new as its index, so a
  * younger copy would miss a change made in the same second as the checkout.
  */
-async function copyIndex(from: string, to: string): Promise<void> {
+async function copyIndex(from: string, to: string): Promise<Buffer> {
   const { atime, mtime } = await stat(from);
-  await copyFile(from, to);
+  const index = await readFile(from);
+  await writeFile(to, index);
   await utimes(to, atime, mtime);
-}
-
-export function lastLine(text: string): string {
-  return text.trim().split("\n").at(-1) ?? "";
+  return index;
 }
 
 /**
- * Puts `index` in place of the worktree's own while `work` moves the branch,
- * under git's own lock, so `git status` there reads clean afterwards.
+ * Puts the private index in place of the worktree's own while `work` moves
+ * the branch, under git's own lock, so `git status` there reads clean
+ * afterwards. One that changed since it was copied is somebody staging: it
+ * stays as it is, and nothing is committed (the PR 80 review, item 5).
  */
 export async function withIndex(
   r: FenceRecord,
-  index: string,
+  p: PrivateGit,
   work: () => Promise<void>,
 ): Promise<void> {
-  const lock = join(r.gitDir, "index.lock");
-  await writeFile(lock, await readFile(index), { flag: "wx" });
+  const real = join(r.gitDir, "index");
+  const lock = `${real}.lock`;
   try {
+    await writeFile(lock, await readFile(p.index), { flag: "wx" });
+  } catch {
+    throw new Refused("another git command is at work in the worktree");
+  }
+  try {
+    if (!(await readFile(real)).equals(p.before)) {
+      throw new Refused("something was staged in the worktree while Wake was at work");
+    }
     await work();
-    await rename(lock, join(r.gitDir, "index"));
+    await rename(lock, real);
   } catch (error) {
     await rm(lock, { force: true });
     throw error;

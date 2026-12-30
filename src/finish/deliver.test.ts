@@ -6,7 +6,7 @@ import { chmod, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { exec, git } from "../exec";
 import { MESSAGE_FILE } from "./message";
-import { as, BRANCH, changed, refused, scene } from "./scene.test";
+import { as, BRANCH, changed, refused, scene, script } from "./scene.test";
 
 // Dozens of git processes each, side by side.
 setDefaultTimeout(30_000);
@@ -111,11 +111,10 @@ describe("a person's work stays theirs (item 5)", () => {
     const s = await changed(await scene());
     // git, as the record names it: it stages a file just as the commit is made.
     const slow = join(s.dir, "git");
-    await writeFile(
+    await script(
       slow,
       `#!/bin/sh\ncase "$*" in *commit-tree*) echo late > '${s.cwd}/late'; env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_LITERAL_PATHSPECS git -C '${s.cwd}' add late;; esac\nexec git "$@"\n`,
     );
-    await chmod(slow, 0o755);
     await s.record({ git: slow });
     await refused(s, "something was staged in the worktree while Wake was at work");
     expect(await git(exec, ["diff", "--cached", "--name-only"], s.cwd)).toBe("late");
@@ -229,11 +228,10 @@ test.concurrent("a person's ignore list counts as it was read, whatever becomes 
   await git(exec, ["config", "core.excludesFile", list], s.clone);
   await s.guard();
   const other = join(s.dir, "git");
-  await writeFile(
+  await script(
     other,
     `#!/bin/sh\ncase "$*" in *ls-files*) rm -f '${list}';; esac\nexec git "$@"\n`,
   );
-  await chmod(other, 0o755);
   await s.record({ git: other });
   await s.write("personal.txt", "mine\n");
   await changed(s);
@@ -245,11 +243,10 @@ test.concurrent("a message written while Wake commits with another stays", async
   const s = await changed(await scene());
   const other = join(s.dir, "git");
   const file = join(s.cwd, MESSAGE_FILE);
-  await writeFile(
+  await script(
     other,
     `#!/bin/sh\ncase "$*" in *commit-tree*) echo 'A new draft' > '${file}';; esac\nexec git "$@"\n`,
   );
-  await chmod(other, 0o755);
   await s.record({ git: other });
   expect((await s.finish()).failed).toBeUndefined();
   expect(await s.pushed()).toContain("Add a thing");
@@ -259,8 +256,7 @@ test.concurrent("a message written while Wake commits with another stays", async
 test.concurrent("an error from git is one, never nothing to push", async () => {
   const s = await changed(await scene());
   const broken = join(s.dir, "git");
-  await writeFile(broken, `#!/bin/sh\ncase "$*" in *rev-list*) exit 128;; esac\nexec git "$@"\n`);
-  await chmod(broken, 0o755);
+  await script(broken, `#!/bin/sh\ncase "$*" in *rev-list*) exit 128;; esac\nexec git "$@"\n`);
   await s.record({ git: broken });
   expect((await s.finish()).failed).toContain("git or GitHub failed");
   expect(await Bun.file(join(s.cwd, MESSAGE_FILE)).exists()).toBe(true);

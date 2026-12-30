@@ -13,6 +13,7 @@ import {
   refs,
   type Scene,
   scene,
+  script,
   undelivered,
   why,
 } from "./finish/scene.test";
@@ -111,9 +112,9 @@ describe("a commit Wake couldn't push", () => {
       const s = await changed(await scene());
       const ssh = join(s.dir, "ssh");
       const works = await Bun.file(ssh).text();
-      await writeFile(ssh, FAILS);
+      await script(ssh, FAILS);
       await undelivered(s, "git or GitHub failed");
-      await writeFile(ssh, works);
+      await script(ssh, works);
       expect(await why(s.next("claude"))).toContain("that Wake couldn't push");
       const args = how === "push" ? ["push", "-q", "origin", BRANCH] : ["reset", "-q", "HEAD~1"];
       await git(exec, args, s.cwd);
@@ -123,7 +124,7 @@ describe("a commit Wake couldn't push", () => {
 
   test.concurrent("isn't hidden by a replacement", async () => {
     const s = await changed(await scene());
-    await writeFile(join(s.dir, "ssh"), FAILS);
+    await script(join(s.dir, "ssh"), FAILS);
     await undelivered(s, "git or GitHub failed");
     // Seen through it, a commit on top has only main below.
     await commit(s, "-m", "on top");

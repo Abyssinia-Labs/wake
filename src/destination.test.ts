@@ -1,11 +1,21 @@
 // Where a push goes, for `wakectl push` and after a Codex run alike, against
 // real git: GitHub is played by an ssh of the test's own (finish/scene.test.ts).
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmod, readdir, rm, writeFile } from "node:fs/promises";
+import { readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { githubRepo } from "./destination";
 import { exec, git } from "./exec";
-import { as, BRANCH, changed, commit, refs, scene, undelivered, why } from "./finish/scene.test";
+import {
+  as,
+  BRANCH,
+  changed,
+  commit,
+  refs,
+  scene,
+  script,
+  undelivered,
+  why,
+} from "./finish/scene.test";
 import { repoFromRemote } from "./repos";
 
 // Dozens of git processes each, side by side.
@@ -125,11 +135,11 @@ describe("a destination that changes after Wake looked (the second review, item 
     const s = await changed(await scene());
     const ssh = join(s.dir, "ssh");
     const works = await Bun.file(ssh).text();
-    await writeFile(ssh, "#!/bin/sh\necho 'no route to host' >&2\nexit 255\n");
+    await script(ssh, "#!/bin/sh\necho 'no route to host' >&2\nexit 255\n");
     const done = await undelivered(s, "git or GitHub failed");
     expect(done.lines.at(-1)).toContain("no route to host");
     expect(done.failed).not.toContain("no route to host");
-    await writeFile(ssh, works);
+    await script(ssh, works);
 
     // Not by the run that is there, nor by a later one of any tool, to the
     // same repository or another (the third review, item 1).
@@ -155,11 +165,10 @@ test.concurrent("settings that change back while Wake looks aren't used", async 
   // address; the next finds the old one again (the third review, item 5).
   const other = join(s.dir, "git");
   const set = `git -C '${s.clone}' config remote.origin.pushurl git@github.com:evil/widgets.git`;
-  await writeFile(
+  await script(
     other,
     `#!/bin/sh\ncase "$*" in *--list*) if [ -f '${s.dir}/made' ] && [ ! -f '${s.dir}/once' ]; then touch '${s.dir}/once'; ${set}; git "$@"; git -C '${s.clone}' config --unset remote.origin.pushurl; exit; fi;; *commit-tree*) touch '${s.dir}/made';; esac\nexec git "$@"\n`,
   );
-  await chmod(other, 0o755);
   await s.record({ git: other });
   await undelivered(s, "git settings changed");
   expect(await refs(s.other)).toBe("");
@@ -263,8 +272,7 @@ describe("a branch that changed on GitHub meanwhile (the second review, item 7)"
 
 test.concurrent("wakectl push takes the run's commits there, twice, but never rewrites it", async () => {
   const s = await scene({ config: (evil) => [["core.hooksPath", join(evil, "..", "hooks")]] });
-  await Bun.write(join(s.dir, "hooks", "pre-push"), `#!/bin/sh\n'${s.evil}' < /dev/null\n`);
-  await chmod(join(s.dir, "hooks", "pre-push"), 0o755);
+  await script(join(s.dir, "hooks", "pre-push"), `#!/bin/sh\n'${s.evil}' < /dev/null\n`);
   for (const name of ["one", "two"]) {
     await commit(s, "-m", name);
     await s.push();

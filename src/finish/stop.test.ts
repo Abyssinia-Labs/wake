@@ -2,11 +2,10 @@
 // item 3): nothing more is published, the command at work ends, and the
 // person hears what had already gone out.
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { chmod, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { exec, git } from "../exec";
 import type { Finished } from "./finish";
-import { BRANCH, changed, type Scene, scene } from "./scene.test";
+import { BRANCH, changed, type Scene, scene, script } from "./scene.test";
 
 setDefaultTimeout(30_000);
 
@@ -31,11 +30,7 @@ const hang = (s: Scene): string => `touch '${join(s.dir, "now")}'; sleep ${HANG}
 test.concurrent("before it commits, nothing is committed", async () => {
   const s = await changed(await scene());
   const slow = join(s.dir, "git");
-  await writeFile(
-    slow,
-    `#!/bin/sh\ncase "$*" in *commit-tree*) ${hang(s)};; esac\nexec git "$@"\n`,
-  );
-  await chmod(slow, 0o755);
+  await script(slow, `#!/bin/sh\ncase "$*" in *commit-tree*) ${hang(s)};; esac\nexec git "$@"\n`);
   await s.record({ git: slow });
   const done = await stoppedAt(s);
   expect(done.reached).toBeUndefined();
@@ -65,7 +60,7 @@ test.concurrent("before it opens the pull request, none is opened", async () => 
   const s = await changed(await scene());
   const gh = join(s.dir, "gh");
   const works = await Bun.file(gh).text();
-  await writeFile(gh, works.replace("then cat", `then ${hang(s)}; cat`));
+  await script(gh, works.replace("then cat", `then ${hang(s)}; cat`));
   const done = await stoppedAt(s);
   expect(done.reached).toContain("and opened no pull request");
   expect(await s.pushed()).toContain("Add a thing");

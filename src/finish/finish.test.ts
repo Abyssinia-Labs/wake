@@ -2,11 +2,11 @@
 // played by writes to the worktree, and gh by a script that keeps what it
 // was asked. Every program a planted setting could start writes `ran`.
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmod, link, mkdir, rm, symlink, truncate, writeFile } from "node:fs/promises";
+import { link, mkdir, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { exec, git } from "../exec";
 import { MESSAGE_FILE } from "./message";
-import { as, BRANCH, HOOKS, refused, scene } from "./scene.test";
+import { as, BRANCH, HOOKS, refused, scene, script } from "./scene.test";
 
 // Dozens of git processes each, side by side.
 setDefaultTimeout(30_000);
@@ -83,7 +83,7 @@ describe("a Codex run that changed files", () => {
     const s = await scene();
     await s.write("a.txt", "a\n");
     await s.say();
-    await writeFile(join(s.dir, "gh"), "#!/bin/sh\necho 'HTTP 401' >&2\nexit 1\n");
+    await script(join(s.dir, "gh"), "#!/bin/sh\necho 'HTTP 401' >&2\nexit 1\n");
     const done = await s.finish();
     const commit = await git(exec, ["rev-parse", BRANCH], s.clone);
     expect(done.failed).toStartWith(
@@ -108,8 +108,7 @@ describe("nothing the run or the repository plants is run", () => {
     });
     const hooks = join(s.clone, ".git", "hooks");
     for (const name of HOOKS) {
-      await writeFile(join(hooks, name), `#!/bin/sh\n'${s.evil}' ${name} < /dev/null\n`);
-      await chmod(join(hooks, name), 0o755);
+      await script(join(hooks, name), `#!/bin/sh\n'${s.evil}' ${name} < /dev/null\n`);
     }
     await s.write("a.txt", "a\n");
     await s.say();

@@ -64,7 +64,7 @@ describe.skipIf(program === null)("a page of staging", () => {
     const made = await look();
     if ("none" in made) throw new Error(made.none);
     expect(made.seen).toMatchObject({
-      detail: "1280 by 800, signed in as nobody; both pictures are identical",
+      detail: "1280 by 800, signed in as nobody; answered 200, without the fix 200; both identical",
       before: { commit: base },
       after: { commit },
     });
@@ -83,7 +83,7 @@ describe.skipIf(program === null)("a page of staging", () => {
     });
     const made = await look();
     expect("seen" in made && made.seen.detail).toBe(
-      "1280 by 800, signed in as nobody; requests refused, not being GET or HEAD: 2",
+      "1280 by 800, signed in as nobody; answered 200, without the fix 200; requests refused: 2",
     );
   }, 60_000);
 
@@ -152,6 +152,55 @@ describe.skipIf(program === null)("a page of staging", () => {
     const only = await look({ settings: [fixed, { ...old, commitAt: "/gone" }] });
     expect("seen" in only && only.seen.before).toBeUndefined();
   }, 60_000);
+
+  test("is the one that was asked for, and no server's error, unless it is the older one", async () => {
+    const [bad, away] = [new Map<string, number>(), new Set<string>()];
+    staging.answer(({ host, path }) => {
+      if (path.startsWith("/version?")) return new Response(version.get(host) ?? "none");
+      const on = away.has(host) ? `<script>history.replaceState(null, "", "/sorry")</script>` : "";
+      return new Response(`<!doctype html><p>${host}</p>${on}`, {
+        status: bad.get(host) ?? 200,
+        headers: { "content-type": "text/html" },
+      });
+    });
+    const [now, before] = ["staging.example", "old.staging.example"];
+    const none = (why: string) => ({ none: `https://staging.example: ${why}` });
+    bad.set(now, 503);
+    expect(await look()).toEqual(none("the page answered 503"));
+    bad.delete(now);
+    away.add(now);
+    expect(await look()).toEqual(none("the page went on to another one"));
+    away.delete(now);
+    // What broke may look like anything, and "not found" can be the fix.
+    bad.set(now, 404).set(before, 500);
+    away.add(before);
+    const made = await look();
+    expect("seen" in made && made.seen).toMatchObject({
+      detail: "1280 by 800, signed in as nobody; answered 404, without the fix 500",
+      before: { commit: base },
+    });
+  }, 90_000);
+
+  test("stands without the older one, when that one hangs", async () => {
+    staging.answer(({ host, path }) => {
+      if (path.startsWith("/version?")) return new Response(version.get(host) ?? "none");
+      if (host.startsWith("old.")) return new Promise(() => {});
+      return new Response("<!doctype html><p>Orders</p>", {
+        headers: { "content-type": "text/html" },
+      });
+    });
+    const until = Date.now() + 24_000;
+    const made = await look({ left: () => until - Date.now() });
+    // And with time to spare, for sending it.
+    expect(until - Date.now()).toBeGreaterThan(3_000);
+    if ("none" in made) throw new Error(made.none);
+    expect(made.seen).toMatchObject({
+      detail: "1280 by 800, signed in as nobody; answered 200; nothing to compare it with",
+      after: { commit },
+    });
+    expect(made.seen.before).toBeUndefined();
+    expect(said.join("\n")).toContain("https://old.staging.example: ");
+  }, 60_000);
 });
 
 test("nothing is opened without a Chrome, a listed staging or the fix on it", async () => {
@@ -168,32 +217,6 @@ test("nothing is opened without a Chrome, a listed staging or the fix on it", as
   expect(await look({ chrome })).toEqual({
     none: "https://staging.example: Chrome was started and ended",
   });
-  expect(pages()).toEqual([]);
-});
-
-test("a fix that isn't there yet is told from one nobody can tell of", async () => {
-  // Without a Chrome too: where there is nothing to open, it is no matter.
-  const chrome = { program: null, flags: [] };
-  const at = async (first: string, o: Partial<PictureOptions> = {}) => {
-    version.set("staging.example", first);
-    return await look({ chrome, ...o });
-  };
-  const notYet = { none: "no staging listed here runs the fix yet", notYet: true };
-  const unsure = { none: "staging doesn't say clearly whether it runs the fix" };
-  const another = "c3".repeat(20);
-  for (const other of [base, another]) expect(await at(other)).toEqual(notYet as never);
-  // Nothing, both at once, what both begin with, or no answer to it at all.
-  const near = `${commit.slice(0, 7)}${"c".repeat(33)}`;
-  expect(await at("no commit")).toEqual(unsure);
-  expect(await at(`${base} then ${commit}`)).toEqual(unsure);
-  expect(await at(commit.slice(0, 7), { base: near })).toEqual(unsure);
-  const token = { settings: [{ ...fixed, access: true as const }], access: async () => null };
-  expect(await at(commit, token)).toEqual(unsure);
-  // One clear word doesn't speak for the other, unless the app named the one it means.
-  version.set("old.staging.example", "none");
-  expect(await at(another)).toEqual(unsure);
-  expect(await at(another, { named: fixed.origin })).toEqual(notYet as never);
-  expect(await at(commit)).toEqual({ none: "there is no Chrome on this machine to open it with" });
   expect(pages()).toEqual([]);
 });
 

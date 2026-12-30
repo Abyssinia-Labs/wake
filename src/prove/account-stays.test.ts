@@ -19,7 +19,7 @@ import { chromeFlags } from "./test-staging";
 
 const program = await findChrome();
 const OLD = "https://old.staging.example";
-const { staging } = await signIns({}, ({ path, host }) =>
+const { staging, look } = await signIns({}, ({ path, host }) =>
   path.startsWith("/version?") ? new Response(host.startsWith("old.") ? live : fixed) : null,
 );
 
@@ -47,10 +47,14 @@ function hidden(...its: string[]): string[] {
   ]);
 }
 
-/** One whole check that asks for `path`, and all that could have heard of the account, by its name. */
-async function whole(path: string, kept = account): Promise<Record<string, string>> {
+/** One whole check that asks for `path`: its pictures, and in `heard` all that could have heard of the account. */
+async function whole(
+  path: string,
+  kept = account,
+): Promise<{ heard: Record<string, string>; pictures: Uint8Array[] }> {
   // A commit gets two checks on a machine, and no more.
   newHome();
+  const pictures: Uint8Array[] = [];
   const heard: Record<string, string[]> = { agent: [], app: [], log: [], programs: [], home: [] };
   const tell = (who: string, what: unknown): void =>
     void heard[who]?.push(typeof what === "string" ? what : (JSON.stringify(what) ?? ""));
@@ -97,8 +101,9 @@ async function whole(path: string, kept = account): Promise<Record<string, strin
         options: {
           onEvent: (line) => tell("log", line),
           picture: async (jpeg) => {
-            tell("app", Buffer.from(jpeg).toString("latin1"));
-            return `id-${heard.app?.length}`;
+            // What it shows is in its pixels, where no text can be looked for.
+            pictures.push(jpeg);
+            return `id-${pictures.length}`;
           },
           prove: async (proof) => {
             tell("app", proof);
@@ -115,14 +120,17 @@ async function whole(path: string, kept = account): Promise<Record<string, strin
   for (const one of await readdir(paths.home, { recursive: true, withFileTypes: true })) {
     if (one.isFile()) tell("home", await Bun.file(join(one.parentPath, one.name)).text());
   }
-  return Object.fromEntries(Object.entries(heard).map(([who, all]) => [who, all.join("\n")]));
+  return {
+    heard: Object.fromEntries(Object.entries(heard).map(([who, all]) => [who, all.join("\n")])),
+    pictures,
+  };
 }
 
 describe.skipIf(program === null)("a test account", () => {
   test("shows up nowhere in a check that signs in with it, and with one that is refused", async () => {
     const wrong = { ...account, password: "not the right one &+" };
     const all = [await whole("/orders"), await whole("/secret"), await whole("/orders", wrong)];
-    const [fits, shown, refused] = all;
+    const [fits, shown, refused] = all.map((one) => one.heard);
     // It did sign in, each time: with the fix, and without it.
     expect(fits?.app).toContain('"detail":"1280 by 800, signed in as a test account');
     expect(fits?.app).toContain('"before":{"commit"');
@@ -132,11 +140,23 @@ describe.skipIf(program === null)("a test account", () => {
     expect(fits?.agent).toContain("signs in with a test account first");
     expect(fits?.programs).toContain("--user-data-dir=");
     const secrets = hidden(account.name, account.password, wrong.password);
-    const found = all.flatMap((heard, n) =>
+    const found = all.flatMap(({ heard }, n) =>
       Object.entries(heard).flatMap(([who, what]) =>
         secrets.filter((one) => what.includes(one)).map((one) => `${n} ${who}: ${one}`),
       ),
     );
     expect(found).toEqual([]);
-  }, 180_000);
+    // Its pictures are, pixel for pixel, those of a page that never had the account on it.
+    const [blank, other] = await Promise.all(
+      ["/blank", "/moves"].map((path) => look(path, undefined, {}, { base: live, commit: fixed })),
+    );
+    if (!blank || !other || "none" in blank || "none" in other)
+      throw new Error("there is nothing to compare with");
+    expect(all[0]?.pictures).toHaveLength(2);
+    for (const one of all[0]?.pictures ?? []) {
+      expect(Buffer.from(one).equals(blank.seen.after.jpeg)).toBe(true);
+      expect(Buffer.from(one).equals(other.seen.after.jpeg)).toBe(false);
+    }
+    expect([all[1]?.pictures, all[2]?.pictures]).toEqual([[], []]);
+  }, 240_000);
 });

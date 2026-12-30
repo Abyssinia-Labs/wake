@@ -32,6 +32,7 @@ async function ends(o: {
   picture?: LookWork["picture"];
   config?: typeof pictures;
   request?: boolean;
+  path?: string;
   takes?: boolean;
 }) {
   // A commit gets two checks on a machine, and no more.
@@ -54,7 +55,7 @@ async function ends(o: {
           reason: "Saving works again.",
           test: { file: "live.test.ts", name: "saves twice" },
           request: o.request ? { method: "GET", path: "/a" } : null,
-          picture: { path: "/orders", signedIn: false },
+          picture: { path: o.path ?? "/orders", signedIn: false },
         }),
       };
     },
@@ -120,6 +121,19 @@ test("the checker is told of pages only where Wake could open the one it means",
   // A preview that its owner never listed: the page is no part of the answer.
   const preview = await ends({ staging: "https://pr-7.preview.example" });
   expect(preview).toMatchObject({ told: false, outcome: "done" });
+});
+
+test("a page nobody can make out is never left out of a yes", async () => {
+  const garbled = await ends({ path: "https://staging.example/orders" });
+  expect(garbled).toMatchObject({ outcome: "failed", looked: 0, sent: [] });
+  expect(garbled.reason).toContain("not as a path that Wake can open");
+  // That is the check's own doing, not staging's.
+  expect(garbled.used).toBe(1);
+  expect(await ends({ path: "/orders#summary" })).toMatchObject({ outcome: "done", looked: 1 });
+  // A no needs none, and where no page is looked at, none that it names is.
+  for (const o of [{ verdict: "no" }, { config: requests }]) {
+    expect(await ends({ ...o, path: "orders" })).toMatchObject({ outcome: "done", looked: 0 });
+  }
 });
 
 test("so does an error on the way, in no words but Wake's own", async () => {

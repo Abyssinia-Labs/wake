@@ -24,6 +24,10 @@ export type PageOptions = {
   access?: AccessToken;
   /** Signs in first, as the account its owner made for this. */
   account?: Account & SignIn;
+  /** Hears that its account is about to be sent, and then that it got in. Throwing at the first holds it back. */
+  trying?: (now: boolean) => void;
+  /** It is the page without the fix, beside the other: that may have answered anything. */
+  older?: boolean;
   /** Hears of each address it asks for, whether it gets there or not. */
   asked?: (origin: string) => void;
   /** Hears of each request that would have changed something, and wasn't sent. */
@@ -35,8 +39,8 @@ export type PageOptions = {
 export type Page = {
   frames: Frames;
   loading: () => Promise<void>;
-  /** Whether it signs in now, and may send its own address a POST for that. */
-  sending: (now: boolean) => void;
+  /** Until when it may send its own address a POST, to sign in; 0 ends that. */
+  sending: (until: number) => void;
   crashed: () => boolean;
   /** What the document it shows was answered with, once it was. */
   status: () => number | null;
@@ -81,7 +85,7 @@ export async function openPage(chrome: Chrome, o: PageOptions): Promise<Page> {
   const apart = new Map<string, string>();
   let loaded = Promise.withResolvers<void>();
   let crashed = false;
-  let signingIn = false;
+  let signsInUntil = 0;
   let status: number | null = null;
   const failed = new Map<string, string>();
   const hearOf = (url: unknown): void => {
@@ -116,8 +120,9 @@ export async function openPage(chrome: Chrome, o: PageOptions): Promise<Page> {
     // All at once: a worker answers the rest only once it runs, which is the last of them.
     const rest: Promise<void>[] = [];
     if (document) rest.push(must("Page.enable", {}, session), must("DOM.enable", {}, session));
-    // For its sockets, which come through nothing else here, and for how a page was answered.
-    rest.push(tell("Network.enable", {}, session));
+    // For its sockets, which come through nothing else here, and for how the page was answered.
+    const hears = type === "page" ? must : tell;
+    rest.push(hears("Network.enable", {}, session));
     rest.push(must("Target.setAutoAttach", ATTACH, session));
     rest.push(tell("Runtime.runIfWaitingForDebugger", {}, session));
     await Promise.all(rest);
@@ -129,7 +134,9 @@ export async function openPage(chrome: Chrome, o: PageOptions): Promise<Page> {
     if (!(await o.may().catch(() => false))) return await fail(requestId, session);
     const asked = isRecord(request) ? request : {};
     const its = URL.parse(word(asked.url))?.origin === o.origin;
-    if (!reads(asked) && !(signingIn && its && asked.method === "POST")) {
+    // By the clock at each one: whatever holds up who closes the window doesn't keep it open.
+    const signsIn = Date.now() < signsInUntil && its && asked.method === "POST";
+    if (!reads(asked) && !signsIn) {
       o.unsent?.();
       return await fail(requestId, session);
     }
@@ -201,8 +208,8 @@ export async function openPage(chrome: Chrome, o: PageOptions): Promise<Page> {
     status = null;
     return loaded.promise;
   };
-  const sending = (now: boolean): void => {
-    signingIn = now;
+  const sending = (until: number): void => {
+    signsInUntil = until;
   };
   const unready = (): string | null => failed.values().next().value ?? null;
   return {

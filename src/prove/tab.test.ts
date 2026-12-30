@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { photograph } from "./page";
+import { signIn } from "./sign-in";
+import { openPage } from "./tab";
 import { ORIGIN, OTHER, pages, program } from "./test-page";
 
 // What a page of staging, its frames and its workers may ask for.
@@ -112,6 +114,48 @@ describe.skipIf(program === null)("a page of staging", () => {
     expect(sent.sort()).toEqual([...read("page"), ...read("worker")].sort());
     expect(unsent).toBe(8);
     expect(through.refused).toContain("unlisted.example:443 isn't listed");
+  }, 60_000);
+
+  test("may sign in until a time that is set before, whatever holds up who ends it", async () => {
+    const posts: number[] = [];
+    staging.answer(({ method }) => {
+      if (method === "POST") posts.push(Date.now());
+      const post = `setInterval(() => fetch("/a", { method: "POST" }).catch(() => {}), 40)`;
+      // Holds up the key it is sent with for as long as it likes.
+      const form = `<form><input name=a type=email><input type=password><button>Go</button></form>
+        <script>addEventListener("submit", (e) => { e.preventDefault();
+          for (const from = Date.now(); Date.now() - from < 3000;); })</script>`;
+      return new Response(`<!doctype html>${form}<script>${post}</script>`, {
+        headers: { "content-type": "text/html" },
+      });
+    });
+    const { chrome: its, way: through } = await begin();
+    const o = { origin: ORIGIN, path: "/", proxy: through.proxy, may: async () => true };
+    const page = await openPage(its, { ...o, left: () => 40_000 });
+    await its.send("Page.navigate", { url: `${ORIGIN}/` }, page.frames.page);
+    await Bun.sleep(500);
+    expect(posts).toEqual([]);
+    // Nobody closes it here.
+    const until = Date.now() + 700;
+    page.sending(until);
+    await Bun.sleep(2_000);
+    expect(posts.length).toBeGreaterThan(2);
+    expect(Math.max(...posts)).toBeLessThan(until + 200);
+
+    const asked: number[] = [];
+    const from = Date.now();
+    const not = await signIn(its, {
+      ...{ frames: page.frames, origin: ORIGIN, shows: "Sign out" },
+      account: { name: "ada@app.example", password: "a long one" },
+      left: () => 4_500,
+      sending: (end) => void asked.push(end - Date.now()),
+    });
+    expect(not).toHaveProperty("none");
+    expect(asked).toHaveLength(2);
+    expect(asked[0]).toBeGreaterThan(4_000);
+    expect(asked[0]).toBeLessThanOrEqual(4_500);
+    // Finding the form, filling it, and 4.5 seconds: not 3 more.
+    expect(Date.now() - from).toBeLessThan(7_400);
   }, 60_000);
 
   test("asks for nothing any more once its owner took it back", async () => {

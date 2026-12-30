@@ -133,7 +133,10 @@ describe.skipIf(program === null)("a page of staging", () => {
     const worker = await without("Fetch.enable", 2);
     expect(worker.shot).toBe("Chrome didn't answer Fetch.enable");
     expect(worker.seen).toContain("/orders");
-    const sockets = await without("Network.enable", 1);
+    // How the page was answered comes that way too, and of a worker only its sockets.
+    const answers = await without("Network.enable", 1);
+    expect(answers).toEqual({ shot: "Chrome didn't answer Network.enable", notes: [], seen: [] });
+    const sockets = await without("Network.enable", 2);
     expect(sockets.shot).toBe("a picture");
     expect(sockets.notes).toEqual(["Chrome didn't answer Network.enable"]);
   }, 60_000);

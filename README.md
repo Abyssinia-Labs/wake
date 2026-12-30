@@ -323,7 +323,12 @@ wakectl staging allow acme/widgets --url https://staging.example.com \
 - Once staging runs the fix, a check that names a page can say yes only when
   Wake saw that page. When it couldn't, or staging doesn't say clearly what it
   runs, the check ends without an answer, the app hears why, and it isn't one
-  of the commit's two checks.
+  of the commit's two checks. The same when the fix is on an address you list
+  without `--pictures`: Wake asks all of them what they run first.
+- The page has to open at the path the check named and without a server's
+  error (a status below 500). The app hears the status, since a "not found"
+  can be the fix. The page without the fix may look like anything, and when it
+  can't be photographed, the one with the fix is sent alone.
 - As long as staging doesn't run the fix, for one because it is deployed from
   `main`, the check's yes stands without a picture. The app is told that
   nobody looked at staging.
@@ -348,7 +353,8 @@ wakectl staging allow acme/widgets --url https://staging.example.com \
 - **Wake can't read what is drawn**: text inside an image, a video or a
   canvas goes along as it is. Use this only for a staging whose pages the
   app's people may see.
-- No Chrome on the machine means no picture, and the rest works as before.
+- Without Chrome on the machine there is no picture, so a check that names a
+  page can't say yes there once staging runs the fix.
 
 **For a page that needs a sign-in**, give Wake an account made for this alone,
 on staging only, with nothing real in it:
@@ -363,13 +369,16 @@ wakectl staging sign-in acme/widgets --url https://staging.example.com \
   this app, repository and address alone. When they don't, nothing changes.
   The agent and the app never see them. `wakectl staging remove`, or `allow`
   again, forgets them.
-- `--shows` is a short text on the page you get to by signing in, which the
-  sign-in page doesn't have. Wake counts itself signed in only once it sees
-  that text. The page in the picture then has to open normally (a status from
-  200 to 299), at the path the check named: one that leads on to another path
-  isn't photographed.
-- An account that a staging refused isn't tried again for an hour, so checks
-  can't lock it. Giving it anew with `sign-in` ends the wait.
+- `--shows` is a short text that **every page has once you are signed in, and
+  none before**, such as the "Sign out" in its header. Wake looks for it after
+  signing in and again on the page it photographs, which also has to open
+  normally (a status from 200 to 299). Then it opens the same page in a
+  browser that isn't signed in: when the text is there too, Wake can't tell
+  whether it is signed in, and there is no picture. Wake tries both when you
+  set it up, on the page that signing in leads to.
+- An account that a staging refused, or a try that was cut short, isn't
+  repeated for an hour, so checks can't lock it. Giving it anew with `sign-in`
+  ends the wait.
 - The page at `--at` needs one password field and one e-mail or text field in
   the same form. Wake waits until they are there, fills them and sends them
   with Enter. It presses nothing else, so a sign-in in two steps, with a code

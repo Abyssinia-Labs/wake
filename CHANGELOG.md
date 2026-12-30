@@ -26,12 +26,14 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
   text inside images or a canvas, and a WebSocket to a listed address stays open, over which a page
   can change what it may change on staging: use it only for a staging the app's people may see. A
   check that names a page can say yes only when Wake saw it, once staging runs the fix. Before that
-  its yes stands, and the app is told that nobody looked. Off until you say so.
+  its yes stands, and the app is told that nobody looked. The app also hears what the page answered.
+  Off until you say so.
 - **Wake can sign in on staging for a picture, with an account you made for it.** `wakectl staging
   sign-in <owner/name> --url https://staging.example.com --at /login --shows "Sign out"` asks for
   its e-mail and password without showing them, tries them at once and keeps them, where your place
-  keys are, only when they work. `--shows` is a text only a signed-in page has, and Wake counts
-  itself signed in only when it sees it. Then a check may ask for a page that needs a sign-in. The
+  keys are, only when they work. `--shows` is a text that every signed-in page has and no other:
+  Wake counts itself signed in only when the page in the picture shows it, and the same page opened
+  without the account doesn't. Then a check may ask for a page that needs a sign-in. The
   e-mail is blanked in the picture, and a page that shows the password isn't photographed. A refused
   account isn't tried again for an hour. Your agent and the app never see the account.
 - **`wakectl status --json` says where Wake looks at staging.** `staging` lists the addresses by

@@ -93,7 +93,7 @@ export async function stagingSignIn(
 ): Promise<void> {
   if (origin === undefined || at === undefined || shows === undefined) {
     throw new Error(
-      `usage: ${SIGN_IN_FORM}\n--shows is a short text on the page you get to by signing in, which the sign-in page doesn't have.`,
+      `usage: ${SIGN_IN_FORM}\n--shows is a short text that every page has once somebody is signed in, and none before.`,
     );
   }
   const whose = { ...its, origin };

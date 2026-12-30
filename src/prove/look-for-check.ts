@@ -14,7 +14,7 @@ import {
 import { messageOf } from "../log";
 import { soon } from "../proc-end";
 import type { RunOptions } from "../run";
-import type { Answer } from "../verdict";
+import type { Answer, PageNamed } from "../verdict";
 import { accountsFor } from "./accounts";
 import { deliver } from "./deliver";
 import { lookAtPage, type PictureSide, type Pictures } from "./picture";
@@ -44,7 +44,7 @@ export type LookWork = { request: typeof look; picture: typeof lookAtPage };
 const REAL: LookWork = { request: look, picture: lookAtPage };
 
 /** What the check's yes names to look at there. */
-export type Named = Pick<Answer, "request" | "picture">;
+export type Named = Pick<Answer, "request"> & { picture: PageNamed | null };
 /** `there` is what the app has of it before any proof, for the log. */
 type Ready = ({ proof: AnyProof; saw: string } | { none: string }) & { there?: string };
 
@@ -169,19 +169,17 @@ async function lookNow(
   /** One kind of proof, from the owner's setting to the app; why there is none, if there is none. */
   const one = async (
     what: string,
-    may: (setting: StagingSetting) => boolean,
+    /** Whether there is anything to look at in what its owner listed. */
+    may: (all: readonly StagingSetting[]) => boolean,
     make: (o: WhereOptions, still: () => Promise<boolean>) => Promise<Ready>,
-    /** What to say where none of them will do. */
-    without?: (all: readonly StagingSetting[]) => Ready | null,
   ): Promise<string | undefined> => {
     let settings: StagingSetting[] = [];
     // Which of them it was about isn't in a proof, so all of them have to be there still.
     const still = async (): Promise<boolean> =>
       !over() && (await read(settings)).every(Boolean) && !over();
     const looking = async (): Promise<Ready | null> => {
-      const all = await now();
-      settings = all.filter(may);
-      if (settings.length === 0) return without?.(all) ?? null;
+      settings = await now();
+      if (!may(settings)) return null;
       const where = {
         settings,
         listed,
@@ -214,7 +212,7 @@ async function lookNow(
   if (request) {
     await one(
       "nothing from staging",
-      () => true,
+      (all) => all.length > 0,
       async (where) => {
         const seen = await work.request({ ...where, request });
         if ("none" in seen) return seen;
@@ -228,7 +226,8 @@ async function lookNow(
     const accounts = accountsFor(o.paths.home, { domain: app.domain, repo: summons.repo ?? "" });
     const none = await one(
       "no picture from staging",
-      (setting) => setting.pictures === true && (!picture.signedIn || setting.signIn !== undefined),
+      // Those without pictures are asked too: one of them can be where the fix is.
+      (all) => all.some((setting) => setting.pictures),
       async (where, still) => {
         const { path, signedIn } = picture;
         const made = await work.picture({ ...where, path, signedIn, accounts });
@@ -245,10 +244,6 @@ async function lookNow(
         const sides = proof.before ? "without the fix and with it" : "with the fix";
         return { proof, saw: `staging, a picture of ${proof.name} ${sides}`, there };
       },
-      (all) =>
-        all.some((setting) => setting.pictures)
-          ? { none: "the page needs a sign-in, and Wake has no account for it" }
-          : null,
     );
     // Which address it was is for the log: a proof doesn't say it either.
     page.why &&= (none ?? TAKEN_BACK).replace(/^https:\/\/\S+: /, "");

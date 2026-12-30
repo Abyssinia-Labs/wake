@@ -30,7 +30,14 @@ import { ANSWER_MS, lookAnswer, pagesFor, stagingOf } from "./prove/look-for-che
 import type { RunOptions } from "./run";
 import type { RunPlace } from "./run-place";
 import { STOPPED } from "./stop";
-import { answerLine, answerReason, NO_ANSWER, readAnswer, unseenReason } from "./verdict";
+import {
+  answerLine,
+  answerReason,
+  NO_ANSWER,
+  readAnswer,
+  UNREAD_PAGE,
+  unseenReason,
+} from "./verdict";
 
 /** What ending the agent and removing a check's folder may take on top. */
 const CLEAN_UP_MS = 60_000;
@@ -168,18 +175,28 @@ export async function outcomeOfCheck(
     return { id, outcome: "failed", reason: NO_ANSWER };
   }
   o.onEvent?.(answerLine(answer));
+  const { request } = answer;
+  let { picture } = answer;
+  if (picture === "unread") {
+    // Its own mistake, so this check counts. Where nothing is photographed, no page it names is looked at.
+    if (answer.pass && pagesFor(o.config, app, summons).length > 0) {
+      return { id, outcome: "failed", reason: UNREAD_PAGE };
+    }
+    picture = null;
+  }
   const folders = [cwd, ...(desk ? [desk] : [])];
   // A yes is the agent's word; what Wake saw itself goes to the app by a call of its own.
   const unproved =
     answer.pass && answer.test ? await proveAnswer(summons, app, answer.test, place, o) : undefined;
-  const unseen = answer.pass ? await lookAnswer(summons, app, answer, o, o.deps.look) : undefined;
+  const named = { request, picture };
+  const unseen = answer.pass ? await lookAnswer(summons, app, named, o, o.deps.look) : undefined;
   // It said yes to a page nobody could look at: that is one that can't tell.
   if (unseen && "none" in unseen) {
     // No fault of the check's, so it isn't one of the commit's two. One that used up its time is.
     if (!o.signal?.aborted && (!o.left || o.left() > ANSWER_MS)) {
       giveAttemptBack(o.paths.attempts, attemptKey(app, summons));
     }
-    return { id, outcome: "failed", reason: unseenReason(answer.picture?.path ?? "", unseen.none) };
+    return { id, outcome: "failed", reason: unseenReason(picture?.path ?? "", unseen.none) };
   }
   return {
     id,

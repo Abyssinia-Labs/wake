@@ -43,9 +43,10 @@ export type Answer = {
   test: NamedTest | null;
   /** What Wake might ask staging itself (prove/request.ts). */
   request: StagingRequest | null;
-  /** The page there that Wake might photograph (prove/picture.ts). */
-  picture: { path: string; signedIn: boolean } | null;
+  /** The page there that Wake might photograph (prove/picture.ts), or that it names one in no way Wake can read. */
+  picture: PageNamed | "unread" | null;
 };
+export type PageNamed = { path: string; signedIn: boolean };
 
 /** `v` as an object with exactly these fields, or null. */
 function exactly(v: unknown, fields: readonly string[]): Record<string, unknown> | null {
@@ -92,11 +93,14 @@ function asRequest(v: unknown): StagingRequest | null {
   return isStagingRequest(one) ? { method: one.method, path: one.path } : null;
 }
 
-/** Left out in the same way. */
+/** Never left out: a yes that names a page counts only when Wake saw it. */
 function asPage(v: unknown): Answer["picture"] {
+  if (v === null) return null;
   const one = exactly(v, ["path", "signedIn"]);
-  if (!one || typeof one.signedIn !== "boolean") return null;
-  return isStagingPath(one.path) ? { path: one.path, signedIn: one.signedIn } : null;
+  if (!one || typeof one.signedIn !== "boolean" || typeof one.path !== "string") return "unread";
+  // A place on the page isn't sent, and the page is the same; a route after the # is another page.
+  const path = one.path.replace(/#(?![/!]).*$/s, "");
+  return isStagingPath(path) ? { path, signedIn: one.signedIn } : "unread";
 }
 
 /** The answer `said` is, for `commit`; null for anything else. */
@@ -161,6 +165,10 @@ export const unseenReason = (path: string, why: string): string =>
     [],
     MAX_REASON,
   );
+
+/** The same where nobody can tell which page it means. */
+export const UNREAD_PAGE =
+  "No answer: the check named a page on staging, but not as a path that Wake can open, such as /orders.";
 
 /** The answer whole, for this machine's log. */
 export function answerLine(answer: Answer): string {

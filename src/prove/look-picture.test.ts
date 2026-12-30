@@ -118,12 +118,9 @@ describe("a picture of a fix", () => {
       asked = its;
       return { seen: seen() };
     };
-    const none = await run(work, { named });
-    expect(asked).toBeUndefined();
-    expect(none).toMatchObject({ events: [], said: expect.stringContaining("no account for it") });
-    const { said } = await run(work, { named, now: () => config });
-    expect(said).not.toContain("no account");
-    expect(asked).toMatchObject({ signedIn: true, settings: [{ ...one, signIn }] });
+    // Whether there is one is asked only of the staging that has the fix (picture.ts).
+    await run(work, { named, now: () => config });
+    expect(asked).toMatchObject({ signedIn: true, settings: [plain, { ...one, signIn }] });
   });
 
   test("goes to the app first, and then the proof that names it", async () => {
@@ -132,8 +129,13 @@ describe("a picture of a fix", () => {
       asked = o;
       return { seen: seen() };
     });
-    // Never an address that is listed for requests alone.
-    expect(asked).toMatchObject({ settings: [one], path: "/orders", base: live, commit: fixed });
+    // One that is listed for requests alone as well: the fix can be there.
+    expect(asked).toMatchObject({
+      settings: [plain, one],
+      path: "/orders",
+      base: live,
+      commit: fixed,
+    });
     expect(events).toEqual(["picture 2", "picture 1", "picture"]);
     expect(sent).toEqual([
       {

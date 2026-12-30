@@ -313,7 +313,7 @@ And of a `picture`:
 | Field | Rule |
 | --- | --- |
 | `proof.name` | The page's path: `/orders`. As a request's, without the method. |
-| `proof.detail` | Optional: how large the page was opened and as whom, whether both pictures are the same byte for byte, and how many requests of the page Wake refused for their method, as above. |
+| `proof.detail` | Optional: how large the page was opened and as whom, the status it answered with, with the fix and without it, whether both pictures are the same byte for byte or there is nothing to compare the one with, and how many requests of the page Wake refused for their method, as above. |
 | `proof.before` | Optional: the same as `after` on the version that broke. |
 | `proof.after` | `{ commit, picture }`: on the fix. `picture` is the id the app gave this picture when Wake sent it ([`prove/picture`](#post-httpbasewakev1provepictureid-optional)), 1 to 128 printable ASCII characters. The app MUST take only ids it gave for this very check, and answers any other with `other_proof`. The same id in `before` and `after` is `shape`: one picture can't show two versions. |
 
@@ -1052,6 +1052,10 @@ owner's setting read again, the one end. Beside that:
 - **Once staging runs the fix, a yes that names a page counts only when Wake
   saw that page.** When it couldn't open the page, sign in or read it, the
   check finishes `failed`, as one that couldn't tell, and `reason` says why.
+  Every address the owner listed is asked first what it runs, and only then
+  whether Wake may look there: a fix that is on an address without pictures,
+  or without an account for a page that needs one, is one Wake couldn't look
+  at, never one that isn't there yet.
   The same when an address that could have the fix doesn't say clearly what it
   runs. Such a check isn't one of the commit's two on that machine, unless
   its own time was up; the machine's daily limit counts it.
@@ -1061,8 +1065,17 @@ owner's setting read again, the one end. Beside that:
   that it runs another commit, or the one the summons names. There is no
   picture, and the why says for people: `Not looked at on staging: it doesn't
   run this fix yet.` What that is worth is the app's to decide.
-- That the page without the fix is missing, or that the app takes no
-  pictures, changes no answer. The checker is told that it may name a page
+- **It is the page that was asked for.** It has to stay at its path (a slash
+  at its end, or more in its query, is no other path) and to answer with a
+  status below 500. `detail` says which, since a proper "not found" can be the
+  very fix. A place on the page, as in `/orders#summary`, is the page
+  `/orders`. A yes that names its page in no way Wake can read, such as with a
+  host or with a route after the `#`, finishes `failed` too and says so; it is
+  one of the commit's two.
+- **The page without the fix is an extra.** It may have answered anything and
+  have led anywhere on its address. When it can't be photographed, or hangs,
+  the one with the fix stands, and `detail` says `nothing to compare it with`.
+- That the app takes no pictures changes no answer either. The checker is told that it may name a page
   only where Wake could open one: not when the summons names a staging whose
   owner didn't allow pictures there.
 - The browser starts with an empty profile, which is removed afterwards.
@@ -1075,16 +1088,23 @@ owner's setting read again, the one end. Beside that:
   form, which it fills and sends with Enter. It presses nothing, and a page
   that wants more has no such picture. Neither the agent nor the app ever
   sees the account.
-- **Signed in is only what shows it.** The owner names a short text that a
-  page shows once somebody is signed in, such as "Sign out". The sign-in page
-  must not show it, and Wake has to see it after signing in: a form that is
-  gone can also be a question for a code, or an error. Then the page itself
-  has to answer with a status from 200 to 299 and to stay at the path that was
-  asked for (a slash at its end, or more in its query, is no other path), with
-  no sign-in form on it. Anything else is "couldn't sign in", and no picture
-  says that it is of somebody signed in.
+- **Signed in is only what shows it, on the very page that is photographed.**
+  The owner names a short text that a page shows once somebody is signed in,
+  such as "Sign out". The sign-in page must not show it, and Wake has to see
+  it after signing in: a form that is gone can also be a question for a code,
+  or an error. Then the page itself has to show it as it is photographed,
+  since a session can have ended by then, answer with a status from 200 to 299
+  and have no sign-in form on it. Anything else is "couldn't sign in".
+- **And nobody else may see that text there.** Wake opens the same page once
+  more in a browser that never signed in, and gives it longer than the picture
+  took. Where the text is there as well, such as at the foot of every page,
+  Wake "can't tell whether it is signed in", and the owner has to name another
+  one. Both hold when the owner sets it up, on the page that signing in leads
+  to. No picture says without them that it is of somebody signed in.
 - An account that was sent and didn't get in isn't sent again for an hour, or
-  until its owner gives it anew, so that no number of checks locks it.
+  until its owner gives it anew, so that no number of checks locks it. It is
+  written down before it is sent and taken back once Wake sees the owner's
+  text, so a try that was cut short counts as one that didn't get in.
 - Its page can load only from the address and from the others the owner
   listed for it (`--also`), all over `https` and at public addresses. The
   page itself has to end at the address.
@@ -1097,7 +1117,8 @@ owner's setting read again, the one end. Beside that:
   sends). The other is a `POST` to the address itself while Wake signs in.
   **That is a window in time, not one request**: it opens when the form is
   sent and closes when Wake sees the owner's text, or after 20 seconds
-  without it. Every `POST` to the address goes through while it is open,
+  without it. That end is set before the form is sent, and each request is
+  held against it. Every `POST` to the address goes through while it is open,
   whatever sends it, a redirect's too, and none afterwards or to any other
   address.
 - **That a page only reads is a promise about requests, not about

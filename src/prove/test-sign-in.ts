@@ -53,16 +53,29 @@ const PAGES: Record<string, string> = {
   "/second": `<form>${FIELDS}<button>Go</button></form><script>
     addEventListener("submit", (e) => { e.preventDefault(); document.body.innerHTML = "<p>Enter your code</p><input name=code>"; });
   </script>`,
+  // The same, on a site with the owner's text at the foot of every page, there after a while.
+  "/second-foot": `<form>${FIELDS}<button>Go</button></form><footer id=f></footer><script>
+    addEventListener("submit", (e) => { e.preventDefault(); document.forms[0].outerHTML = "<p>Enter your code</p>"; });
+    setTimeout(() => { f.textContent = "Sign out"; }, 4500);
+  </script>`,
   // Says what a signed-in page says before anybody is.
   "/says-so": `<a>Sign out</a><form>${FIELDS}<button>Go</button></form>${SEND}`,
-  "/home": "<p>Home</p><a style='text-transform:uppercase'>Sign  <b>out</b></a>",
+  "/home": "<p>Home</p>",
+  "/blank": "<p>\u2026</p>",
   "/orders": `<p>Orders of ${account.name}</p>`,
   "/expired": "<p>Your session has ended</p>",
   "/moves": `<p>Orders</p><script>history.replaceState(null, "", "/moves/?page=1#top")</script>`,
   "/leads-on": `<p>Orders</p><script>history.replaceState(null, "", "/welcome")</script>`,
+  // The owner's text for everybody, late and once the rest has come to rest.
+  "/foot": `<p>Orders</p><footer id=f></footer><script>setTimeout(()=>{f.textContent="Sign out"},1500)</script>`,
   "/secret": `<p>${account.password}</p>`,
   "/guarded": `<form>${FIELDS}</form>`,
 };
+
+/** What a page has once somebody is signed in, and never else. */
+const FOOT = "<a style='text-transform:uppercase'>Sign  <b>out</b></a>";
+/** What a page has for whoever is in: one of them no more, though it is there. */
+const footOf = (path: string): string => (path === "/ended" ? "Your session has ended" : FOOT);
 
 /** Accounts that are all `kept`, and what is noted of one that was refused. */
 export function accountsWith(kept: Account | null): Accounts & { noted: string[] } {
@@ -72,6 +85,7 @@ export function accountsWith(kept: Account | null): Accounts & { noted: string[]
     get: async () => kept,
     refused: (origin) => noted.includes(origin),
     refuse: (origin) => void noted.push(origin),
+    forgive: (origin) => void noted.splice(noted.indexOf(origin), 1),
   };
 }
 
@@ -92,7 +106,7 @@ type SignIns = {
 /** A staging of the test file's own, closed when it ends; `first` answers before its pages do. */
 export async function signIns(
   own: Record<string, string> = {},
-  first?: (...seen: Parameters<Answers>) => Response | null,
+  first?: (...seen: Parameters<Answers>) => Response | Promise<Response> | null,
 ): Promise<SignIns> {
   const staging = await fakeStaging();
   const chrome = { flags: chromeFlags(staging.ca) };
@@ -111,7 +125,8 @@ export async function signIns(
       }
       const within = headers.get("cookie")?.includes("session=1") === true;
       const page = path === "/orders" && !within ? "/login" : path;
-      return new Response(`<!doctype html><meta charset=utf-8>${all[page] ?? ""}`, {
+      const foot = within ? footOf(path) : "";
+      return new Response(`<!doctype html><meta charset=utf-8>${all[page] ?? ""}${foot}`, {
         status: path === "/expired" ? 401 : 200,
         headers: { "content-type": "text/html" },
       });
@@ -121,7 +136,7 @@ export async function signIns(
   return {
     staging,
     look: async (path, accounts = accountsWith(account), over = {}, more = {}) => {
-      const until = Date.now() + 60_000;
+      const until = Date.now() + 80_000;
       return await lookAtPage({
         settings: [{ ...setting, signIn, ...over }],
         listed: async () => true,

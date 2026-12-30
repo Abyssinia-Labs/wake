@@ -38,8 +38,13 @@ describe("a yes", () => {
       path: "/orders",
       signedIn: true,
     });
-    for (const bad of [{ path: "//elsewhere.example" }, { path: "/a", url: "x" }, "/a"]) {
-      expect(read({ ...yes, picture: bad })).toMatchObject({ pass: true, picture: null });
+    // A place on the page is that page. A route after the # is one nobody would see in the path.
+    const at = (path: string) => read({ ...yes, picture: { path, signedIn: false } })?.picture;
+    expect(at("/orders#summary")).toEqual({ path: "/orders", signedIn: false });
+    for (const path of ["//elsewhere.example", "https://elsewhere.example/", "/#/orders", "", "#a"])
+      expect([path, at(path)]).toEqual([path, "unread"]);
+    for (const bad of [{ path: "/a" }, { path: "/a", signedIn: false, url: "x" }, "/a"]) {
+      expect(read({ ...yes, picture: bad })).toMatchObject({ pass: true, picture: "unread" });
     }
   });
 

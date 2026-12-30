@@ -7,7 +7,7 @@ import { isRecord } from "../contract";
 import type { Chrome } from "./chrome";
 import { empty, read, shows } from "./page-text";
 import { hides } from "./scrub";
-import { asksAgain, type NotIn, signIn } from "./sign-in";
+import { asksAgain, hasText, type NotIn, signIn } from "./sign-in";
 import { openPage, type Page, type PageOptions, word } from "./tab";
 
 /** What an app takes of one picture, in bytes (contract-prove.ts). */
@@ -19,19 +19,29 @@ const SETTLE_MS = 3_000;
 const MOST_SETTLE_MS = 15_000;
 const LOOK_MS = 500;
 
-type Shot = { jpeg: Uint8Array } | NotIn;
+/** `took` is how long after it was asked for: what comes later was on no picture. */
+type Shot = { jpeg: Uint8Array; status: number | null; took: number } | NotIn;
 
 const NOT_IN = "couldn't sign in: ";
+const LATE = "there was no time left for it";
+const CANT_TELL = "can't tell whether it is signed in: ";
 
-/** Waits until its text stays the same for a moment; a clock on it only costs the most. */
-async function settle(chrome: Chrome, { frames }: Page, left: () => number): Promise<void> {
+/** Waits until its text stays the same for a moment, `least` at least; a clock on it only costs the most. */
+async function settle(
+  chrome: Chrome,
+  { frames }: Page,
+  left: () => number,
+  least = SETTLE_MS,
+): Promise<void> {
   const from = Date.now();
+  const most = Math.max(MOST_SETTLE_MS, least + LOOK_MS);
   let before = "";
-  while (Date.now() - from < Math.min(MOST_SETTLE_MS, left())) {
+  while (Date.now() - from < Math.min(most, left())) {
     await Bun.sleep(LOOK_MS);
-    const now = await read(chrome, frames);
-    const text = "lines" in now ? now.lines.join("\n") : "";
-    if (Date.now() - from >= SETTLE_MS && text === before) return;
+    // Between two pages there is nothing to read.
+    const now = await read(chrome, frames).catch(() => null);
+    const text = now && "lines" in now ? now.lines.join("\n") : "";
+    if (Date.now() - from >= least && text === before) return;
     before = text;
   }
 }
@@ -55,14 +65,21 @@ async function against(chrome: Chrome, page: Page, o: PageOptions): Promise<stri
   const url = URL.parse(word(frame.url));
   if (url?.origin !== o.origin) return "the page went on to another address";
   const { account } = o;
-  // Signed in is the page that was asked for, or it is one for whoever isn't.
-  if (account && !isAt(url, o.path)) return `${NOT_IN}the page went on to another one`;
-  const status = page.status();
-  if (account && (status === null || status < 200 || status > 299)) {
-    return `${NOT_IN}the page answered ${status ?? "nothing"}`;
+  if (account || !o.older) {
+    const not = account ? NOT_IN : "";
+    // It is the page that was asked for, or the picture is one of something else.
+    if (!isAt(url, o.path)) return `${not}the page went on to another one`;
+    const status = page.status();
+    // Without an account a "not found" can be the very fix; a server's own error never is.
+    const answered = status !== null && (account ? status >= 200 && status < 300 : status < 500);
+    if (!answered) return `${not}the page answered ${status ?? "nothing"}`;
   }
   const now = await read(chrome, page.frames);
   if ("none" in now) return now.none;
+  // On this very page, as it is photographed: a session can end between two of them.
+  if (account && !hasText(now.lines, account.shows)) {
+    return `${NOT_IN}the page doesn't show the text its owner said a signed-in page shows`;
+  }
   const all = now.lines.join("\n");
   const own = o.access ? [o.access.id, o.access.secret] : [];
   if (own.some((one) => shows(now.lines, one))) return "the page shows Wake's own service token";
@@ -72,7 +89,11 @@ async function against(chrome: Chrome, page: Page, o: PageOptions): Promise<stri
   return kind === null ? null : `the page shows ${kind}`;
 }
 
-async function shoot(chrome: Chrome, session: string, o: PageOptions): Promise<Shot> {
+async function shoot(
+  chrome: Chrome,
+  session: string,
+  o: PageOptions,
+): Promise<{ jpeg: Uint8Array } | NotIn> {
   // One behind another is never drawn, and then this is never answered.
   await chrome.send("Page.bringToFront", {}, session);
   for (const quality of QUALITIES) {
@@ -117,12 +138,72 @@ async function enter(chrome: Chrome, page: Page, o: PageOptions): Promise<NotIn 
   const { frames, sending } = page;
   const shut = (await goTo(chrome, page, account.at, o)) ?? page.unready();
   if (shut) return { none: shut };
-  return await signIn(chrome, { frames, origin, account, left, shows: account.shows, sending });
+  const how = { shows: account.shows, sending, trying: o.trying };
+  return await signIn(chrome, { frames, origin, account, left, ...how });
 }
 
-/** Only that: for the owner, who has just given the account (commands/staging.ts). */
-export async function trySignIn(chrome: Chrome, o: PageOptions): Promise<NotIn | null> {
-  return await enter(chrome, await openPage(chrome, o), o);
+/** The page as it is photographed: no script writes into it any more, and it is blanked. */
+async function still(
+  chrome: Chrome,
+  { frames }: Page,
+  { account }: PageOptions,
+): Promise<string | null> {
+  for (const session of [frames.page, ...frames.apart.values()]) {
+    await chrome.send("Emulation.setScriptExecutionDisabled", { value: true }, session);
+  }
+  return await empty(chrome, frames, account?.name ?? "");
+}
+
+/**
+ * Only that: for the owner, who has just given the account (commands/staging-sign-in.ts).
+ * Where it led to, and after how long that page had come to rest, still with the owner's text.
+ */
+export async function trySignIn(
+  chrome: Chrome,
+  o: PageOptions,
+): Promise<{ url: string; took: number } | NotIn> {
+  const page = await openPage(chrome, o);
+  const from = Date.now();
+  const out = await enter(chrome, page, o);
+  if (out) return out;
+  await settle(chrome, page, o.left);
+  const closed = await still(chrome, page, o);
+  if (closed) return { none: closed };
+  const { frameTree } = await chrome.send("Page.getFrameTree", {}, page.frames.page);
+  const frame = isRecord(frameTree) && isRecord(frameTree.frame) ? frameTree.frame : {};
+  const url = word(frame.url);
+  if (URL.parse(url)?.origin !== o.origin) return { none: "signing in led to another address" };
+  const now = await read(chrome, page.frames);
+  if ("none" in now) return now;
+  return hasText(now.lines, o.account?.shows ?? "")
+    ? { url, took: Date.now() - from }
+    : { none: "the page it led to doesn't keep the text that a signed-in page shows" };
+}
+
+/**
+ * Opens the same page in a Chrome that never signed in, and waits as long
+ * there: why its owner's text is no sign of anybody being in, or null. A text
+ * at the foot of every page is on both, also where it comes late.
+ */
+export async function shownToAll(
+  chrome: Chrome,
+  o: PageOptions,
+  shows: string,
+  least: number,
+): Promise<string | null> {
+  const page = await openPage(chrome, o);
+  const not = await goTo(chrome, page, o.path, o);
+  // Refused with nothing to show for it, it has an answer all the same.
+  if (not && page.status() === null) return `${CANT_TELL}without the account, ${not}`;
+  await settle(chrome, page, o.left, least);
+  if (o.left() <= 0) return LATE;
+  const unready = page.unready() ?? (page.crashed() ? "the page crashed" : null);
+  if (unready) return `${CANT_TELL}${unready}`;
+  const now = await read(chrome, page.frames);
+  if ("none" in now) return `${CANT_TELL}without the account, ${now.none}`;
+  return hasText(now.lines, shows)
+    ? `${CANT_TELL}the page shows its owner's text to everybody, so they have to name another one (--shows)`
+    : null;
 }
 
 export async function photograph(chrome: Chrome, o: PageOptions): Promise<Shot> {
@@ -131,22 +212,20 @@ export async function photograph(chrome: Chrome, o: PageOptions): Promise<Shot> 
   const { account, origin, left } = o;
   const out = await enter(chrome, page, o);
   if (out) return { ...out, none: `${NOT_IN}${out.none}` };
+  const from = Date.now();
   const not = await goTo(chrome, page, o.path, o);
   if (not) return { none: not };
   await settle(chrome, page, left);
   if (account && (await asksAgain(chrome, { frames, origin, account, left }))) {
     return { none: `${NOT_IN}the page asks for it again, or went on to another address` };
   }
-  // From here on no script of the page's writes anything into it.
-  for (const session of [frames.page, ...frames.apart.values()]) {
-    await chrome.send("Emulation.setScriptExecutionDisabled", { value: true }, session);
-  }
-  const closed = await empty(chrome, frames, account?.name ?? "");
+  const closed = await still(chrome, page, o);
   if (closed) return { none: closed };
   const before = await against(chrome, page, o);
   if (before) return { none: before };
   const shot = await shoot(chrome, frames.page, o);
   const after = await against(chrome, page, o);
   if (after) return { none: after };
-  return page.crashed() ? { none: "the page crashed" } : shot;
+  if (page.crashed()) return { none: "the page crashed" };
+  return "none" in shot ? shot : { ...shot, status: page.status(), took: Date.now() - from };
 }

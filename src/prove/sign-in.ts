@@ -55,11 +55,12 @@ export type SignInOptions = {
 type How = {
   /** What a page shows once somebody is signed in, and none before. */
   shows: string;
-  /** Whether the page may send a POST to its own address now: only while it signs in. */
-  sending: (now: boolean) => void;
+  /** Until when the page may send a POST to its own address: only while it signs in. */
+  sending: (until: number) => void;
+  /** Told before the account is sent, and once it got in: whatever ends it in between was a try that failed. */
+  trying?: ((now: boolean) => void) | undefined;
 };
-/** Why it isn't in; `refused` once the account was sent, so that nobody sends it over and over. */
-export type NotIn = { none: string; refused?: true };
+export type NotIn = { none: string };
 
 async function step(
   chrome: Chrome,
@@ -105,17 +106,25 @@ async function until(
 }
 
 const plainly = (one: string): string => one.replace(/\s+/g, " ").trim().toLowerCase();
-/** Whether one of its lines has the text, in whatever case it is drawn; null while it can't be read. */
+/** Whether one of a page's lines has the owner's text, in whatever case it is drawn. */
+export const hasText = (lines: readonly string[], shows: string): boolean =>
+  lines.some((line) => plainly(line).includes(plainly(shows)));
+
+/** The same of the page as it is now; null while it can't be read. */
 async function showing(chrome: Chrome, o: SignInOptions, shows: string): Promise<boolean | null> {
   // Between two pages there is nothing to read.
   const now = await read(chrome, o.frames).catch(() => null);
   if (!now || "none" in now) return null;
-  return now.lines.some((line) => plainly(line).includes(plainly(shows)));
+  return hasText(now.lines, shows);
 }
 
-/** Waits for a page of the address that shows it and has no sign-in form; why there is none, or null. */
-async function isIn(chrome: Chrome, o: SignInOptions, shows: string): Promise<string | null> {
-  const end = Date.now() + Math.min(DONE_MS, o.left());
+/** Waits until `end` for a page of the address that shows it and has no sign-in form; why there is none, or null. */
+async function isIn(
+  chrome: Chrome,
+  o: SignInOptions,
+  shows: string,
+  end: number,
+): Promise<string | null> {
   let form = "gone";
   for (; Date.now() < end; await Bun.sleep(LOOK_MS)) {
     form = await step(chrome, o, "find");
@@ -150,16 +159,25 @@ export async function signIn(chrome: Chrome, o: SignInOptions & How): Promise<No
     }
   }
   const enter = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" };
+  try {
+    o.trying?.(true);
+  } catch {
+    return { none: "Wake can't write down that it tries its account" };
+  }
   let not: string | null;
-  o.sending(true);
+  // Set before it is sent: a page that holds up the key it is sent with gets no more time for it.
+  const end = Date.now() + Math.min(DONE_MS, o.left());
+  o.sending(end);
   try {
     await chrome.send("Input.dispatchKeyEvent", { type: "keyDown", ...enter }, o.frames.page);
     await chrome.send("Input.dispatchKeyEvent", { type: "keyUp", ...enter }, o.frames.page);
-    not = await isIn(chrome, o, o.shows);
+    not = await isIn(chrome, o, o.shows, end);
   } finally {
-    o.sending(false);
+    o.sending(0);
   }
-  return not === null ? null : { none: not, refused: true };
+  if (not !== null) return { none: not };
+  o.trying?.(false);
+  return null;
 }
 
 /** Whether the page asks for a sign-in after all. */

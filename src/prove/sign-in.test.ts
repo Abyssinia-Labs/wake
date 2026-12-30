@@ -35,8 +35,7 @@ describe.skipIf(program === null)("signing in on staging", () => {
     const made = await look("/after", accountsWith(account), over);
     expect(made).toMatchObject({
       seen: {
-        detail:
-          "1280 by 800, signed in as a test account; requests refused, not being GET or HEAD: 3",
+        detail: "1280 by 800, signed in as a test account; answered 200; requests refused: 3",
       },
     });
     const posts = staging.seen.filter((one) => one.method !== "GET").map((one) => one.path);

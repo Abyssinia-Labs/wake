@@ -2,8 +2,8 @@
 // (`wakectl staging sign-in`), one for each app, repository and address: two
 // that share a staging never share an account. Kept where the place keys are
 // (secrets.ts) and never written anywhere else: not to the config, the log or
-// a proof. One that was refused isn't tried again for an hour, so that checks
-// don't lock it, unless its owner gives it anew.
+// a proof. One that was sent and didn't get in isn't tried again for an hour, so
+// that checks don't lock it, unless its owner gives it anew.
 import { join } from "node:path";
 import { changeCounts, readCounts } from "../counts";
 import { type KeyStore, keychain } from "../secrets";
@@ -59,7 +59,7 @@ export function noteRefused(home: string, whose: Whose, now = Date.now()): void 
   }));
 }
 
-/** Its owner gave it anew, and saw it work. */
+/** It got in after all, or its owner gave it anew and saw it work. */
 export function forgetRefused(home: string, whose: Whose): void {
   changeCounts(refusals(home), (all) => {
     const { [accountKey(whose)]: refused, ...others } = all;
@@ -71,12 +71,15 @@ export function forgetRefused(home: string, whose: Whose): void {
 export type Accounts = {
   get: (origin: string) => Promise<Account | null>;
   refused: (origin: string) => boolean;
+  /** Written before it is sent, and taken back once it got in: a try cut short was one too. */
   refuse: (origin: string) => void;
+  forgive: (origin: string) => void;
 };
 export function accountsFor(home: string, whose: Omit<Whose, "origin">): Accounts {
   return {
     get: async (origin) => await accountOf({ ...whose, origin }),
     refused: (origin) => wasRefused(home, { ...whose, origin }),
     refuse: (origin) => noteRefused(home, { ...whose, origin }),
+    forgive: (origin) => forgetRefused(home, { ...whose, origin }),
   };
 }

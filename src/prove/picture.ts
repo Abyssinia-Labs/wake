@@ -7,11 +7,13 @@ import { messageOf } from "../log";
 import { soon } from "../proc-end";
 import type { AccessToken } from "./access";
 import type { Account, Accounts } from "./accounts";
-import { type Chrome, ChromeError, findChrome, startChrome } from "./chrome";
-import { photograph, trySignIn } from "./page";
+import { ChromeError, findChrome } from "./chrome";
+import { inChrome } from "./in-chrome";
+import { photograph, shownToAll, trySignIn } from "./page";
+import { detailOf } from "./picture-detail";
 import { type SignIn, type StagingSetting, targetOf } from "./staging";
 import { type Dial, openWay } from "./staging-proxy";
-import { HIGH, type PageOptions, WIDE } from "./tab";
+import type { PageOptions } from "./tab";
 import { type At, found, inTime, stillRuns, unlisted, type WhereOptions } from "./which-staging";
 
 export type PictureSide = { commit: string; jpeg: Uint8Array };
@@ -25,8 +27,11 @@ export type PictureOptions = WhereOptions & {
   chrome?: { program?: string | null; flags: readonly string[] };
 };
 
-const CLOSE_MS = 10_000;
-const TRY_MS = 60_000;
+const TRY_MS = 2 * 60_000;
+/** A page that shows more only after a while shows it to nobody signed in as well, by then. */
+const LONGER_MS = 1_000;
+/** What the picture without the fix leaves of the time, for the other to be sent in. */
+const SPARE_MS = 60_000;
 const LATE = { none: "there was no time left for it" };
 /** Named in the log, for the owner to list; a page can ask for any number. */
 const MOST_HOSTS = 8;
@@ -60,25 +65,28 @@ async function accountAt(
     return { none: "couldn't sign in: Wake can't tell whether its account was refused before" };
   }
   return {
-    none: "couldn't sign in: its account was refused less than an hour ago, so Wake doesn't try it yet",
+    none: "couldn't sign in: a try with its account failed within the last hour, so Wake waits before the next one",
   };
 }
 
-function noteRefusal(o: PictureOptions, origin: string): void {
+/** Before the account is sent, and once it got in: in between, whatever ends it, it didn't. */
+function noteTry(o: PictureOptions, origin: string, now: boolean): void {
   try {
-    o.accounts?.refuse(origin);
+    if (now) o.accounts?.refuse(origin);
+    else o.accounts?.forgive(origin);
   } catch (error) {
-    o.say(`that its account was refused couldn't be kept: ${messageOf(error)}`);
+    o.say(`${origin}: how its account fared can't be written down: ${messageOf(error)}`);
+    if (now) throw error;
   }
 }
 
+type Look = { at: At; commit: string; program: string; older: boolean; unsent: () => void };
+type Seen = PictureSide & { status: number | null };
+
 async function pictureOf(
   o: PictureOptions,
-  at: At,
-  commit: string,
-  program: string,
-  unsent: () => void,
-): Promise<PictureSide | { none: string }> {
+  { at, commit, program, older, unsent }: Look,
+): Promise<Seen | { none: string }> {
   if (!inTime(o)) return LATE;
   const { origin, also = [] } = at.setting;
   const account = o.signedIn ? await accountAt(at, o) : undefined;
@@ -88,56 +96,80 @@ async function pictureOf(
     browser: true,
   });
   const asked = new Set<string>();
-  let chrome: Chrome | undefined;
+  const { left, signal } = o;
+  const say = (line: string): void => o.say(`${origin}: ${line}`);
+  const its = { program, proxy: way.proxy, signal, flags: o.chrome?.flags, left, say };
+  const page = {
+    ...{ origin, path: o.path, proxy: way.proxy, may: at.ask.may, left, note: say },
+    ...(at.ask.access ? { access: at.ask.access } : {}),
+  };
   try {
-    chrome = await startChrome(program, {
-      proxy: way.proxy,
-      ...(o.signal ? { signal: o.signal } : {}),
-      ...(o.chrome ? { flags: o.chrome.flags } : {}),
-    });
-    const shot = await soon(
-      photograph(chrome, {
-        origin,
-        path: o.path,
-        proxy: way.proxy,
-        may: at.ask.may,
-        left: o.left,
-        asked: (url) => asked.add(targetOf(url)),
-        unsent,
-        note: (line) => o.say(`${origin}: ${line}`),
-        ...(at.ask.access ? { access: at.ask.access } : {}),
-        ...(account ? { account } : {}),
-      }),
-      o.left(),
+    const shot = await inChrome(
+      its,
       LATE,
-      o.signal,
+      async (chrome) =>
+        await photograph(chrome, {
+          ...page,
+          ...{ older, unsent, asked: (url) => asked.add(targetOf(url)) },
+          ...(account ? { account, trying: (now) => noteTry(o, origin, now) } : {}),
+        }),
     );
-    if ("none" in shot) {
-      if ("refused" in shot) noteRefusal(o, origin);
-      return { none: shot.none };
+    if ("none" in shot) return shot;
+    if (account) {
+      // Another Chrome, so that nothing of the sign-in is left in it, and a moment longer than the picture took.
+      const not = await inChrome(
+        its,
+        LATE.none,
+        async (chrome) => await shownToAll(chrome, page, account.shows, shot.took + LONGER_MS),
+      );
+      if (not) return { none: not };
     }
     if (!(await stillRuns(o, at, commit))) {
       return { none: "it no longer says that it runs that version" };
     }
-    return { commit, jpeg: shot.jpeg };
+    return { commit, jpeg: shot.jpeg, status: shot.status };
   } catch (error) {
     // Others' words can hold the page's, and one side's trouble is none of the other's.
     return { none: error instanceof ChromeError ? error.message : "Chrome couldn't open it" };
   } finally {
-    // Each goes, whatever became of the one before it.
     way.close();
-    if (chrome) {
-      await soon(chrome.close(), CLOSE_MS, undefined).catch((error: unknown) =>
-        o.say(`Chrome's folder is left behind: ${messageOf(error)}`),
-      );
-    }
     sayRefused(o, at, asked, way.refused);
   }
 }
 
-export async function lookAtPage(
+/** Why Wake can't look at the page on an address that its owner listed, or null. */
+function blind({ pictures, signIn }: StagingSetting, signedIn: boolean): string | null {
+  if (!pictures) return "couldn't look: its owner lets Wake take no pictures there";
+  return signedIn && !signIn
+    ? "couldn't look: the page needs a sign-in, and Wake has no account for that address"
+    : null;
+}
+
+/** The page without the fix, beside the one with it: whatever becomes of it, that one stands. */
+async function olderOf(
   o: PictureOptions,
+  { at, ...look }: Omit<Look, "at" | "commit" | "older"> & { at: At },
+): Promise<Seen | null> {
+  // It never takes the time in which the other is sent.
+  const spare = Math.min(SPARE_MS, o.left() / 3);
+  const its = { ...o, left: () => o.left() - spare };
+  const none = blind(at.setting, o.signedIn);
+  const old = none
+    ? { none }
+    : await pictureOf(its, { ...look, at, commit: o.base, older: true }).catch(
+        (error: unknown) => ({ none: messageOf(error) }),
+      );
+  if (!("none" in old)) return old;
+  o.say(`${at.setting.origin}: ${old.none}`);
+  return null;
+}
+
+/** Every listed address is asked which version it runs, and only then whether Wake may look there. */
+export async function lookAtPage(
+  given: PictureOptions,
 ): Promise<{ seen: Pictures } | { none: string; notYet?: true }> {
+  const { signedIn } = given;
+  const o = { ...given, fits: (one: StagingSetting) => blind(one, signedIn) === null };
   const not = unlisted(o);
   if (not) return { none: not };
   const way = await openWay(new Set(o.settings.map((one) => targetOf(one.origin))), o.dial);
@@ -149,36 +181,40 @@ export async function lookAtPage(
         ? { none: "staging doesn't say clearly whether it runs the fix" }
         : { none: "no staging listed here runs the fix yet", notYet: true };
     }
+    const { origin } = at.fix.setting;
+    const none = blind(at.fix.setting, signedIn);
+    if (none) return { none: `${origin}: ${none}` };
     // Asked for last: without the fix there, it is no matter that there is none.
     const program = o.chrome?.program === undefined ? await findChrome() : o.chrome.program;
     if (program === null) return { none: "there is no Chrome on this machine to open it with" };
     let unsent = 0;
-    const count = (): void => {
-      unsent += 1;
-    };
-    const after = await pictureOf(o, at.fix, o.commit, program, count);
-    if ("none" in after) return { none: `${at.fix.setting.origin}: ${after.none}` };
-    const old = at.old ? await pictureOf(o, at.old, o.base, program, count) : null;
-    if (old && "none" in old) o.say(`${at.old?.setting.origin}: ${old.none}`);
-    if (!inTime(o)) return LATE;
-    const before = old && "jpeg" in old ? old : null;
-    const detail = [`${WIDE} by ${HIGH}, signed in as ${o.signedIn ? "a test account" : "nobody"}`];
-    if (before && Buffer.from(before.jpeg).equals(after.jpeg))
-      detail.push("both pictures are identical");
-    if (unsent > 0) detail.push(`requests refused, not being GET or HEAD: ${unsent}`);
-    return {
-      seen: {
-        detail: detail.join("; "),
-        ...(before ? { before } : {}),
-        after,
+    const look = {
+      program,
+      unsent: (): void => {
+        unsent += 1;
       },
+    };
+    const after = await pictureOf(o, { ...look, at: at.fix, commit: o.commit, older: false });
+    if ("none" in after) return { none: `${origin}: ${after.none}` };
+    const before = at.old ? await olderOf(o, { ...look, at: at.old }) : null;
+    // Whoever stopped it stopped both. Anything else ends the older one alone.
+    if (o.signal?.aborted) return LATE;
+    const same = before !== null && Buffer.from(before.jpeg).equals(after.jpeg);
+    const detail = detailOf({
+      ...{ signedIn, unsent, status: after.status },
+      ...(before ? { before: { status: before.status, same } } : {}),
+      alone: at.old !== undefined && before === null,
+    });
+    const side = ({ commit, jpeg }: Seen): PictureSide => ({ commit, jpeg });
+    return {
+      seen: { detail, ...(before ? { before: side(before) } : {}), after: side(after) },
     };
   } finally {
     way.close();
   }
 }
 
-/** Whether the account its owner has just given opens this address; why not, or null. */
+/** Whether the account its owner has just given opens this address, and their text tells that it does; why not, or null. */
 export async function signInNow(
   { origin, also = [] }: StagingSetting,
   account: Account & SignIn,
@@ -189,39 +225,38 @@ export async function signInNow(
   if (program === null) return "there is no Chrome on this machine to try it with";
   const hosts = new Set([origin, ...also].map(targetOf));
   const way = await openWay(hosts, how.dial, { browser: true });
-  let chrome: Chrome | undefined;
   const until = Date.now() + TRY_MS;
   const left = (): number => until - Date.now();
   const asked = new Set<string>();
+  const its = { program, proxy: way.proxy, flags: how.chrome?.flags, left };
+  const page = {
+    ...{ origin, path: "/", proxy: way.proxy, may: async () => left() > 0, left },
+    ...(access ? { access } : {}),
+  };
+  const late = { none: "there was no answer in time" };
   try {
-    chrome = await startChrome(program, {
-      proxy: way.proxy,
-      ...(how.chrome ? { flags: how.chrome.flags } : {}),
-    });
-    const not = await soon(
-      trySignIn(chrome, {
-        origin,
-        path: "/",
-        proxy: way.proxy,
-        may: async () => left() > 0,
-        left,
-        asked: (url) => asked.add(targetOf(url)),
-        account,
-        ...(access ? { access } : {}),
-      }),
-      left(),
-      { none: "there was no answer in time" },
+    const at = await inChrome(
+      its,
+      late,
+      async (chrome) =>
+        await trySignIn(chrome, { ...page, account, asked: (url) => asked.add(targetOf(url)) }),
     );
-    if (not === null) return null;
-    const more = refusedOf(asked, way.refused);
-    return more.length > 0
-      ? `${not.none}. It asked for ${more.join(", ")}, not listed (--also)`
-      : not.none;
+    if ("none" in at) {
+      const more = refusedOf(asked, way.refused);
+      return more.length > 0
+        ? `${at.none}. It asked for ${more.join(", ")}, not listed (--also)`
+        : at.none;
+    }
+    const { url, took } = at;
+    return await inChrome(
+      its,
+      late.none,
+      async (chrome) =>
+        await shownToAll(chrome, { ...page, path: url }, account.shows, took + LONGER_MS),
+    );
   } catch (error) {
     return error instanceof ChromeError ? error.message : "Chrome couldn't open it";
   } finally {
     way.close();
-    // It has its answer by now, whatever becomes of the folder.
-    if (chrome) await soon(chrome.close(), CLOSE_MS, undefined).catch(() => undefined);
   }
 }

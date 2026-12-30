@@ -105,8 +105,8 @@ const writes = (): string[] =>
   staging.seen
     .filter((one) => !/^(?:GET|HEAD)$/.test(one.method))
     .map((one) => `${one.method} ${one.path}`);
-const SEEN = "1280 by 800, signed in as a test account";
-const refused = (n: number): string => `${SEEN}; requests refused, not being GET or HEAD: ${n}`;
+const SEEN = "1280 by 800, signed in as a test account; answered 200";
+const refused = (n: number): string => `${SEEN}; requests refused: ${n}`;
 const OUT = "https://staging.example: couldn't sign in: ";
 
 describe.skipIf(program === null)("somebody signed in", () => {

@@ -21,6 +21,8 @@ export type WhereOptions = {
   /** One end for all of it: whoever stopped it, or its time. */
   signal?: AbortSignal;
   say: (line: string) => void;
+  /** Which of several that run the same it had best be, where that matters. */
+  fits?: (setting: StagingSetting) => boolean;
   access?: (origin: string) => Promise<AccessToken | null>;
   dial?: Dial;
   ca?: string;
@@ -65,7 +67,7 @@ export async function stillRuns(o: WhereOptions, at: At, commit: string): Promis
 
 /**
  * Which address runs the fix, and which still runs what broke: the first of
- * each. `unsure` when one that could have the fix doesn't say what it runs:
+ * each that fits, or else the first. Every one is asked. `unsure` when one that could have the fix doesn't say what it runs:
  * without a `fix`, only a clear word from all of them means that none has it yet.
  */
 export async function found(
@@ -78,6 +80,8 @@ export async function found(
   unsure: boolean;
 }> {
   const at: { fix?: At; old?: At; unsure: boolean } = { unsure: false };
+  const better = (had: At | undefined, now: At): At =>
+    had && (o.fits?.(had.setting) !== false || o.fits(now.setting) === false) ? had : now;
   const named = o.named === undefined ? undefined : URL.parse(o.named)?.origin;
   for (const setting of o.settings) {
     const { origin } = setting;
@@ -112,9 +116,9 @@ export async function found(
       o.say(`${origin} runs neither version, or doesn't say which: ${said.commit}`);
       // Another commit is a clear word, the beginning of both isn't.
       at.unsure ||= asked && o.commit.startsWith(said.commit);
-    } else if (runs === o.base) at.old ??= { setting, ask: how };
+    } else if (runs === o.base) at.old = better(at.old, { setting, ask: how });
     // The app said where the fix is: another place that has it too isn't what it asked about.
-    else if (asked) at.fix ??= { setting, ask: how };
+    else if (asked) at.fix = better(at.fix, { setting, ask: how });
   }
   return at;
 }

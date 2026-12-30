@@ -62,6 +62,8 @@ export type StatusJson = {
   proofs: Record<string, ProofSetting[]>;
   /** Where Wake looks at a fix on staging itself (`wakectl staging`); no token is in it. */
   staging: Record<string, StagingSetting[]>;
+  /** Where Wake merges a fix once it is live (`wakectl merges`). */
+  merges: Record<string, string[]>;
   runs: RunJson[];
   settings: {
     run: RunMode;
@@ -139,6 +141,7 @@ export function statusJson(input: {
     incidents: config.incidents,
     proofs: config.proofs,
     staging: config.staging,
+    merges: config.merges,
     runs,
     settings: {
       run: config.run,

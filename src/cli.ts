@@ -12,6 +12,7 @@ import { hook } from "./commands/hook";
 import { incidents } from "./commands/incidents";
 import { JSON_COMMANDS, printJson, takesJson } from "./commands/json";
 import { limits } from "./commands/limits";
+import { merges } from "./commands/merges";
 import { model } from "./commands/model";
 import { open } from "./commands/open";
 import { forget, pair } from "./commands/pair";
@@ -138,6 +139,8 @@ async function main(argv: string[]): Promise<void> {
       return incidents(rest[0], rest[1], values.app);
     case "proofs":
       return proofs(rest[0], rest[1], values);
+    case "merges":
+      return merges(rest[0], rest[1], values.app);
     case "staging":
       return staging(rest[0], rest[1], { ...values, commitAt: values["commit-at"] });
     case "roots":

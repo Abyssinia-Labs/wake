@@ -242,6 +242,34 @@ test("the live fixes are a GET with the same key, and what became of one a POST"
   });
 });
 
+// The third PR 88 review: a cache answered with the list from before the fix was withdrawn.
+test("the list right before a merge is never a cache's", async () => {
+  const cache = new Map<string, string>();
+  let listed = JSON.stringify([{ id: "f1" }]);
+  let age: string | null = null;
+  const asked: (RequestInit | undefined)[] = [];
+  const { deps } = server(() => stream(`event: pending\ndata: []\n\n`));
+  const run = listen({
+    ...deps,
+    fetch: (async (input: string, init?: RequestInit) => {
+      if (!input.includes("/merges")) return await deps.fetch(input, init);
+      asked.push(init);
+      const body = cache.get(input) ?? listed;
+      cache.set(input, body);
+      return new Response(body, { headers: age === null ? {} : { age } });
+    }) as typeof fetch,
+  });
+  await run.done;
+  expect(await run.merges()?.list()).toEqual([{ id: "f1" }]);
+  listed = "[]";
+  expect(await run.merges()?.list()).toEqual([]);
+  expect(asked[1]).toMatchObject({ cache: "no-store", headers: { "cache-control": "no-cache" } });
+  age = "0";
+  expect(await run.merges()?.list()).toEqual([]);
+  for (age of ["5", "1, 2"]) await expect(run.merges()?.list()).rejects.toThrow("cache");
+  await run.close();
+});
+
 test("a proof on its way ends with the signal it was sent with", async () => {
   const stop = new AbortController();
   let heard: AbortSignal | null | undefined;

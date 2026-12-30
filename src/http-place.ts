@@ -69,7 +69,10 @@ export function connectHttpPlace(
     const late = AbortSignal.timeout(30_000);
     const res = await deps.fetch(`${base}/${path}`, {
       ...(body === undefined
-        ? { headers: { ...auth, accept: "application/json" } }
+        ? {
+            headers: { ...auth, accept: "application/json", "cache-control": "no-cache" },
+            cache: "no-store",
+          }
         : {
             method: "POST",
             headers: { ...auth, "content-type": "application/json" },

@@ -116,8 +116,12 @@ export function httpMerges({ call, sleep, closed }: HttpCalls): MergeCalls {
       return () => mine.abort();
     },
     list: async () => {
-      const res = await call("merges", undefined, AbortSignal.timeout(CALL_MS));
+      // An address nobody has asked before: a cache on the way can't have its answer.
+      const path = `merges?fresh=${crypto.randomUUID()}`;
+      const res = await call(path, undefined, AbortSignal.timeout(CALL_MS));
       if (!res.ok) throw new Error(`the app answered ${res.status}`);
+      if (Number(res.headers.get("age") ?? 0) !== 0)
+        throw new Error("a cache answered for the app");
       return await res.json();
     },
     tell: async (fix, outcome) => {

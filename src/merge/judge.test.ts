@@ -36,7 +36,7 @@ describe("only a fix's branch of that repository into its default branch", () =>
     expect(why({ from: null })).toBe("branch");
     expect(why({ repo: "acme/gadgets" })).toBe("branch");
   });
-  test("nor is one that is merged already ever reported as this fix's", () => {
+  test("nor is one that was merged into another branch ever reported as done", () => {
     expect(why({ state: "MERGED", commit: MADE, base: "release-2" })).toBe("branch");
   });
 });
@@ -50,6 +50,10 @@ test("merged by a person or another machine at that commit is done", () => {
   expect(judge(fix, { ...open, state: "MERGED", commit: MADE })).toEqual({
     outcome: { merged: true, commit: MADE },
   });
+  // Whatever has changed around it since.
+  for (const over of [{ defaultBranch: "trunk" }, { from: null }, { mayWrite: false }]) {
+    expect([over, why({ state: "MERGED", commit: MADE, ...over })]).toEqual([over, "merged"]);
+  }
   expect(why({ state: "MERGED" })).toBe("wait github");
   expect(why({ state: "CLOSED" })).toBe("closed");
 });

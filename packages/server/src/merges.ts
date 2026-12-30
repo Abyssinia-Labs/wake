@@ -31,8 +31,8 @@ export type MergeHooks = {
    * The fixes of `who.owner` alone that are live and that nothing has
    * settled yet (`settles`), oldest first. List one only once the owner
    * approved exactly `head` and it is live and well: Wake merges what is here.
-   * It looks again for as long as you list one, so end that some day. A
-   * corrected `branch` or `base` needs a new `id`.
+   * It looks again for as long as you list one, so end that some day. When
+   * anything in an entry changes, give it a new `id`.
    */
   list: (who: MergeHolder) => LiveFix[] | Promise<LiveFix[]>;
   /**

@@ -156,6 +156,52 @@ describe("the list is asked for anew right before the merge", () => {
   });
 });
 
+// The third PR 88 review: a conflict was reported after the consent was gone.
+describe("the consent taken back, or Wake paused, during a look", () => {
+  const away = {
+    consent: (one: ReturnType<typeof machine>) => {
+      one.state.config = allowing({ merges: {} });
+    },
+    pause: (one: ReturnType<typeof machine>) => {
+      one.state.paused = true;
+    },
+  };
+  for (const [what, take] of Object.entries(away)) {
+    test(`${what}: the app hears nothing of what was found`, async () => {
+      for (const start of [{ status: "DIRTY" }, { state: "MERGED", commit: MADE }] as const) {
+        const hub = fakeGitHub(start);
+        const app = fakeApp();
+        const one = machine(hub.github);
+        hub.hooks.look = () => take(one);
+        await one.tick({ [DOMAIN]: app.place });
+        expect([hub.calls, app.told]).toEqual([["look"], []]);
+      }
+    });
+
+    test(`${what}: but of a merge Wake has just made it does, its answer lost or not`, async () => {
+      for (const lost of [false, true]) {
+        const hub = fakeGitHub();
+        const app = fakeApp();
+        const one = machine(hub.github);
+        hub.hooks.before = () => take(one);
+        if (lost) hub.hooks.answer = () => ({ refused: "unsure", says: "timeout" });
+        await one.tick({ [DOMAIN]: app.place });
+        expect(app.told).toEqual(yes as never);
+      }
+    });
+  }
+});
+
+test("one the app took back is looked at less and less often while the subscription is behind", async () => {
+  const hub = fakeGitHub();
+  const app = fakeApp();
+  app.hooks.list = () => [];
+  const one = machine(hub.github);
+  for (let i = 0; i < 60; i += 1) await one.tick({ [DOMAIN]: app.place }, MINUTE);
+  // After 0, 1, 3, 7, 15 and 31 minutes.
+  expect([hub.calls.length, app.app.asked, hub.made.length]).toEqual([6, 6, 0]);
+});
+
 test("a call that hangs holds up no other fix, in the same repository either", async () => {
   for (const hanging of ["list", "tell"] as const) {
     const other = { ...fix, id: "row2" };

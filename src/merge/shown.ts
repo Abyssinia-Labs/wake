@@ -46,23 +46,29 @@ export async function readShown(file: string): Promise<Shown[]> {
   }
 }
 
-/** Puts it in place of what was shown of that pull request; the same again changes nothing. */
+/**
+ * Puts it in place of what was shown of that pull request. The same again
+ * changes nothing, and neither does anything after "merged": that stays true,
+ * also when this machine can't see the pull request any more.
+ */
 export async function show(file: string, one: Shown): Promise<void> {
   await oneAtATime(file, async () => {
     const all = await readShown(file);
     const its = (other: Shown): boolean =>
       other.domain === one.domain && other.repo === one.repo && other.pull === one.pull;
-    if (all.some((other) => its(other) && wordsOf(other) === wordsOf(one))) return;
+    const before = all.find(its);
+    if (before && (isMerged(before) || wordsOf(before) === wordsOf(one))) return;
     await writeJson(file, [...all.filter((other) => !its(other)), one].slice(-KEEP));
   });
 }
 
-const WHY: Record<NotMerged, string> = {
+const isMerged = (found: Found): boolean => "outcome" in found && found.outcome.merged;
+
+const WHY: Record<Exclude<NotMerged, "rights">, string> = {
   head: "it isn't at the commit that went live any more",
   conflict: "it no longer applies to the default branch without a conflict",
   checks: "GitHub's checks, reviews or rules hold it",
   closed: "it was closed without being merged",
-  rights: "your GitHub sign-in on this machine can't see it or can't merge it (gh auth status)",
   branch: "it isn't from an incident's fix branch of that repository into its default branch",
 };
 
@@ -70,7 +76,10 @@ const WHY: Record<NotMerged, string> = {
 export function wordsOf(found: Found): string {
   if ("later" in found) return found.later;
   const { outcome } = found;
-  return outcome.merged
-    ? `merged as ${outcome.commit.slice(0, 7)}`
-    : `not merged: ${WHY[outcome.why]}`;
+  if (outcome.merged) return `merged as ${outcome.commit.slice(0, 7)}`;
+  // Not "not merged": who can't see it can't tell.
+  if (outcome.why === "rights") {
+    return "can't be seen or can't be merged with your GitHub sign-in on this machine (gh auth status)";
+  }
+  return `not merged: ${WHY[outcome.why]}`;
 }

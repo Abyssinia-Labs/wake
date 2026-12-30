@@ -99,7 +99,10 @@ describe("what wakectl shows", () => {
   test("every reason has its words", () => {
     for (const why of NOT_MERGED) {
       const one: Shown = { ...last, pull: 12, outcome: { merged: false, why } };
-      expect(mergesLines(running, [one], now)[3]).toMatch(/not merged: [a-zGi][^·]{20,}/);
+      const words = mergesLines(running, [one], now)[3];
+      // Who can't see it can't say that it wasn't merged.
+      if (why === "rights") expect(words).not.toContain("not merged");
+      expect(words).toMatch(/(not merged: |#12 can't be seen )[a-zGi][^·]{20,}/);
     }
   });
 

@@ -153,6 +153,15 @@ for (const kind of STORES) {
       expect((await call(key, "merged", { ...about, outcome: done }))[0]).toBe(400);
     });
 
+    test("asked with a query of Wake's own, it answers the same, for no cache to keep", async () => {
+      const { wake, key } = await ready();
+      const req = new Request("https://acme.dev/wake/v1/merges?fresh=1", {
+        headers: { authorization: `Bearer ${key}` },
+      });
+      const res = await wakeHandler(wake)(req);
+      expect([res?.headers.get("cache-control"), await res?.json()]).toEqual(["no-store", [fix]]);
+    });
+
     test("at most 20 of them, whatever the app lists", async () => {
       const { key, call, fixes } = await ready();
       for (let i = 0; i < 30; i += 1) fixes.push({ ...fix, id: `more${i}` });

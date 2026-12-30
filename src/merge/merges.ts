@@ -49,8 +49,11 @@ type Tried = {
   /** Since when GitHub or its checks have kept it undecided. */
   since: number | null;
 };
-/** `waits`: nothing went wrong, so the next look is in a minute, however often it was. */
-type Step = Found & { waits?: true };
+/**
+ * `waits`: nothing went wrong, so the next look is in a minute, however often
+ * it was. `ours`: Wake has just merged it, as far as anybody can tell.
+ */
+type Step = Found & { waits?: true; ours?: true };
 
 /** A fix by all that the app listed of it: another pull request under the same id is another fix. */
 const fixKey = (domain: string, f: LiveFix): string =>
@@ -165,14 +168,17 @@ export class Merges {
     // one. The app is told outside that turn, however long it takes to answer.
     const step = await this.inTurn(fix.repo, () => this.settle(one, fix, key));
     if (!step) return true;
+    if (step === "withdrawn") return false;
     const { domain } = one;
     const { repo, pull } = fix;
     this.once(key, `${domain}: ${nameOf(fix)} ${wordsOf(step)}`);
-    const { waits = false, ...found } = step;
+    const { waits = false, ours = false, ...found } = step;
     await this.o.show({ domain, repo, pull, at: this.now(), ...found }).catch((error) => {
       this.once("show", `Could not write down what became of a fix: ${messageOf(error)}`);
     });
-    if ("outcome" in found) await this.tell(one, fix, found.outcome, key);
+    // The app needs to know of a merge Wake made. Anything else is said only while its owner lets it.
+    const may = ours || ((await this.allowed(domain, fix)) && !this.o.isPaused());
+    if (may && "outcome" in found) await this.tell(one, fix, found.outcome, key);
     return waits;
   }
 
@@ -207,8 +213,16 @@ export class Merges {
     return mergesAllowed(await this.o.readConfig(), domain, fix.repo);
   }
 
-  /** What became of the fix, or why that isn't known yet; null when it isn't this machine's to merge now. */
-  private async settle(one: Watched, fix: LiveFix, key: string): Promise<Step | null> {
+  /**
+   * What became of the fix, or why that isn't known yet; null when it isn't
+   * this machine's to merge now, `withdrawn` when the app has taken it back
+   * and the list last heard doesn't show that yet.
+   */
+  private async settle(
+    one: Watched,
+    fix: LiveFix,
+    key: string,
+  ): Promise<Step | "withdrawn" | null> {
     const { domain } = one;
     if (!this.wanted(one, fix)) return null;
     if (!(await this.allowed(domain, fix))) {
@@ -228,13 +242,17 @@ export class Merges {
           later: `not merged yet, because ${domain} didn't answer whether it is still live`,
         };
       }
-      if (!has(listed, fix)) return null;
+      if (!has(listed, fix)) return "withdrawn";
       if (!(await this.allowed(domain, fix)) || !this.wanted(one, fix)) return null;
       const made = await this.o.github.merge(fix, judged.merge);
-      if ("commit" in made) return { outcome: { merged: true, commit: made.commit } };
+      if ("commit" in made) return { outcome: { merged: true, commit: made.commit }, ours: true };
       // Refused, or the answer got lost: only what GitHub has now says which.
       const now = judge(fix, await this.o.github.look(fix));
-      if (!("merge" in now)) return this.found(now, key);
+      if (!("merge" in now)) {
+        const step = this.found(now, key);
+        const ours = made.refused === "unsure" && "outcome" in step && step.outcome.merged;
+        return ours ? { ...step, ours } : step;
+      }
       if (made.refused === "rights") return { outcome: { merged: false, why: "rights" } };
       const tried = this.triedOf(key);
       const refused = tried.refused + (made.refused === "rules" ? 1 : 0);

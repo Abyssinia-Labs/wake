@@ -1,7 +1,7 @@
 // Whether a live fix may be merged, from what GitHub says about its pull
 // request and nothing the app says alone. Pure, so each refusal is tested
-// without GitHub. The order matters: whose the pull request is comes before
-// how it stands, so nothing about another one is ever reported as a merge.
+// without GitHub. The order matters: a merge that is made comes first, then
+// whose the pull request is, then how it stands.
 import { isFixBranch, type LiveFix, type MergeOutcome } from "../contract-merge";
 
 export type Method = "merge" | "squash" | "rebase";
@@ -49,6 +49,12 @@ const no = (why: Extract<MergeOutcome, { merged: false }>["why"]): Judged => ({
 /** `seen` is null when this machine's sign-in can't see the pull request. */
 export function judge(fix: LiveFix, seen: Pull | null): Judged {
   if (!seen) return no("rights");
+  // Merged at this head, by a person or another machine of its owner: done,
+  // whatever the default branch or the fix's own branch has become since.
+  const merged = seen.state === "MERGED" && seen.head === fix.head && seen.base === fix.base;
+  if (merged && seen.repo.toLowerCase() === fix.repo) {
+    return seen.commit ? { outcome: { merged: true, commit: seen.commit } } : { wait: "github" };
+  }
   const its =
     isFixBranch(fix.branch) &&
     seen.repo.toLowerCase() === fix.repo &&
@@ -58,11 +64,7 @@ export function judge(fix: LiveFix, seen: Pull | null): Judged {
     seen.base === seen.defaultBranch &&
     seen.branch !== seen.defaultBranch;
   if (!its) return no("branch");
-  if (seen.state === "MERGED") {
-    // By a person, or by another machine of its owner: done, if it is what went live.
-    if (seen.head !== fix.head) return no("head");
-    return seen.commit ? { outcome: { merged: true, commit: seen.commit } } : { wait: "github" };
-  }
+  if (seen.state === "MERGED") return no("head");
   if (seen.state === "CLOSED") return no("closed");
   if (seen.head !== fix.head) return no("head");
   if (seen.archived || !seen.mayWrite) return no("rights");

@@ -34,6 +34,11 @@ test("one line for each pull request, replaced by what is found next, and the la
   expect(await readShown(file)).toEqual([{ domain: DOMAIN, repo: REPO, pull: 12, at: 1, later }]);
   await show(file, merged);
   expect(await readShown(file)).toEqual([merged]);
+  // It stays merged, whatever this machine can or can't see of it later.
+  const rights = { ...merged, at: 9, outcome: { merged: false, why: "rights" } } as const;
+  await show(file, rights);
+  await show(file, { domain: DOMAIN, repo: REPO, pull: 12, at: 9, later });
+  expect(await readShown(file)).toEqual([merged]);
   await Promise.all(Array.from({ length: 60 }, (_, i) => show(file, { ...merged, pull: 100 + i })));
   expect(await readShown(file)).toHaveLength(50);
   const bad = [{ ...merged, outcome: { merged: true } }, { ...merged, repo: "x" }, 7];
@@ -50,7 +55,7 @@ test("missing, broken, unwritable or saying the opposite, the listener does the 
     [{}, JSON.stringify([opposite])],
     [{}, JSON.stringify([merged])],
     [conflict, null],
-    [conflict, JSON.stringify([merged])],
+    [conflict, JSON.stringify([{ ...merged, pull: 13 }])],
     [{}, "folder"],
   ] satisfies [object, string | null][]) {
     const file = before === "folder" ? home : join(home, `${Bun.randomUUIDv7()}.json`);

@@ -371,9 +371,9 @@ decide, and it SHOULD end some day: Wake looks again for as long as the fix is
 listed. An app that sees on GitHub what became of the pull request SHOULD
 settle the fix by that too.
 
-A fix is all that is listed of it: with another `pull`, `head`, `branch` or
-`base` it is another one. A corrected `branch` or `base` needs a new `id`,
-since a report doesn't name them. Wake merges only what is on the list as it
+A fix is all that is listed of it. When anything in an entry changes, the app
+MUST give it a new `id`: a report names only some of it, and one about the
+entry as it was could otherwise settle the new one. Wake merges only what is on the list as it
 is now: a list it can't get or can't read is an empty one.
 
 `wake:merged`, `{ key, id, pull, head, outcome }` →
@@ -525,7 +525,10 @@ stays on the machine.
 The first → `200` with `wake:toMerge`'s array. The second,
 `{ "id": "…", "pull": 12, "head": "…", "outcome": { … } }` → `200` with
 `wake:merged`'s answer, a `false` too. Wake asks for the list every minute and
-once more right before a merge, only where the machine's owner allowed one. An app that does not serve them answers `404`; Wake
+once more right before a merge, only where the machine's owner allowed one.
+The app MUST answer the first with `Cache-Control: no-store`. Right before a
+merge, Wake adds a query of its own to the address, which the app ignores, and
+an answer with an `Age` above 0 counts as none. An app that does not serve them answers `404`; Wake
 merges nothing for it and asks again after an hour.
 
 ## Devices that watch
@@ -1128,7 +1131,10 @@ long as a fix is listed, each try looks anew.
   request of its own and not from a subscription. No answer within 15 seconds,
   or a list without this very fix: no merge.
 - Then the owner's setting is read again. Taken back, or with Wake paused,
-  nothing is merged.
+  nothing is merged. It is read before a report as well, and then nothing is
+  said to the app, except that Wake itself has just merged the fix.
+- A pull request that is merged with `head` into `base` is `merged: true`,
+  whatever the default branch or the fix's branch has become since.
 - Wake asks for the list only where its owner allowed a merge. So an app
   can't tell a machine that doesn't allow it from one that is asleep, and
   SHOULD show its owner the pull request to merge by hand until an outcome

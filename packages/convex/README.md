@@ -369,8 +369,8 @@ then it is the owner's to do. `rights` is about that machine alone and settles
 nothing: show it, and go on listing the fix. `merged` takes the place of any
 other outcome, however late it comes, and a report about another `pull` or
 `head` than the fix has now says nothing about it. Wake looks again for as
-long as you list a fix, so end that some day, and give one whose `branch` or
-`base` you correct a new `id`.
+long as you list a fix, so end that some day. When anything in an entry
+changes, give it a new `id`.
 Wake calls the first only on a machine whose owner ran `wakectl merges allow`
 for that repository, so you can't tell a machine that doesn't allow it from
 one that is asleep: show the owner the pull request until an outcome comes.

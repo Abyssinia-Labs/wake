@@ -43,6 +43,7 @@ const look = (o: Partial<PictureOptions> = {}): ReturnType<typeof lookAtPage> =>
     base,
     commit,
     path: "/orders",
+    signedIn: false,
     left: () => until - Date.now(),
     say: (line) => said.push(line),
     dial: staging.dial,

@@ -130,6 +130,7 @@ export function checkAsked(
     ...(summons.staging ? { staging: summons.staging } : {}),
     ...(stagings.length > 0 ? { looks: true } : {}),
     ...(stagings.some((one) => one.pictures) ? { pictures: true } : {}),
+    ...(stagings.some((one) => one.signIn) ? { signsIn: true } : {}),
     tools: summons.tools ?? [],
     own: o.servers?.own ?? [],
     others: o.servers?.others ?? [],

@@ -97,14 +97,17 @@ export async function lookAnswer(
     what: string,
     may: (setting: StagingSetting) => boolean,
     make: (o: WhereOptions, still: () => Promise<boolean>) => Promise<Ready>,
+    /** What to say where none of them will do. */
+    without?: (all: readonly StagingSetting[]) => Ready | null,
   ): Promise<void> => {
     let settings: StagingSetting[] = [];
     // Which of them it was about isn't in a proof, so all of them have to be there still.
     const still = async (): Promise<boolean> =>
       (await soon(Promise.all(settings.map(listed)), left(), [false])).every((yes) => yes);
     const looking = async (): Promise<Ready | null> => {
-      settings = (await now()).filter(may);
-      if (settings.length === 0) return null;
+      const all = await now();
+      settings = all.filter(may);
+      if (settings.length === 0) return without?.(all) ?? null;
       const where = {
         settings,
         listed,
@@ -140,10 +143,10 @@ export async function lookAnswer(
   if (picture && !over()) {
     await one(
       "no picture from staging",
-      (setting) => setting.pictures === true,
+      (setting) => setting.pictures === true && (!picture.signedIn || setting.signIn !== undefined),
       async (where, still) => {
-        const { path } = picture;
-        const made = await work.picture({ ...where, path });
+        const { path, signedIn } = picture;
+        const made = await work.picture({ ...where, path, signedIn });
         if ("none" in made) return made;
         if (!(await still())) return { none: TAKEN_BACK };
         const proof = await sent(made.seen, path, o, still);
@@ -151,6 +154,10 @@ export async function lookAnswer(
         const sides = proof.before ? "without the fix and with it" : "with the fix";
         return { proof, saw: `staging, a picture of ${proof.name} ${sides}` };
       },
+      (all) =>
+        all.some((setting) => setting.pictures)
+          ? { none: "the page needs a sign-in, and Wake has no account for it" }
+          : null,
     );
   }
 }

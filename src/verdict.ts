@@ -32,7 +32,9 @@ export const ANSWER_SCHEMA = object({
   request: {
     anyOf: [object({ method: { type: "string", enum: METHODS }, path: text }), { type: "null" }],
   },
-  picture: { anyOf: [object({ path: text }), { type: "null" }] },
+  picture: {
+    anyOf: [object({ path: text, signedIn: { type: "boolean" } }), { type: "null" }],
+  },
 });
 
 export type Answer = {
@@ -42,7 +44,7 @@ export type Answer = {
   /** What Wake might ask staging itself (prove/request.ts). */
   request: StagingRequest | null;
   /** The page there that Wake might photograph (prove/picture.ts). */
-  picture: { path: string } | null;
+  picture: { path: string; signedIn: boolean } | null;
 };
 
 /** `v` as an object with exactly these fields, or null. */
@@ -91,9 +93,10 @@ function asRequest(v: unknown): StagingRequest | null {
 }
 
 /** Left out in the same way. */
-function asPage(v: unknown): { path: string } | null {
-  const one = exactly(v, ["path"]);
-  return isStagingPath(one?.path) ? { path: one.path } : null;
+function asPage(v: unknown): Answer["picture"] {
+  const one = exactly(v, ["path", "signedIn"]);
+  if (!one || typeof one.signedIn !== "boolean") return null;
+  return isStagingPath(one.path) ? { path: one.path, signedIn: one.signedIn } : null;
 }
 
 /** The answer `said` is, for `commit`; null for anything else. */

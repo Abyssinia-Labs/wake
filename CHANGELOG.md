@@ -24,6 +24,11 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
   `--also https://…` you list. Fields are emptied first, and a page that shows anything Wake would
   hide isn't photographed. Wake can't read text inside images or a canvas, so use it only for a
   staging the app's people may see. Off until you say so.
+- **Wake can sign in on staging for a picture, with an account you made for it.** `wakectl staging
+  sign-in <owner/name> --url https://staging.example.com --at /login` asks for its e-mail and
+  password without showing them, keeps them where your place keys are and tries them at once. Then a
+  check may ask for a page that needs a sign-in. The e-mail is blanked in the picture, and a page
+  that shows the password isn't photographed. Your agent and the app never see the account.
 - **`wakectl status --json` says where Wake looks at staging.** `staging` lists the addresses by
   app, beside `incidents` and `proofs`.
 

@@ -329,6 +329,24 @@ wakectl staging allow acme/widgets --url https://staging.example.com \
   app's people may see.
 - No Chrome on the machine means no picture, and the rest works as before.
 
+**For a page that needs a sign-in**, give Wake an account made for this alone,
+on staging only, with nothing real in it:
+
+```bash
+wakectl staging sign-in acme/widgets --url https://staging.example.com --at /login
+```
+
+- It asks for the e-mail and the password without showing them, keeps them
+  where your place keys are, and tries them at once. The agent and the app
+  never see them. `wakectl staging remove`, or `allow` again, forgets them.
+- The page at `--at` needs one password field and one e-mail or text field in
+  the same form. Wake waits until they are there, fills them and sends them
+  with Enter. It presses nothing else, so a sign-in in two steps, with a code
+  or with a button first doesn't work.
+- The form often asks your backend first: list that address with `--also`.
+- The e-mail is blanked wherever the page shows it, and a page that shows the
+  password isn't photographed. All else the account sees can be in the picture.
+
 **Worktrees are tidied.** The listener removes the run worktrees it made
 once they are finished with: a day after their branch is merged (squash
 merges included, through `gh`), or a week after their last run once

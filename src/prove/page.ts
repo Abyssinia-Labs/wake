@@ -5,10 +5,11 @@
 // is what the picture shows.
 import { isRecord } from "../contract";
 import { soon } from "../proc-end";
-import { type AccessToken, accessHeaders } from "./access";
+import { type AccessToken, type Account, accessHeaders } from "./access";
 import type { Chrome, Said } from "./chrome";
 import { empty, type Frames, read, shows } from "./page-text";
 import { hides } from "./scrub";
+import { asksAgain, signIn } from "./sign-in";
 
 export const WIDE = 1280;
 export const HIGH = 800;
@@ -30,14 +31,24 @@ export type PageOptions = {
   may: () => Promise<boolean>;
   left: () => number;
   access?: AccessToken;
+  /** Signs in at `at` first, as the account its owner made for this. */
+  account?: Account & { at: string };
   /** Hears of each address it asks for, whether it gets there or not. */
   asked?: (origin: string) => void;
 };
 
 type Shot = { jpeg: Uint8Array } | { none: string };
-type Page = { frames: Frames; loaded: Promise<void>; crashed: () => boolean };
+type Page = { frames: Frames; loading: () => Promise<void>; crashed: () => boolean };
 
 const word = (v: unknown): string => (typeof v === "string" ? v : "");
+
+/** Whether a URL carries `secret`, in any of the ways one is written there. */
+function inAddress(url: string, secret: string): boolean {
+  const query = new URLSearchParams({ a: secret }).toString().slice(2);
+  return [secret, encodeURIComponent(secret), encodeURI(secret), query].some((one) =>
+    url.includes(one),
+  );
+}
 
 /** A tab of its own, with each frame Chrome keeps apart, and Wake's hand on all they ask for. */
 async function openPage(chrome: Chrome, o: PageOptions): Promise<Page> {
@@ -47,7 +58,7 @@ async function openPage(chrome: Chrome, o: PageOptions): Promise<Page> {
   const page = word(sessionId);
   const mine = new Set([page]);
   const apart = new Map<string, string>();
-  const loaded = Promise.withResolvers<void>();
+  let loaded = Promise.withResolvers<void>();
   let crashed = false;
   const hearOf = (url: unknown): void => {
     const to = URL.parse(word(url));
@@ -79,6 +90,14 @@ async function openPage(chrome: Chrome, o: PageOptions): Promise<Page> {
     }
     const asked = isRecord(request) ? request : {};
     hearOf(asked.url);
+    // A form without its script would send the password as part of the address.
+    if (o.account && inAddress(word(asked.url), o.account.password)) {
+      return await tell(
+        "Fetch.failRequest",
+        { requestId, errorReason: "BlockedByClient" },
+        session,
+      );
+    }
     // The token is its address's alone, and a redirect comes through here again.
     if (!o.access || URL.parse(word(asked.url))?.origin !== o.origin) {
       return await tell("Fetch.continueRequest", { requestId }, session);
@@ -119,7 +138,11 @@ async function openPage(chrome: Chrome, o: PageOptions): Promise<Page> {
   await tell("Inspector.enable", {}, page);
   const size = { width: WIDE, height: HIGH, deviceScaleFactor: 1, mobile: false };
   await chrome.send("Emulation.setDeviceMetricsOverride", size, page);
-  return { frames: { page, apart }, loaded: loaded.promise, crashed: () => crashed };
+  const loading = (): Promise<void> => {
+    loaded = Promise.withResolvers<void>();
+    return loaded.promise;
+  };
+  return { frames: { page, apart }, loading, crashed: () => crashed };
 }
 
 /** Waits until its text stays the same for a moment; a clock on it only costs the most. */
@@ -145,6 +168,9 @@ async function against(chrome: Chrome, page: Page, o: PageOptions): Promise<stri
   const all = now.lines.join("\n");
   const own = o.access ? [o.access.id, o.access.secret] : [];
   if (own.some((one) => shows(now.lines, one))) return "the page shows Wake's own service token";
+  const { account } = o;
+  if (account && shows(now.lines, account.password)) return "the page shows the account's password";
+  if (account && shows(now.lines, account.name)) return "the page shows the account's name";
   const kind = hides(all);
   return kind === null ? null : `the page shows ${kind}`;
 }
@@ -163,21 +189,53 @@ async function shoot(chrome: Chrome, session: string): Promise<Uint8Array | null
   return null;
 }
 
+/** Goes to `path`, and waits until its page has loaded; why it can't, or null. */
+async function goTo(
+  chrome: Chrome,
+  page: Page,
+  path: string,
+  o: PageOptions,
+): Promise<string | null> {
+  if (!(await o.may())) return "it was stopped";
+  const url = new URL(path, o.origin).href;
+  const loaded = page.loading();
+  const { errorText } = await chrome.send("Page.navigate", { url }, page.frames.page);
+  if (errorText) return "the page couldn't be opened";
+  await Promise.race([loaded, Bun.sleep(Math.min(LOAD_MS, o.left()))]);
+  return null;
+}
+
+/** Opens its sign-in page and signs in there; why it couldn't, or null. */
+async function enter(chrome: Chrome, page: Page, o: PageOptions): Promise<string | null> {
+  const { account } = o;
+  if (!account) return null;
+  const { origin, left } = o;
+  return (
+    (await goTo(chrome, page, account.at, o)) ??
+    (await signIn(chrome, { page: page.frames.page, origin, account, left }))
+  );
+}
+
+/** Only that: for the owner, who has just given the account (commands/staging.ts). */
+export async function trySignIn(chrome: Chrome, o: PageOptions): Promise<string | null> {
+  return await enter(chrome, await openPage(chrome, o), o);
+}
+
 export async function photograph(chrome: Chrome, o: PageOptions): Promise<Shot> {
   const page = await openPage(chrome, o);
   const { frames } = page;
-  if (!(await o.may())) return { none: "it was stopped" };
-  const url = new URL(o.path, o.origin).href;
-  const { errorText } = await chrome.send("Page.navigate", { url }, frames.page);
-  if (errorText) return { none: "the page couldn't be opened" };
-  const late = Math.min(LOAD_MS, o.left());
-  await Promise.race([page.loaded, Bun.sleep(late)]);
-  await settle(chrome, page, o.left);
+  const { account, origin, left } = o;
+  const not = (await enter(chrome, page, o)) ?? (await goTo(chrome, page, o.path, o));
+  if (not) return { none: not };
+  await settle(chrome, page, left);
+  if (account && (await asksAgain(chrome, { page: frames.page, origin, account, left }))) {
+    return { none: "the page asks for a sign-in again, or went on to another address" };
+  }
   // From here on no script of the page's writes anything into it.
   for (const session of [frames.page, ...frames.apart.values()]) {
     await chrome.send("Emulation.setScriptExecutionDisabled", { value: true }, session);
   }
-  const closed = await empty(chrome, frames, "");
+  const closed = await empty(chrome, frames, account?.name ?? "");
   if (closed) return { none: closed };
   const before = await against(chrome, page, o);
   if (before) return { none: before };

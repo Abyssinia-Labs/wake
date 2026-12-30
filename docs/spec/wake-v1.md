@@ -950,18 +950,26 @@ fix, and one without it where a listed address still runs `base`. All of the
 above holds for it: the listed address, the version before and after, the
 owner's setting read again, the one end. Beside that:
 
-- The browser starts with an empty profile, which is removed afterwards, and
-  is signed in as nobody. Its page can load only from the address and from
+- The browser starts with an empty profile, which is removed afterwards. It
+  is signed in as nobody, unless the checker says that the page needs a
+  sign-in and the owner left an account for that address (`wakectl staging
+  sign-in`). Then Wake signs in first, on the page the owner named: one with
+  one password field and one e-mail or text field in the same form, which it
+  fills and sends with Enter. It presses nothing, and a page that wants more
+  has no such picture. Neither the agent nor the app ever sees the account.
+- Its page can load only from the address and from
   the others the owner listed for it (`--also`), all over `https` and at
   public addresses. The page itself has to end at the address.
 - No script of the page runs any more when the picture is made. Wake empties
   every form field first, then reads all the text the page shows, in its
-  frames and shadow roots too. Where that holds anything Wake would take out
+  frames and shadow roots too. The account's e-mail or name is blanked wherever it shows.
+  Where the text holds the account's password, or anything Wake would take out
   of an output, there is no picture, and none where a part of the page can't
   be read, such as a PDF. The machine's log says which kind of thing it was.
 - **What it can't see** is what is drawn: text in an image, a video or a
-  canvas goes with the picture as it is. An owner SHOULD list only a staging
-  whose pages the app's people may see, and an app SHOULD show a picture only
+  canvas goes with the picture as it is, and so does a secret in pieces that
+  don't touch. An owner SHOULD list only a staging whose pages the app's
+  people may see, SHOULD give an account made for this alone, and an app SHOULD show a picture only
   to people who may read the repository.
 - The pictures are sent first, each by
   [`prove/picture`](#post-httpbasewakev1provepictureid-optional), then the

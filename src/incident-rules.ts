@@ -28,6 +28,8 @@ export type CheckAsked = {
   looks?: boolean;
   /** And whether it may photograph a page there (prove/picture.ts). */
   pictures?: boolean;
+  /** And whether it has an account to sign in with there first. */
+  signsIn?: boolean;
   /** The app's tools it may call. */
   tools: readonly string[];
 };
@@ -54,7 +56,7 @@ export function checkRules(o: Pick<ClaudeRun, "runName">, check: CheckAsked): st
       ? "In the same object, request: the one request that would show on staging that the failure is gone. Its method is GET or HEAD, and its path starts with / and is written as it is sent, such as /api/orders?limit=1, without a host and with no secret or name of a person in it. Wake makes it itself, signed in as nobody, and the app hears what came back. null when no such request shows it, or when it would change, send or delete anything."
       : "In the same object, request: null.",
     check.pictures
-      ? "And picture: the one page on staging where a person would see that the failure is gone, as its path, written as it is sent, such as /orders, without a host and with no secret or name of a person in it. Wake opens it itself, signed in as nobody, and photographs what shows without pressing or scrolling anything. null when no such page shows it, when it needs a sign-in, or when opening it would change, send or delete anything."
+      ? `And picture: the one page on staging where a person would see that the failure is gone, as its path, written as it is sent, such as /orders, without a host and with no secret or name of a person in it. Wake opens it itself and photographs what shows without pressing or scrolling anything. ${check.signsIn ? "signedIn is true when the page is only for people who are signed in: Wake then signs in with a test account first, which has only its own data. Otherwise it is false" : "Wake is signed in as nobody, so signedIn is false"}. null when no such page shows it, ${check.signsIn ? "" : "when it needs a sign-in, "}or when opening it would change, send or delete anything.`
       : "And picture: null.",
     "Your answer is passed on as your opinion, not as proof, with the test you name. Wake may run that test itself, on both versions, and the app then hears what it saw. Say yes only when you saw that test fail without the fix and pass with it. Say no if there is no such test, if it passes without the fix, if other tests now fail, or if the change does more than the fix needs. If you couldn't tell, say unsure: it is never held against you, and a wrong yes breaks what people use.",
     ...(o.runName

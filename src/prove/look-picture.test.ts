@@ -3,12 +3,15 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { nextIncidents } from "../commands/incidents";
 import { stagingLines, withStaging } from "../commands/staging";
+import { withSignIn } from "../commands/staging-sign-in";
 import { type Config, defaults } from "../config";
 import type { AnyProof } from "../contract-prove";
 import { exec } from "../exec";
 import { checkRules } from "../incident-rules";
 import { checkAsked } from "../incident-run";
+import type { KeyStore } from "../secrets";
 import { app, check, fixed, live, newHome, paths, REPO, setUp, tearDown } from "../test-incident";
+import { accountOf, forgetUnlisted, isAccount, keepAccess, keepAccount } from "./access";
 import { type LookWork, lookAnswer, type Named } from "./look-for-check";
 import { readStaging, type StagingSetting } from "./staging";
 
@@ -72,7 +75,7 @@ async function run(
       return { taken: true } as const;
     },
   };
-  const named = { request: null, picture: { path: "/orders" }, ...o.named };
+  const named = { request: null, picture: { path: "/orders", signedIn: false }, ...o.named };
   await lookAnswer(check(fixed), app("codex"), named, options, {
     request: async () => ({
       proof: { what: "request", name: "GET /a", after: { commit: fixed, status: 200 } },
@@ -92,6 +95,27 @@ describe("a picture of a fix", () => {
     expect(without).toContain("And picture: null.");
     expect(without).not.toContain("photographs");
     expect(stagingLines(allowed).join("\n")).toContain("which load from https://api.example");
+  });
+
+  test("may need a sign-in only where its owner left an account for it", async () => {
+    const o = { folder: "/c", servers: undefined, schema: "/s" };
+    const { config } = withSignIn(allowed, DOMAIN, REPO, one.origin, "/login");
+    const rules = (its: Config) =>
+      checkRules({ runName: "x" }, checkAsked(check(fixed), app("codex"), its, o));
+    expect(rules(allowed)).toContain("so signedIn is false");
+    expect(rules(config)).toContain("signs in with a test account first");
+    const named = { picture: { path: "/orders", signedIn: true } };
+    let asked: Parameters<Work>[0] | undefined;
+    const work: Work = async (its) => {
+      asked = its;
+      return { seen: seen() };
+    };
+    const none = await run(work, { named });
+    expect(asked).toBeUndefined();
+    expect(none).toMatchObject({ events: [], said: expect.stringContaining("no account for it") });
+    const { said } = await run(work, { named, now: () => config });
+    expect(said).not.toContain("no account");
+    expect(asked).toMatchObject({ signedIn: true, settings: [{ ...one, signIn: "/login" }] });
   });
 
   test("goes to the app first, and then the proof that names it", async () => {
@@ -171,6 +195,32 @@ describe("a picture of a fix", () => {
   });
 });
 
+test("an account is for an address with pictures, and goes with its listing", async () => {
+  const kept = new Map<string, string>();
+  const store: KeyStore = {
+    get: async (name) => kept.get(name) ?? null,
+    set: async (name, value) => void kept.set(name, value),
+    delete: async (name) => void kept.delete(name),
+  };
+  const account = { name: "ada@app.example", password: "with a space in it" };
+  expect(() => withSignIn(allowed, DOMAIN, REPO, plain.origin, "/login")).toThrow("--pictures");
+  const { config } = withSignIn(allowed, DOMAIN, REPO, one.origin, "/login?review=1");
+  expect(stagingLines(config).join("\n")).toContain("signed in at /login?review=1");
+  await keepAccount(one.origin, account, store);
+  await keepAccess(one.origin, { id: "id-of-a-token", secret: "secret-of-it" }, store);
+  expect(await accountOf(one.origin, store)).toEqual(account);
+  expect(await accountOf(plain.origin, store)).toBeNull();
+  for (const bad of ["", "short", "two\nlines of it"]) {
+    expect(isAccount({ ...account, password: bad })).toBe(false);
+  }
+  await forgetUnlisted(config, config, store);
+  expect(kept.size).toBe(2);
+  // Listed again without it: the account goes, and what else is kept there stays.
+  await forgetUnlisted(config, withStaging(config, DOMAIN, one), store);
+  expect(await accountOf(one.origin, store)).toBeNull();
+  expect(kept.size).toBe(1);
+});
+
 test("the config keeps the other addresses only beside the consent, and only whole ones", () => {
   const read = (entry: unknown) =>
     readStaging(
@@ -179,7 +229,10 @@ test("the config keeps the other addresses only beside the consent, and only who
       (v): v is string => v === REPO,
     );
   expect(read(one)).toEqual({ [DOMAIN]: [one] });
-  const { pictures: _pictures, ...without } = one;
+  const signs = { ...one, signIn: "/login" };
+  expect(read(signs)).toEqual({ [DOMAIN]: [signs] });
+  expect(read({ ...one, signIn: "https://elsewhere.example" })).toEqual({ [DOMAIN]: [one] });
+  const { pictures: _pictures, ...without } = signs;
   expect(read(without)).toEqual({ [DOMAIN]: [{ ...plain, origin: one.origin }] });
   const bad = {
     ...one,

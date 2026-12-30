@@ -34,7 +34,10 @@ describe("a yes", () => {
     // The field itself is part of the shape.
     const { request: _request, ...without } = yes;
     expect(read(without)).toBeNull();
-    expect(read({ ...yes, picture: { path: "/orders" } })?.picture).toEqual({ path: "/orders" });
+    expect(read({ ...yes, picture: { path: "/orders", signedIn: true } })?.picture).toEqual({
+      path: "/orders",
+      signedIn: true,
+    });
     for (const bad of [{ path: "//elsewhere.example" }, { path: "/a", url: "x" }, "/a"]) {
       expect(read({ ...yes, picture: bad })).toMatchObject({ pass: true, picture: null });
     }

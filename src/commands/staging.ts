@@ -19,9 +19,20 @@ import { isOrigin, isStagingPath, MOST_ALSO, type StagingSetting } from "../prov
 import { commitNow } from "../prove/which-staging";
 import { bold, cyan, dim, mark } from "../ui";
 import { domainOf, incidentsLine } from "./repos";
+import { SIGN_IN_FORM, stagingSignIn } from "./staging-sign-in";
 
 const FORM = "--url https://staging.example.com --commit-at /api/version";
-const USAGE = `usage: wakectl staging [allow|remove <owner/name>] ${FORM} [--access] [--pictures [--also <https://…>]…] [--app <domain>]`;
+const USAGE = `usage: wakectl staging [allow|remove <owner/name>] ${FORM} [--access] [--pictures [--also <https://…>]…] [--app <domain>]\n       ${SIGN_IN_FORM} [--app <domain>]`;
+
+/** An address, and all that its owner allowed there. */
+function about(one: StagingSetting): string {
+  const all = [`${one.origin}, its commit at ${one.commitAt}`];
+  if (one.access) all.push("with a service token");
+  if (one.pictures) all.push("and pictures of its pages");
+  for (const other of one.also ?? []) all.push(`which load from ${other}`);
+  if (one.signIn) all.push(`signed in at ${one.signIn}`);
+  return all.join(", ");
+}
 
 export function stagingLines(config: Config): string[] {
   const entries = Object.entries(config.staging);
@@ -32,10 +43,7 @@ export function stagingLines(config: Config): string[] {
   }
   return entries.flatMap(([domain, list]) => [
     bold(domain),
-    ...list.map(
-      (one) =>
-        `  ${mark.ok()} ${one.repo} ${dim(`${one.origin}, its commit at ${one.commitAt}${one.access ? ", with a service token" : ""}${one.pictures ? ["", ", and pictures of its pages", ...(one.also ?? []).map((it) => `, which load from ${it}`)].join("") : ""}`)}`,
-    ),
+    ...list.map((one) => `  ${mark.ok()} ${one.repo} ${dim(about(one))}`),
   ]);
 }
 
@@ -97,15 +105,17 @@ export async function staging(
     access?: boolean | undefined;
     pictures?: boolean | undefined;
     also?: string[] | undefined;
+    at?: string | undefined;
   },
 ): Promise<void> {
   const config = await loadConfig();
   if (action === undefined) return say(stagingLines(config).join("\n"));
-  if ((action !== "allow" && action !== "remove") || !repo) throw new Error(USAGE);
+  if (!["allow", "remove", "sign-in"].includes(action) || !repo) throw new Error(USAGE);
   if (!isRepo(repo)) throw new Error(`${repo} isn't owner/name, as on GitHub.`);
   const domain = domainOf(config, o.app);
   const name = repo.toLowerCase();
   const origin = originOf(o.url);
+  if (action === "sign-in") return await stagingSignIn(domain, name, origin, o.at);
   if (action === "remove") {
     const after = changeConfig((now) => withoutStaging(now, domain, name, origin));
     await forgetUnlisted(config, after);

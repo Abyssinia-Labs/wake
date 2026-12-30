@@ -110,7 +110,7 @@ export async function listen(): Promise<void> {
         return app ? incidentRefusal(config, app, summons) : null;
       },
     },
-    ledger: dailyLedger(p.daily, note),
+    ledger: dailyLedger(p.daily),
     isPaused: () => existsSync(p.paused),
     note,
     work: async (place, summons, run) => {
@@ -126,6 +126,7 @@ export async function listen(): Promise<void> {
           paths: p,
           deps,
           signal: stopper.signal,
+          readConfig: loadConfig,
           onEvent: (line) => {
             note(`${summons.target.ref}: ${line}`);
             step(app.app, summons.id, line);

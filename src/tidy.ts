@@ -5,6 +5,7 @@
 // remote and in no merged pull request. One a run is in stays, one a herdr
 // tab still shows, and one a follow-up may still continue (run.ts).
 import { stat } from "node:fs/promises";
+import { removeDesk } from "./check-worktree";
 import { checkClone } from "./clone-guard";
 import { untrustCodexFolder } from "./codex-trust";
 import type { Paths } from "./config";
@@ -13,6 +14,7 @@ import type { RunRecord } from "./history";
 import { messageOf } from "./log";
 import { forgetWorktree, madeWorktrees } from "./made";
 import { findFence } from "./run-fence";
+import { SAFE } from "./worktree";
 import { cloneOf, type GitDirs, gitDirsOf, pointersHold } from "./worktree-pointers";
 
 /** A merged branch's worktree goes a day after its last run; a pushed one, a week. */
@@ -86,15 +88,6 @@ async function merged(
     return null;
   }
 }
-
-const SAFE = [
-  "-c",
-  "core.hooksPath=/dev/null",
-  "-c",
-  "core.fsmonitor=false",
-  "-c",
-  "protocol.ext.allow=never",
-];
 
 /**
  * The worktree's git folders, as its clone knows them, once the clone's
@@ -264,6 +257,7 @@ export async function tidyWorktrees(
         [...inClone, "worktree", "remove", ...(verdict.dirty ? ["--force"] : []), path],
         verdict.repo,
       );
+      await removeDesk(path);
       await forgetWorktree(o.paths.made, path);
       await untrustCodexFolder(path);
       // A squash-merged branch is in its pull request, not in an ancestor: -D, as GitHub has it.

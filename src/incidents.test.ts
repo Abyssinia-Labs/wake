@@ -1,5 +1,5 @@
 // The rules an incident's run keeps (incidents.ts), its attempts
-// (attempts.ts) and how a check's answer is read (verdict.ts).
+// (attempts.ts) and its owner's consent.
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -9,8 +9,7 @@ import { consentNotes, incidentsLines, nextIncidents } from "./commands/incident
 import { withoutRepo } from "./commands/repos";
 import { type Config, defaults, incidentsAllowed, type PairedApp } from "./config";
 import type { Summons } from "./contract";
-import { incidentRefusal, incidentSlots, minutesFor } from "./incidents";
-import { readVerdict, verdictReason } from "./verdict";
+import { attemptKey, incidentRefusal, incidentSlots, minutesFor } from "./incidents";
 
 const dir = await mkdtemp(join(tmpdir(), "wake-incidents-"));
 afterAll(() => rm(dir, { recursive: true, force: true }));
@@ -41,7 +40,7 @@ const fix: Summons = {
   at: 1,
 };
 const { branch: _branch, ...branchless } = fix;
-const check: Summons = { ...branchless, kind: "incident-check" };
+const check: Summons = { ...branchless, kind: "incident-check", base: "f".repeat(40) };
 
 describe("what is refused", () => {
   test("nothing, for a fix by Claude Code and a check by Codex where the owner consented", () => {
@@ -79,6 +78,12 @@ describe("what is refused", () => {
     expect(incidentRefusal(config, app("claude"), { ...fix, kind: "incident-page" })).toContain(
       "Update Wake",
     );
+  });
+  test("a check without the version that broke, or with the change itself in its place", () => {
+    const { base: _base, ...baseless } = check;
+    for (const summons of [baseless, { ...check, base: SHA }]) {
+      expect(incidentRefusal(config, app("codex"), summons)).toContain("the version that broke");
+    }
   });
   test("no ordinary summons, whatever its commit", () => {
     expect(incidentRefusal(defaults(), app("cursor"), { ...fix, kind: "assigned" })).toBeNull();
@@ -127,14 +132,12 @@ describe("consent", () => {
 });
 
 describe("attempts", () => {
-  test("two and no more, kept in the file, each incident's its own", async () => {
+  test("two and no more, kept in the file, each incident's its own", () => {
     const file = join(dir, "attempts.json");
-    const both = await Promise.all([takeAttempt(file, "a", 2, 1), takeAttempt(file, "b", 2, 1)]);
-    expect(both).toEqual([1, 1]);
-    expect(await takeAttempt(file, "a", 2, 2)).toBe(2);
-    expect(await takeAttempt(file, "a", 2, 3)).toBeNull();
-    expect(await attemptsMade(file, "a")).toBe(2);
-    expect(await attemptsMade(file, "b")).toBe(1);
+    expect([takeAttempt(file, "a", 2, 1), takeAttempt(file, "b", 2, 1)]).toEqual([1, 1]);
+    expect(takeAttempt(file, "a", 2, 2)).toBe(2);
+    expect(takeAttempt(file, "a", 2, 3)).toBeNull();
+    expect([attemptsMade(file, "a"), attemptsMade(file, "b")]).toEqual([2, 1]);
   });
   test("a count that can't be read starts nothing", async () => {
     for (const [name, text] of [
@@ -144,43 +147,14 @@ describe("attempts", () => {
     ] as const) {
       const file = join(dir, name);
       await writeFile(file, text);
-      await expect(takeAttempt(file, "a", 2, 1)).rejects.toThrow("couldn't read how many attempts");
+      expect(() => takeAttempt(file, "a", 2, 1)).toThrow("couldn't read how many attempts");
+      expect(() => attemptsMade(file, "a")).toThrow("couldn't read how many attempts");
     }
   });
-});
-
-describe("a check's answer", () => {
-  test("is the last line, for that commit", () => {
-    expect(
-      readVerdict(`It works.\n\nVERDICT: yes ${SHA}: the test fails without it.`, SHA),
-    ).toEqual({ pass: true, why: "the test fails without it." });
-    expect(readVerdict(`**VERDICT: no ${SHA}: it breaks login**\n`, SHA)).toEqual({
-      pass: false,
-      why: "it breaks login",
-    });
-  });
-  test("is none when it is missing, doubled, hedged, buried, or for another commit", () => {
-    for (const said of [
-      undefined,
-      "",
-      "Looks good to me.",
-      `VERDICT: maybe ${SHA}: perhaps`,
-      `VERDICT: yes ${SHA.slice(0, 12)}: short`,
-      `VERDICT: yes ${"f".repeat(40)}: another`,
-      `VERDICT: no ${SHA}: broken\nVERDICT: yes ${SHA}: fine`,
-      `VERDICT: yes ${SHA}: fine\nBut I didn't run the tests.`,
-    ]) {
-      expect(readVerdict(said, SHA)).toBeNull();
-    }
-  });
-  test("reaches the app as yes or no and the commit, short, without this machine's folders", () => {
-    const reason = verdictReason(
-      { pass: false, why: `/home/ada/w/src/a.ts throws ${"x".repeat(400)}` },
-      SHA,
-      "/home/ada/w",
-    );
-    expect(reason.startsWith(`no ${SHA}: src/a.ts throws x`)).toBe(true);
-    expect(reason.length).toBe(300);
-    expect(verdictReason({ pass: true, why: "" }, SHA, "/w")).toBe(`yes ${SHA}`);
+  test("a check is counted by what it reads, whatever the app calls the incident", () => {
+    const renamed = { ...check, target: { ...check.target, ref: "INC-2" } };
+    expect(attemptKey(app("codex"), renamed)).toBe(attemptKey(app("codex"), check));
+    const other = { ...check, commit: "e".repeat(40) };
+    expect(attemptKey(app("codex"), other)).not.toBe(attemptKey(app("codex"), check));
   });
 });

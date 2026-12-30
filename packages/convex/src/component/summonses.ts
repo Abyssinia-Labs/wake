@@ -12,8 +12,9 @@ import {
   type QueryCtx,
   query,
 } from "./_generated/server.js";
-import { ASK_MS, deadlineOf, endingOf, OPEN_MS } from "./deadlines.js";
+import { ASK_MS, deadlineOf, endingOf, INCIDENT_OPEN_MS, OPEN_MS } from "./deadlines.js";
 import { endSummons } from "./ends.js";
+import { incidentInfo, isIncident } from "./incidents.js";
 import { isRevoked } from "./revoke.js";
 import { target } from "./schema.js";
 import { checkSummons } from "./shape.js";
@@ -59,6 +60,15 @@ async function open(ctx: MutationCtx, id: Id<"summonses">, now: number): Promise
   await ctx.scheduler.runAfter(UNCLAIMED_MS, internal.summonses.noticeUnclaimed, { id });
 }
 
+/** Whether one of the agent's machines runs a Wake that takes incidents. */
+async function takesIncidents(ctx: QueryCtx, agent: string): Promise<boolean> {
+  const places = await ctx.db
+    .query("places")
+    .withIndex("by_agent_forgotten", (q) => q.eq("agent", agent).eq("forgottenAt", undefined))
+    .take(100);
+  return places.some((place) => place.incidentsAt !== undefined);
+}
+
 /**
  * A person asked `agent` about `subject`. The owner asking opens it; anyone
  * else's ask waits for the owner (`answer`), and `askerName` is how the
@@ -79,6 +89,9 @@ export const summon = mutation({
     repo: v.optional(v.string()),
     branch: v.optional(v.string()),
     commit: v.optional(v.string()),
+    base: v.optional(v.string()),
+    staging: v.optional(v.string()),
+    tools: v.optional(v.array(v.string())),
     prompt: v.string(),
     /** The host's `onEnded` mutation as a function handle (the client's `onEnded` option). */
     onEnded: v.optional(v.string()),
@@ -88,6 +101,14 @@ export const summon = mutation({
     checkSummons(args);
     // Revoked for good: nothing it is asked runs, so nothing is made to wait.
     if (await isRevoked(ctx, args.agent)) throw new ConvexError("AGENT_UNAVAILABLE");
+    const urgent = isIncident(args.kind);
+    if (urgent) {
+      // Its owner consented beforehand, so it never waits for a yes, and nobody else can ask for one.
+      if (args.askedBy !== args.owner) {
+        throw new ConvexError("INVALID_SUMMONS: askedBy is the owner");
+      }
+      if (!(await takesIncidents(ctx, args.agent))) throw new ConvexError("NO_INCIDENT_PLACE");
+    }
     const now = Date.now();
     let [live] = await liveFor(ctx, args.subject, args.agent);
     const deadline = live ? deadlineOf(live) : null;
@@ -109,9 +130,11 @@ export const summon = mutation({
       }
       return live._id;
     }
-    const { prompt, ...row } = args;
+    const { prompt, commit: _c, base: _b, staging: _s, tools: _t, ...row } = args;
+    const incident = incidentInfo(args);
     const id = await ctx.db.insert("summonses", {
       ...row,
+      ...(incident ? { incident } : {}),
       state: "asking",
       at: now,
       updatedAt: now,
@@ -123,7 +146,7 @@ export const summon = mutation({
     });
     if (args.askedBy === args.owner) await open(ctx, id, now);
     // One wake-up when its wait would end: an ask's week, or an open one's.
-    await scheduleDue(ctx, id, now + Math.min(ASK_MS, OPEN_MS));
+    await scheduleDue(ctx, id, now + (urgent ? INCIDENT_OPEN_MS : Math.min(ASK_MS, OPEN_MS)));
     return id;
   },
 });
@@ -174,7 +197,9 @@ export const settle = mutation({
     let ended = 0;
     for (const row of await liveFor(ctx, args.subject, args.agent)) {
       if (row.state === "claimed" || (args.kind !== undefined && row.kind !== args.kind)) continue;
-      await endSummons(ctx, row, args.state, args.reason, now);
+      // Only its own run answers a check, so the host ends one without an answer.
+      const state = row.kind === "incident-check" ? "dropped" : args.state;
+      await endSummons(ctx, row, state, args.reason, now);
       ended += 1;
     }
     return ended;

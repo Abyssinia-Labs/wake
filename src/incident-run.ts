@@ -1,0 +1,166 @@
+// What only an incident's run does (WAK-31, WAK-32), around the run every
+// summons gets (run.ts): one deadline from the claim to the last command,
+// its owner's consent asked again at the very end, a check's answer read,
+// and what a fix leaves for its second attempt.
+import { attemptsMade } from "./attempts";
+import { removeCheck, stillAt } from "./check-worktree";
+import type { ClaudeResult, ClaudeRun } from "./claude";
+import type { PairedApp } from "./config";
+import type { Outcome, Summons } from "./contract";
+import { Shareable } from "./errors";
+import type { Exec } from "./exec";
+import { rememberTip } from "./fix-worktree";
+import {
+  attemptKey,
+  incidentOf,
+  incidentRefusal,
+  incidentRole,
+  MOST_ATTEMPTS,
+  minutesFor,
+  outOfAttempts,
+} from "./incidents";
+import { EXACT_GIT } from "./launchers";
+import { messageOf } from "./log";
+import { forgetWorktree } from "./made";
+import { soon } from "./proc-end";
+import type { RunOptions } from "./run";
+import type { RunPlace } from "./run-place";
+import { STOPPED } from "./stop";
+import { answerReason, evidenceLine, NO_ANSWER, readAnswer } from "./verdict";
+
+/** What ending the agent and removing a check's folder may take on top. */
+const CLEAN_UP_MS = 60_000;
+
+/** An incident's commands: git as it is, and none that outlives the run's time. */
+export function inTime(run: Exec, left: () => number, late: string): Exec {
+  return async (cmd, options) => {
+    const ms = left();
+    if (ms <= 0) throw new Shareable(late);
+    return await run(cmd, {
+      ...options,
+      env: { ...options?.env, ...EXACT_GIT },
+      timeoutMs: Math.min(options?.timeoutMs ?? ms, ms),
+    });
+  };
+}
+
+/**
+ * An incident's run in one stretch of time, counted from here: the claim was
+ * just won. Waiting for the branch, git, the install and the agent all come
+ * out of it. What hangs all the same is left behind, and starts nothing any
+ * more once the time is up. Any other summons goes on as it always did.
+ */
+export async function inOneStretch(
+  summons: Summons,
+  o: RunOptions,
+  work: (o: RunOptions) => Promise<Outcome>,
+): Promise<Outcome> {
+  if (!incidentRole(summons)) return await work(o);
+  const minutes = minutesFor(o.config, summons);
+  const end = Date.now() + minutes * 60_000;
+  const left = (): number => end - Date.now();
+  const failed = (reason: string): Outcome => ({ id: summons.id, outcome: "failed", reason });
+  const late = `Stopped after ${Math.round(minutes)} minutes.`;
+  const outcome = await soon(
+    work({
+      ...o,
+      left,
+      deps: { ...o.deps, exec: inTime(o.deps.exec, left, late) },
+      last: o.deps.exec,
+    }),
+    left() + CLEAN_UP_MS,
+    failed(late),
+  );
+  // Its owner's stop is looked at last, with nothing awaited after it: a yes
+  // for a run somebody stopped would still be read as one.
+  if (o.signal?.aborted) return failed(STOPPED);
+  return outcome.outcome === "failed" && left() <= 0 ? failed(late) : outcome;
+}
+
+/** Why an incident's run may not begin, before anything is made for it. */
+export function refusedAtOnce(summons: Summons, app: PairedApp, o: RunOptions): string | null {
+  const refusal = incidentRefusal(o.config, app, summons);
+  if (refusal || !incidentRole(summons)) return refusal;
+  return attemptsMade(o.paths.attempts, attemptKey(app, summons)) >= MOST_ATTEMPTS
+    ? outOfAttempts(summons)
+    : null;
+}
+
+/** Why it may not start its agent after all: a stop, the time, or consent taken back while it got ready. */
+export async function refusedAtLast(
+  summons: Summons,
+  app: PairedApp,
+  o: RunOptions,
+): Promise<string | null> {
+  if (!incidentRole(summons)) return null;
+  const config = (await o.readConfig?.()) ?? o.config;
+  if (o.signal?.aborted) return STOPPED;
+  if (o.left && o.left() <= 0) return "It took too long to get ready.";
+  return incidentRefusal(config, app, summons);
+}
+
+/** What a check's `ClaudeRun` adds: what it is asked, and which tools it has for it. */
+export function checkAsked(
+  summons: Summons,
+  folder: string,
+  servers: { own: string[]; others: string[] } | undefined,
+  schema: string,
+): NonNullable<ClaudeRun["check"]> {
+  return {
+    commit: summons.commit ?? "",
+    base: summons.base ?? "",
+    folder,
+    ...(summons.staging ? { staging: summons.staging } : {}),
+    tools: summons.tools ?? [],
+    own: servers?.own ?? [],
+    others: servers?.others ?? [],
+    schema,
+  };
+}
+
+/** A check's outcome: done with a yes or a no for its commit, and failed with anything else. */
+export async function outcomeOfCheck(
+  summons: Summons,
+  result: ClaudeResult,
+  { clone, cwd, desk }: RunPlace,
+  o: RunOptions,
+): Promise<Outcome> {
+  const { id, commit = "", staging } = summons;
+  const answer = readAnswer(result.said, result.seen, { commit, ...(staging ? { staging } : {}) });
+  if (!answer || !(await stillAt(o.deps.exec, clone, cwd, commit))) {
+    return { id, outcome: "failed", reason: NO_ANSWER };
+  }
+  o.onEvent?.(evidenceLine(answer));
+  const folders = [cwd, ...(desk ? [desk] : [])];
+  return { id, outcome: "done", reason: answerReason(answer, commit, folders) };
+}
+
+/** After an incident's run, however it ended: a check's folder goes, a fix's branch is noted. */
+export async function cleanUp(
+  summons: Summons,
+  app: PairedApp,
+  { clone, cwd }: RunPlace,
+  o: RunOptions,
+): Promise<void> {
+  const role = incidentRole(summons);
+  if (!role) return;
+  // Time of its own: a run that used all of its is cleaned up after too.
+  const end = Date.now() + CLEAN_UP_MS / 2;
+  const run = inTime(o.last ?? o.deps.exec, () => end - Date.now(), "Cleaning up took too long.");
+  try {
+    if (role === "check") {
+      await removeCheck(run, clone, cwd);
+      await forgetWorktree(o.paths.made, cwd);
+    } else {
+      const { repo = "", commit = "", branch = "" } = summons;
+      const fix = { incident: incidentOf(app, summons), repo, commit, branch };
+      await rememberTip(run, clone, o.paths.fixes, fix);
+    }
+  } catch (error) {
+    o.onEvent?.(
+      role === "check"
+        ? `the check's folder stays for now: ${messageOf(error)}`
+        : `where the fix left its branch wasn't kept, so a second attempt needs a new one: ${messageOf(error)}`,
+    );
+  }
+}

@@ -4,7 +4,7 @@
 // finish as POSTs with the place key as a bearer token. A stream that keeps
 // failing (a proxy that buffers it) falls back to asking every thirty seconds.
 import type { PairedApp } from "./config";
-import { asClaim, asSummonses, type Outcome, type RunReport } from "./contract";
+import { asClaim, asSummonses, isIncidentKind, type Outcome, type RunReport } from "./contract";
 import { messageOf } from "./log";
 import type { LivePlace, PlaceEvents } from "./place";
 import type { Place } from "./scheduler";
@@ -46,6 +46,8 @@ export function connectHttpPlace(
   deps: HttpPlaceDeps = realHttpDeps,
 ): LivePlace {
   const base = `${app.httpBase.replace(/\/+$/, "")}/wake/v1`;
+  // An app that knows incidents lists them only to a Wake that asks (the spec's "Incidents").
+  const pending = `${base}/pending?incidents=1`;
   const auth = { authorization: `Bearer ${key}` };
   const stop = new AbortController();
   let unpaired = false;
@@ -71,10 +73,14 @@ export function connectHttpPlace(
     return res;
   };
 
+  /** The incidents on the last list: their claim says that this Wake knows what one is. */
+  let incidents = new Set<string>();
+
   const place: Place = {
     domain: id,
     claim: async (summons) => {
-      const res = await post("claim", { id: summons });
+      const urgent = incidents.has(summons);
+      const res = await post("claim", { id: summons, ...(urgent ? { incidents: true } : {}) });
       // A key that stopped working loses every race from here on.
       if (res.status === 401) return { claimed: false };
       if (!res.ok) throw new Error(`${app.domain} answered ${res.status} to a claim.`);
@@ -109,6 +115,7 @@ export function connectHttpPlace(
       if (rejected > 0) {
         events.note(`${app.domain} listed ${rejected} summons Wake cannot read; update Wake?`);
       }
+      incidents = new Set(summonses.filter((one) => isIncidentKind(one.kind)).map((one) => one.id));
       events.onList(place, summonses);
     } catch (error) {
       events.note(messageOf(error));
@@ -120,7 +127,7 @@ export function connectHttpPlace(
     stop.signal.addEventListener("abort", () => reading.abort(), { once: true });
     let res: Response;
     try {
-      res = await deps.fetch(`${base}/pending`, {
+      res = await deps.fetch(pending, {
         headers: { ...auth, accept: "text/event-stream" },
         redirect: "error",
         signal: reading.signal,
@@ -177,7 +184,7 @@ export function connectHttpPlace(
 
   const poll = async (): Promise<void> => {
     try {
-      const res = await deps.fetch(`${base}/pending`, {
+      const res = await deps.fetch(pending, {
         headers: { ...auth, accept: "application/json" },
         redirect: "error",
         signal: AbortSignal.timeout(30_000),

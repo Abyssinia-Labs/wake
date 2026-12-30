@@ -8,17 +8,25 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
 
 ### Added
 
-- **Ask for a fix when something breaks, and for a check of it.** `summon` takes `commit` with two
-  new kinds: `incident`, which Claude Code works on from that commit, and `incident-check`, which
-  Codex answers with `yes <commit>: why` or `no <commit>: why` as the summons's `reason`.
-  `commit` is a new optional field, so there is nothing to migrate and an app that sends neither
-  kind changes nothing. A machine runs them only where its owner allowed incidents, and needs the
-  Wake release after 0.7.2.
+- **Ask for a fix when something breaks, and for a check of it.** `summon` takes two new kinds:
+  `incident`, which Claude Code works on from `commit`, and `incident-check`, which Codex answers
+  with `yes <commit>: why` or `no <commit>: why` as the summons's `reason`. A check also names the
+  version that broke (`base`) and may name the app's `tools` it may call and a `staging` address.
+  The new fields are optional, so there is nothing to migrate and an app that sends neither kind
+  changes nothing.
+- **`exposeApi` returns `incidents`, `claimIncident` and `takesIncidents`: export them to use
+  incidents.** Only a Wake that knows to ask its owner's consent calls them; `pending` and `claim`
+  never carry an incident, so an older Wake is never handed one. Until an agent has a machine that
+  called `takesIncidents`, `summon` throws `NO_INCIDENT_PLACE`. That needs the Wake release after
+  0.7.2.
 
 ### Changed
 
 - **`summon` keeps the kinds `incident` and `incident-check` for incidents.** If you already used
-  either name, it is now refused with `INVALID_SUMMONS` without a `repo` and a whole `commit`.
+  either name, it is now refused with `INVALID_SUMMONS` without a `repo` and a whole `commit`; any
+  other kind that begins `incident-` or `incident_` is refused too.
+- **An incident nobody claims within an hour fails, and `settle` never answers a check.** A settled
+  check ends `dropped`, and one that finishes without a yes or a no for its commit ends `failed`.
 
 ## 0.5.0 — 2026-12-03
 

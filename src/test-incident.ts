@@ -5,15 +5,16 @@ import { access, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ClaudeResult, ClaudeRun } from "./claude";
-import { defaults, type PairedApp, type Paths } from "./config";
+import { type Config, defaults, type PairedApp, type Paths } from "./config";
 import type { Outcome, Summons } from "./contract";
 import { exec, git } from "./exec";
-import { type RunDeps, runSummons } from "./run";
+import { type RunDeps, type RunOptions, runSummons } from "./run";
 
 export const who = ["-c", "user.name=t", "-c", "user.email=t@t"];
 export const REPO = "acme/widgets";
-/** The released version that broke, and what the default branch has on top of it. */
+/** The released version that broke, a fix made from it, and what the default branch has on top of it. */
 export let live = "";
+export let fixed = "";
 export let newest = "";
 export let dir = "";
 export let origin = "";
@@ -47,6 +48,10 @@ export async function setUp(): Promise<void> {
   live = await commit(clone, "live.txt");
   newest = await commit(clone, "unreleased.txt");
   await git(exec, ["push", "-q", "origin", "main"], clone);
+  await git(exec, ["checkout", "-q", "--detach", live], clone);
+  fixed = await commit(clone, "fix.txt");
+  await git(exec, ["push", "-q", "origin", `${fixed}:refs/heads/a-fix`], clone);
+  await git(exec, ["checkout", "-q", "main"], clone);
   await git(exec, ["remote", "set-head", "origin", "main"], clone);
   // GitHub's address, which a summons names, fetched from the folder.
   const github = `https://github.com/${REPO}.git`;
@@ -73,6 +78,7 @@ export function newHome(): void {
     clones: at("clones.json"),
     daily: at("daily.json"),
     attempts: at("incidents.json"),
+    fixes: at("fixes.json"),
     asked: at("asked-repos.json"),
     history: at("runs.json"),
     stops: at("stop"),
@@ -100,25 +106,55 @@ export const fix = (branch: string, sha: string | undefined): Summons => ({
   ...(sha ? { commit: sha } : {}),
   at: 1,
 });
-export const check = (sha: string): Summons => {
+export const check = (sha: string, over: Partial<Summons> = {}): Summons => {
   const { branch: _branch, ...rest } = fix("check", sha);
-  return { ...rest, id: "check", kind: "incident-check" };
+  return { ...rest, id: "check", kind: "incident-check", base: live, ...over };
 };
+
+/** What a checker says and Wake sees of it: a yes that names its test, and the test's two runs. */
+export function answered(verdict: string, sha = fixed, staging: unknown = null): ClaudeResult {
+  const command = "bun test live.test.ts";
+  const said = {
+    commit: sha,
+    verdict,
+    reason: "Saving works again.",
+    evidence: {
+      test: "saves twice",
+      command,
+      without_fix: { exit_code: 1, result: "1 fail" },
+      with_fix: { exit_code: 0, result: "1 pass" },
+      staging,
+    },
+  };
+  const run = (exit: number) => ({ command: `/bin/zsh -lc 'cd candidate && ${command}'`, exit });
+  return {
+    ok: true,
+    said: JSON.stringify(said),
+    seen: { commands: [run(0), run(1), run(0)], calls: [] },
+  };
+}
+
+type Extra = { config?: Partial<Config>; deps?: Partial<RunDeps>; options?: Partial<RunOptions> };
 
 export async function start(
   summons: Summons,
   tool: "claude" | "codex",
   agent: (run: ClaudeRun) => Promise<ClaudeResult>,
-  o: { incidents?: Record<string, string[]>; deps?: Partial<RunDeps> } = {},
+  o: Extra = {},
 ): Promise<Outcome> {
-  return await runSummons(summons, { prompt: "Read it." }, app(tool), {
+  // What went wrong in the fake agent, a failed expectation above all. Wake
+  // reports it as a run that failed, which a test could take for the
+  // refusal it expects: it is thrown again here.
+  const broken: unknown[] = [];
+  const outcome = await runSummons(summons, { prompt: "Read it." }, app(tool), {
     config: {
       ...defaults(),
       run: "herdr",
       permissionMode: "auto",
       roots: [join(dir, "code")],
       repos: { "app.example": [REPO] },
-      incidents: o.incidents ?? { "app.example": [REPO] },
+      incidents: { "app.example": [REPO] },
+      ...o.config,
     },
     paths,
     deps: {
@@ -126,14 +162,26 @@ export async function start(
       herdrUp: async () => true,
       newId: () => `${String(ids++).padStart(8, "0")}-2222-4333-8444-555555555555`,
       claude: async (run, how) => {
-        // In herdr it could wait on a question nobody is there to answer.
-        expect(how.mode).toBe("headless");
-        return await agent(run);
+        try {
+          // In herdr it could wait on a question nobody is there to answer.
+          expect(how.mode).toBe("headless");
+          return await agent(run);
+        } catch (error) {
+          broken.push(error);
+          throw error;
+        }
       },
       ...o.deps,
     },
     onStart: () => {},
-  }).catch((error: Error) => ({ id: summons.id, outcome: "failed", reason: error.message }));
+    ...o.options,
+  }).catch((error: Error) => ({
+    id: summons.id,
+    outcome: "failed" as const,
+    reason: error.message,
+  }));
+  if (broken.length > 0) throw broken[0];
+  return outcome;
 }
 export const never = async (): Promise<ClaudeResult> => {
   throw new Error("no agent should start");

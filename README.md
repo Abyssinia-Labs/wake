@@ -190,20 +190,23 @@ Cursor runs neither, since its sandbox doesn't hide your credentials. Codex
 needs the app's MCP server in its `config.toml`. From the first repository
 you allow:
 
-- One of your two runs at once is kept for incidents, so an incident never
-  waits behind two long tasks, and other work goes one at a time. With
-  `wakectl limits runs 1`, an incident is next instead.
+- One of your two runs at once is kept for incidents and one for other
+  work, so neither waits behind the other. With `wakectl limits runs 1`, an
+  incident is next instead.
 - An incident's run is stopped after 45 minutes (`wakectl limits
   incident-stop-after 30`), and an app starts at most 10 of them a day
   (`incidentRunsPerAppPerDay`), counted apart from its other runs.
 - An incident gets two attempts on this machine. A third is refused, and
-  the app hears that it needs you.
+  the app hears that it needs you. Another machine of yours counts its own.
 - The fix starts from the version that broke, which the app names, never
-  from the default branch. Like any run it opens a pull request and never
-  merges it.
+  from the default branch, on a branch nobody else has touched. Like any run
+  it opens a pull request and never merges it.
 - The check starts fresh, in a folder of its own at the exact commit. It
-  can't commit or push, and it ends with a yes or a no for that commit. Its
-  folder is thrown away afterwards.
+  can't commit or push, and its folder is thrown away afterwards. It says
+  yes only for a test that Wake saw fail without the fix and pass with it;
+  otherwise it says no, or gives no answer.
+- Taking a repository out of `wakectl repos` takes its consent away too.
+  Approving it again doesn't bring it back.
 
 Incident runs are always headless, whatever `wakectl mode` says.
 
@@ -304,14 +307,18 @@ commit, and Wake pushes anything already committed on its branch when it
 ends. Wake installs dependencies with `--ignore-scripts`, and approves a
 Cursor run's MCP servers only when the branch lists none of its own.
 
-**A check changes nothing.** The Codex run that checks an incident's fix
-has less than any other: no branch, git's folder read-only, no network,
-Wake's run tools refusing, never `--approve-for-me`, none of the rules
-that let Codex run a command outside its sandbox, and every MCP server,
-connector, plugin and browser of your Codex off but the app's own. Wake
-pushes nothing for it, and counts its answer only when it is a clear yes or
-no for the commit it was given. If Wake can't read which servers your Codex
-has, it runs no check.
+**A check changes nothing, and takes no orders from what it checks.** The
+Codex run that checks an incident's fix has less than any other: no branch,
+git's folder read-only, no network, Wake's run tools refusing, never
+`--approve-for-me`, none of the rules that let Codex run a command outside
+its sandbox, and every MCP server, connector, plugin, subagent, web search
+and browser of your Codex off, but the tools of the app's own that the app
+names. It starts outside the change, so an `AGENTS.md`, a skill or Codex
+settings in there are files to read and never its instructions, and the
+app's own words reach it marked as data. Its answer is one JSON object,
+which Wake holds against the commands it saw Codex run; Wake reads no yes
+out of prose. If Wake can't read which servers your Codex has, it runs no
+check.
 
 **What an app can claim.** An app names itself when it pairs, and a run
 may use the MCP server of that name. So Wake pairs one domain per name,
@@ -324,8 +331,10 @@ What Wake refuses on its own:
 
 - A repository you haven't approved for the app (`wakectl repos`).
 - An incident where you haven't allowed them (`wakectl incidents`), for a
-  commit that is on no branch or tag of origin, on a branch that already
-  holds the default branch's newer work, or past its two attempts.
+  commit that is on no branch or tag of origin, on a branch that was there
+  before and isn't as its own first attempt left it, or past its two
+  attempts.
+- Any run, while Wake can't read or keep the day's count of them.
 - A summons for the default branch in any case (`Main`), for a branch
   checked out in a folder Wake didn't make (your own worktree, say), for a
   local branch Wake didn't make that tracks nothing on origin, or for a

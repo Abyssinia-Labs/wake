@@ -1,10 +1,10 @@
 // One summons, from a won claim to an outcome: find the clone, prepare the
 // worktree (or a room, when there is no repository), start Claude Code.
-import { attemptsMade, takeAttempt } from "./attempts";
-import { removeCheck, stillAt } from "./check-worktree";
+import { join } from "node:path";
+import { takeAttempt } from "./attempts";
 import { type ClaudeResult, type ClaudeRun, runClaude } from "./claude";
 import { codexSettingsIn } from "./codex-trust";
-import { type Config, type PairedApp, type Paths, paths, type RunMode } from "./config";
+import { type Config, type PairedApp, type Paths, paths, type RunMode, writeJson } from "./config";
 import {
   type AgentTool,
   type Outcome,
@@ -18,16 +18,16 @@ import { herdrRunning, runInHerdr } from "./herdr";
 import type { Waiting } from "./herdr-waiting";
 import { lastRunOn, readHistory } from "./history";
 import {
-  attemptKey,
-  incidentRefusal,
-  incidentRole,
-  MOST_ATTEMPTS,
-  minutesFor,
-  outOfAttempts,
-} from "./incidents";
-import { messageOf } from "./log";
-import { forgetWorktree } from "./made";
+  checkAsked,
+  cleanUp,
+  inOneStretch,
+  outcomeOfCheck,
+  refusedAtLast,
+  refusedAtOnce,
+} from "./incident-run";
+import { attemptKey, incidentRole, MOST_ATTEMPTS, minutesFor, outOfAttempts } from "./incidents";
 import { describeModel } from "./models";
+import { soon } from "./proc-end";
 import { type Guard, type Guarded, pushAfterRun, realGuard } from "./run-guard";
 import { runName, runTitle } from "./run-name";
 import { type RunPlace, settlePlace } from "./run-place";
@@ -36,7 +36,8 @@ import { runCursor } from "./runners/cursor";
 import { STOPPED } from "./stop";
 import { SIGN_IN, signedOutReason, toolSignedIn } from "./tool-signin";
 import { toolOf } from "./tools";
-import { NO_VERDICT, readVerdict, verdictReason } from "./verdict";
+import { oneAtATime } from "./turns";
+import { ANSWER_SCHEMA } from "./verdict";
 
 /** A run under way; `sessionId` is empty until a tool that picks its own has said it. */
 export type Started = {
@@ -109,21 +110,6 @@ export function composePrompt(
 /** Well inside the day an app waits before it fails a claim it hears nothing of. */
 export const HEARTBEAT_MS = 4 * 60 * 60_000;
 
-// One run per branch at a time: two would share a worktree, and each would
-// commit over the other's work. A second waits for the first.
-const branches = new Map<string, Promise<unknown>>();
-
-export async function oneAtATime<T>(key: string, work: () => Promise<T>): Promise<T> {
-  const before = branches.get(key) ?? Promise.resolve();
-  const mine = before.catch(() => undefined).then(work);
-  branches.set(key, mine);
-  try {
-    return await mine;
-  } finally {
-    if (branches.get(key) === mine) branches.delete(key);
-  }
-}
-
 export type RunOptions = {
   config: Config;
   paths: Paths;
@@ -139,7 +125,15 @@ export type RunOptions = {
   signal?: AbortSignal;
   /** When a run in herdr stops on a question for its owner, and when it goes on. */
   onWaiting?: (waiting: Waiting | null) => void;
+  /** The config as it is now, asked right before an incident's agent starts. */
+  readConfig?: () => Promise<Config>;
+  /** What is left of an incident's time, and commands for after it (incident-run.ts). */
+  left?: () => number;
+  last?: Exec;
 };
+
+/** How long an incident's run waits for the app to say it heard of it. */
+const REPORT_MS = 15_000;
 
 export async function runSummons(
   summons: Summons,
@@ -147,50 +141,46 @@ export async function runSummons(
   app: PairedApp,
   o: RunOptions,
 ): Promise<Outcome> {
-  // A check has a folder of its own, so it waits for no run on the branch.
-  if (!summons.repo || !summons.branch) return await runOne(summons, run, app, o);
-  return await oneAtATime(`${summons.repo.toLowerCase()}#${summons.branch}`, () =>
-    runOne(summons, run, app, o),
-  );
+  return await inOneStretch(summons, o, async (inner) => {
+    // A check has a folder of its own, so it waits for no run on the branch.
+    if (!summons.repo || !summons.branch) return await runOne(summons, run, app, inner);
+    return await oneAtATime(`${summons.repo.toLowerCase()}#${summons.branch}`, () =>
+      runOne(summons, run, app, inner),
+    );
+  });
 }
 
 async function runOne(summons: Summons, run: Run, app: PairedApp, o: RunOptions): Promise<Outcome> {
   const failed = (reason: string): Outcome => ({ id: summons.id, outcome: "failed", reason });
   // Stopped while it waited its turn on the branch: nothing starts.
   if (o.signal?.aborted) return failed(STOPPED);
-  const refusal = incidentRefusal(o.config, app, summons);
+  const refusal = refusedAtOnce(summons, app, o);
   if (refusal) return failed(refusal);
-  const role = incidentRole(summons);
-  if (role && (await attemptsMade(o.paths.attempts, attemptKey(app, summons))) >= MOST_ATTEMPTS) {
-    return failed(outOfAttempts(summons));
-  }
   const tool = toolOf(app) ?? "claude";
   // Before anything is made: a signed-out tool would fail in a second, unexplained.
-  if ((await o.deps.signedIn?.(tool)) === false) {
+  const asked = o.deps.signedIn?.(tool) ?? Promise.resolve(null);
+  if ((await (o.left ? soon(asked, o.left(), null) : asked)) === false) {
     o.onEvent?.(`${tool} isn't signed in: ${SIGN_IN[tool]}`);
     return failed(signedOutReason(tool));
   }
   const place = await settlePlace(summons, app, tool, o);
   if ("refused" in place) return failed(place.refused);
-  if (role !== "check") return await runAt(place, tool, summons, run, app, o);
   try {
     return await runAt(place, tool, summons, run, app, o);
   } finally {
-    // Its own folder, with nothing in it to keep (check-worktree.ts).
-    await removeCheck(o.deps.exec, place.clone, place.cwd)
-      .then(() => forgetWorktree(o.paths.made, place.cwd))
-      .catch((error) => o.onEvent?.(`the check's folder stays for now: ${messageOf(error)}`));
+    await cleanUp(summons, app, place, o);
   }
 }
 
 async function runAt(
-  { cwd, clone, defaultBranch }: RunPlace,
+  place: RunPlace,
   tool: AgentTool,
   summons: Summons,
   run: Run,
   app: PairedApp,
   o: RunOptions,
 ): Promise<Outcome> {
+  const { cwd, clone, defaultBranch } = place;
   const role = incidentRole(summons);
   const check = role === "check" ? summons.commit : undefined;
   if (tool === "codex" && defaultBranch && (await codexSettingsIn(cwd))) {
@@ -227,7 +217,7 @@ async function runAt(
     );
   }
   const attempt = role
-    ? await takeAttempt(o.paths.attempts, attemptKey(app, summons), MOST_ATTEMPTS, Date.now())
+    ? takeAttempt(o.paths.attempts, attemptKey(app, summons), MOST_ATTEMPTS, Date.now())
     : null;
   if (role && attempt === null) {
     return { id: summons.id, outcome: "failed", reason: outOfAttempts(summons) };
@@ -263,7 +253,8 @@ async function runAt(
   }
   o.onStart({ sessionId: ours ? sessionId : "", cwd, tool, name, herdr });
   let said: RunReport = { name, tool, ...(ours ? { session: sessionId } : {}) };
-  const acknowledged = (await o.report?.(said)) ?? false;
+  const reported = o.report?.(said) ?? Promise.resolve(false);
+  const acknowledged = role ? await soon(reported, REPORT_MS, false) : await reported;
   // The app fails a claim it hears nothing of for a day (wake/v1, "A summons's
   // life"), so a long run says it is still going every few hours.
   const beat = o.report
@@ -275,9 +266,15 @@ async function runAt(
   if (model) o.onEvent?.(`model: ${describeModel(tool, model)}`);
   let result: ClaudeResult;
   try {
+    const schema = join(o.paths.home, "check-answer.json");
+    if (check) await oneAtATime(schema, () => writeJson(schema, ANSWER_SCHEMA));
+    // The last thing awaited before the agent starts.
+    const refusal = await refusedAtLast(summons, app, o);
+    if (refusal) return { id: summons.id, outcome: "failed", reason: refusal };
     result = await o.deps.claude(
       {
-        cwd,
+        // A check starts outside what it reads (check-worktree.ts).
+        cwd: place.desk ?? cwd,
         sessionId,
         ...(earlier ? { resume: true } : {}),
         tool,
@@ -297,8 +294,8 @@ async function runAt(
         defaultBranch,
         ...(summons.branch ? { branch: summons.branch } : {}),
         extraAllowedTools: o.config.extraAllowedTools,
-        timeoutMs: minutesFor(o.config, summons) * 60_000,
-        ...(check ? { check: { commit: check, others: guarded.mcpOthers ?? [] } } : {}),
+        timeoutMs: o.left?.() ?? minutesFor(o.config, summons) * 60_000,
+        ...(check ? { check: checkAsked(summons, cwd, guarded.servers, schema) } : {}),
         ...(role === "fix" && summons.commit && attempt !== null
           ? { incident: { commit: summons.commit, attempt, most: MOST_ATTEMPTS } }
           : {}),
@@ -323,13 +320,7 @@ async function runAt(
     const pushed = await o.deps.pushAfter?.(cwd);
     if (pushed) o.onEvent?.(pushed);
   }
-  if (check && result.ok && !o.signal?.aborted) {
-    const verdict = readVerdict(result.said, check);
-    if (!verdict || !(await stillAt(o.deps.exec, clone, cwd, check))) {
-      return { id: summons.id, outcome: "failed", reason: NO_VERDICT };
-    }
-    return { id: summons.id, outcome: "done", reason: verdictReason(verdict, check, cwd) };
-  }
+  if (check && result.ok) return await outcomeOfCheck(summons, result, place, o);
   if (result.ok) return { id: summons.id, outcome: "done" };
   // A tool ended by `wakectl stop` exits like a failure; the app hears why.
   const reason = o.signal?.aborted ? STOPPED : result.reason;

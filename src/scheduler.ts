@@ -1,9 +1,11 @@
 // Which summons to claim next, across every paired app: incidents first,
 // then oldest first, at most `maxRuns` at once, none while paused. Ordinary
-// runs leave a slot free once incidents may start here (incidents.ts).
+// runs leave a slot free once incidents may start here (incidents.ts), and
+// incidents always leave one to them, unless there is only one.
 // Each claim races every other place of the same agent (the pattern's third
 // principle); a lost race is not an error, it is someone else's run.
 import type { Claim, Outcome, Run, RunReport, Summons } from "./contract";
+import { type Ledger, memoryLedger } from "./daily-ledger";
 import { reasonFor } from "./errors";
 import { messageOf } from "./log";
 
@@ -46,14 +48,9 @@ export type SchedulerOptions = {
   perAppPerDay?: () => number;
   /** What sets incidents apart (incidents.ts); without it every summons is ordinary. */
   incidents?: IncidentRules;
-  /**
-   * Where the day's count is kept, so a restart or an update doesn't reset
-   * it (the PR 68 review, C8): read once, written at each change.
-   */
-  ledger?: { load: () => Record<string, number[]>; save: (day: Record<string, number[]>) => void };
+  /** Where the day's count is kept (daily-ledger.ts); in memory when absent. */
+  ledger?: Ledger;
 };
-
-const DAY_MS = 24 * 60 * 60_000;
 
 /** The app a place is for: its domain, whichever of its agents. */
 const appOf = (domain: string): string => domain.split("/")[0] ?? domain;
@@ -62,7 +59,8 @@ const appOf = (domain: string): string => domain.split("/")[0] ?? domain;
 const countOf = (domain: string, urgent: boolean): string =>
   urgent ? `${appOf(domain)}#incidents` : appOf(domain);
 
-const REFUSE_AFTER_MS = 20_000;
+/** Longer than the 30 seconds between two looks of a Wake that has to poll. */
+const REFUSE_AFTER_MS = 90_000;
 
 const keyOf = (domain: string, id: string): string => `${domain}\u0000${id}`;
 
@@ -76,23 +74,15 @@ export class Scheduler {
   private readonly refusing = new Set<string>();
   private running = 0;
   private ordinary = 0;
-  /** When each app's runs of the last day were claimed (the 2026-12-03 review, C8). */
-  private readonly started = new Map<string, number[]>();
+  /** The day's count of each app's runs (the 2026-12-03 review, C8). */
+  private readonly ledger: Ledger;
   private readonly capped = new Set<string>();
+  /** The count couldn't be read or kept, which is said once until it can. */
+  private uncounted = false;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly o: SchedulerOptions) {
-    for (const [app, times] of Object.entries(o.ledger?.load() ?? {})) {
-      if (Array.isArray(times))
-        this.started.set(
-          app,
-          times.filter((at) => typeof at === "number"),
-        );
-    }
-  }
-
-  private keepDay(): void {
-    this.o.ledger?.save(Object.fromEntries(this.started));
+    this.ledger = o.ledger ?? memoryLedger();
   }
 
   get active(): number {
@@ -132,6 +122,8 @@ export class Scheduler {
         summonses.map((summons) => ({ place, summons, urgent: rules?.is(summons) ?? false })),
       )
       .sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.summons.at - b.summons.at);
+    // Asked once a pass: with fifty waiting, a full day would be read fifty times.
+    const full = new Set<string>();
     for (const { place, summons, urgent } of queue) {
       const key = keyOf(place.domain, summons.id);
       if (this.busy.has(key) || this.passed.has(key)) continue;
@@ -142,16 +134,16 @@ export class Scheduler {
         this.refuse(place, summons, key, refusal);
         continue;
       }
-      if (!this.hasRoom(urgent) || this.atDailyCap(place.domain, urgent, now)) continue;
+      const count = countOf(place.domain, urgent);
+      if (!this.hasRoom(urgent) || full.has(count)) continue;
+      // Counted as it is tried, so a burst can't slip past; given back if the claim isn't won.
+      if (!this.counted(place.domain, urgent, now)) {
+        full.add(count);
+        continue;
+      }
       this.busy.add(key);
       this.running += 1;
       if (!urgent) this.ordinary += 1;
-      // Counted as it is tried, so a burst can't slip past; given back if the claim isn't won.
-      const count = countOf(place.domain, urgent);
-      const day = this.started.get(count) ?? [];
-      day.push(now);
-      this.started.set(count, day);
-      this.keepDay();
       void this.take(place, summons, key, now, urgent);
     }
   }
@@ -159,7 +151,9 @@ export class Scheduler {
   private hasRoom(urgent: boolean): boolean {
     const most = this.o.maxRuns();
     if (this.running >= most) return false;
-    return urgent || this.ordinary < most - (this.o.incidents?.slots() ?? 0);
+    if (!urgent) return this.ordinary < most - (this.o.incidents?.slots() ?? 0);
+    // However many incidents there are, other work goes on, one at a time at least.
+    return most < 2 || this.running - this.ordinary < most - 1;
   }
 
   /** Claims an incident only to say why it won't run here, once other machines had their chance. */
@@ -199,10 +193,12 @@ export class Scheduler {
     urgent: boolean,
   ): Promise<void> {
     const giveBack = (): void => {
-      const day = this.started.get(countOf(place.domain, urgent)) ?? [];
-      const i = day.indexOf(at);
-      if (i !== -1) day.splice(i, 1);
-      this.keepDay();
+      try {
+        this.ledger.giveBack(countOf(place.domain, urgent), at);
+      } catch (error) {
+        // One run too many is counted for the day: the safe way to be wrong.
+        this.o.note(`Could not uncount a run on ${place.domain}: ${messageOf(error)}`);
+      }
     };
     try {
       let claim: Claim;
@@ -239,27 +235,34 @@ export class Scheduler {
   }
 
   /**
-   * Whether the app has started as many runs as a day allows: an app the
-   * person paired can't spend all of their agent's quota, nor fill the disk
-   * with worktrees.
+   * Counts one more run of the app's for the day, unless it has had its
+   * most: an app the person paired can't spend all of their agent's quota,
+   * nor fill the disk with worktrees. A count that can't be read or kept
+   * starts nothing, or the limit would be none.
    */
-  private atDailyCap(domain: string, urgent: boolean, now: number): boolean {
+  private counted(domain: string, urgent: boolean, now: number): boolean {
     const most = (urgent ? this.o.incidents?.perAppPerDay : this.o.perAppPerDay)?.();
-    if (most === undefined) return false;
     const app = countOf(domain, urgent);
-    const recent = (this.started.get(app) ?? []).filter((at) => at > now - DAY_MS);
-    this.started.set(app, recent);
-    if (recent.length < most) {
-      this.capped.delete(app);
+    let taken: boolean;
+    try {
+      taken = this.ledger.take(app, now, most ?? Number.POSITIVE_INFINITY);
+      this.uncounted = false;
+    } catch (error) {
+      if (!this.uncounted) {
+        this.o.note(`No run starts: the day's run count failed. ${messageOf(error)}`);
+      }
+      this.uncounted = true;
       return false;
     }
-    if (!this.capped.has(app)) {
+    if (taken) {
+      this.capped.delete(app);
+    } else if (!this.capped.has(app)) {
       this.capped.add(app);
       this.o.note(
         `${appOf(domain)} has started ${most} ${urgent ? "incident runs" : "runs"} in a day, its most; it waits (wakectl limits).`,
       );
     }
-    return true;
+    return taken;
   }
 
   private later(key: string, wait: number = this.o.retryMs ?? 60_000): void {

@@ -293,6 +293,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           agent: string;
           askedBy: string;
           askerName?: string;
+          base?: string;
           branch?: string;
           commit?: string;
           kind: string;
@@ -301,8 +302,10 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           prompt: string;
           repo?: string;
           scope?: string;
+          staging?: string;
           subject: string;
           target: { kind: string; ref: string; url: string };
+          tools?: Array<string>;
         },
         string,
         Name
@@ -401,6 +404,13 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         { claimed: true; run: { prompt: string } } | { claimed: false },
         Name
       >;
+      claimIncident: FunctionReference<
+        "mutation",
+        "internal",
+        { id: string; key: string },
+        { claimed: true; run: { prompt: string } } | { claimed: false },
+        Name
+      >;
       finish: FunctionReference<
         "mutation",
         "internal",
@@ -413,6 +423,25 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         boolean,
         Name
       >;
+      incidents: FunctionReference<
+        "query",
+        "internal",
+        { app: string; key: string },
+        Array<{
+          app: string;
+          at: number;
+          base?: string;
+          branch?: string;
+          commit: string;
+          id: string;
+          kind: string;
+          repo?: string;
+          staging?: string;
+          target: { kind: string; ref: string; url: string };
+          tools?: Array<string>;
+        }>,
+        Name
+      >;
       pending: FunctionReference<
         "query",
         "internal",
@@ -421,7 +450,6 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           app: string;
           at: number;
           branch?: string;
-          commit?: string;
           id: string;
           kind: string;
           repo?: string;
@@ -441,6 +469,13 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
             tool: "claude" | "codex" | "cursor";
           };
         },
+        null,
+        Name
+      >;
+      takesIncidents: FunctionReference<
+        "mutation",
+        "internal",
+        { key: string },
         null,
         Name
       >;

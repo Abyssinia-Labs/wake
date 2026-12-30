@@ -90,6 +90,8 @@ export type Paths = {
   daily: string;
   /** When each incident's runs started, so it gets two and no more (attempts.ts). */
   attempts: string;
+  /** Where each fix left its branch, which its second attempt must find (fix-worktree.ts). */
+  fixes: string;
   /** The repositories each app has named in a summons (asked.ts). */
   asked: string;
   /** The runs this machine made, by name, for `wakectl open` (history.ts). */
@@ -132,6 +134,7 @@ export function paths(env: NodeJS.ProcessEnv = process.env, platform = process.p
     clones: join(home, "clones.json"),
     daily: join(home, "daily.json"),
     attempts: join(home, "incidents.json"),
+    fixes: join(home, "fixes.json"),
     asked: join(home, "asked-repos.json"),
     history: join(home, "runs.json"),
     stops: join(home, "stop"),
@@ -229,9 +232,29 @@ export async function loadConfig(): Promise<Config> {
   };
 }
 
-/** Written whole and renamed into place, so a listener never reads half a file. */
-export async function saveConfig(config: Config): Promise<void> {
-  await writeJson(paths().config, config);
+/** What `kept` and `config` both consent to, where runs are approved. */
+function consented(config: Config, kept: Record<string, string[]>): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const [domain, repos] of Object.entries(config.incidents)) {
+    const both = repos.filter(
+      (repo) => kept[domain]?.includes(repo) && repoApproved(config, domain, repo),
+    );
+    if (both.length > 0) out[domain] = both;
+  }
+  return out;
+}
+
+/**
+ * Written whole and renamed into place, so a listener never reads half a
+ * file. Consent for incidents is only ever given by `wakectl incidents
+ * allow`, which says so with `consents`: any other command may have read the
+ * config long before (setup asks questions in between), and must not bring
+ * back what was taken away meanwhile. A repository no longer approved loses
+ * it, whichever command took the approval.
+ */
+export async function saveConfig(config: Config, o: { consents?: boolean } = {}): Promise<void> {
+  const kept = o.consents ? config.incidents : (await loadConfig()).incidents;
+  await writeJson(paths().config, { ...config, incidents: consented(config, kept) });
 }
 
 export async function writeJson(path: string, value: unknown): Promise<void> {

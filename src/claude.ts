@@ -6,9 +6,11 @@ import type { PermissionMode } from "./config";
 import type { AgentTool } from "./contract";
 import { claudeSettings } from "./fence";
 import type { Waiting } from "./herdr-waiting";
-import { checkRules, fixRules, type IncidentFix } from "./incident-rules";
-import { runEnv } from "./launchers";
+import { type CheckAsked, checkRules, fixRules, type IncidentFix } from "./incident-rules";
+import { runEnv, runGit } from "./launchers";
 import { modelArgs, type ToolModel } from "./models";
+import { finishWithin } from "./proc-end";
+import type { CheckServers, Seen } from "./runners/codex-check";
 import { TOOL_NAMES } from "./tools";
 
 export type ClaudeRun = {
@@ -35,8 +37,8 @@ export type ClaudeRun = {
   extraAllowedTools: string[];
   /** The run fixes an incident: where its branch starts and which attempt it is (incidents.ts). */
   incident?: IncidentFix;
-  /** The run checks this commit and changes nothing; `others` are the MCP servers it may not use (codex-check.ts). */
-  check?: { commit: string; others: readonly string[] };
+  /** The run checks a commit and changes nothing: which tools it has, and the file with its answer's shape (codex-check.ts). */
+  check?: CheckAsked & CheckServers & { schema: string };
   timeoutMs: number;
   /** What `/resume` shows for it, so the person finds it by ticket and run name. */
   name?: string;
@@ -69,8 +71,9 @@ export type ClaudeRun = {
 export type ClaudeResult = {
   ok: boolean;
   reason?: string;
-  /** The last thing the agent said, where a check's verdict is (verdict.ts). */
+  /** The last thing the agent said, which is a check's answer, and what Wake saw it do (verdict.ts). */
   said?: string;
+  seen?: Seen;
 };
 
 export function rules(
@@ -88,7 +91,7 @@ export function rules(
     live?: boolean;
   },
 ): string {
-  if (o.check) return checkRules(o, o.check.commit);
+  if (o.check) return checkRules(o, o.check);
   // Codex and Cursor pick their own session ids, which the agent cannot see;
   // Wake logs them, and `wakectl status` shows how to resume.
   const knowsId = (o.tool ?? "claude") === "claude";
@@ -222,23 +225,23 @@ export const spawnClaude: Spawn = async (args, o) => {
     // Into the listener's log, where a failed run is diagnosed.
     stderr: "inherit",
   });
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    proc.kill();
-  }, o.timeoutMs);
-  const end = (): void => proc.kill();
-  if (o.signal?.aborted) end();
-  o.signal?.addEventListener("abort", end, { once: true });
-  const [, code] = await Promise.all([eachLine(proc.stdout, o.onLine), proc.exited]);
-  clearTimeout(timer);
-  o.signal?.removeEventListener("abort", end);
-  return { code, timedOut };
+  let listening = true;
+  const heard = eachLine(proc.stdout, (line) => {
+    if (listening) o.onLine(line);
+  });
+  const finished = Promise.all([heard, proc.exited]).then(([, code]) => code);
+  const { value, timedOut } = await finishWithin(proc, finished, {
+    timeoutMs: o.timeoutMs,
+    ...(o.signal ? { signal: o.signal } : {}),
+  });
+  // Whatever a program Wake had to leave still says is not this run's any more.
+  listening = false;
+  return { code: value ?? 137, timedOut };
 };
 
 export async function runClaude(o: ClaudeRun, spawn: Spawn = spawnClaude): Promise<ClaudeResult> {
   let result: Record<string, unknown> | null = null;
-  const env = runEnv(o.bin);
+  const env = runEnv(o.bin, runGit(o));
   const done = await spawn(claudeArgs(o), {
     cwd: o.cwd,
     ...(env ? { env } : {}),

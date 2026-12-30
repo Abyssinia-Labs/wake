@@ -80,33 +80,3 @@ test("another place, an unclaimed or finished summons, or a bad name changes not
     "UNPAIRED",
   );
 });
-
-// The spec's "Incidents": the one field they add, and the answer a check sends back.
-test("an incident's commit reaches the place, and a check's outcome the host", async () => {
-  const t = convexTest(schema, modules);
-  const key = await place(t, "Ada's Mac");
-  const commit = "a".repeat(40);
-  const ask = {
-    agent: "agent-1",
-    owner: "ada",
-    askedBy: "ada",
-    subject: "incident-1",
-    kind: "incident-check",
-    target: { kind: "incident", ref: "INC-1", url: "https://app.example.com/i/1" },
-    repo: "acme/widgets",
-    commit,
-    prompt: "Check INC-1's fix.",
-  };
-  const id = await t.mutation(api.summonses.summon, ask);
-  const [listed] = await t.query(api.wire.pending, { key, app: "example" });
-  expect(listed).toMatchObject({ id, kind: "incident-check", repo: "acme/widgets", commit });
-  expect(listed).not.toHaveProperty("branch");
-  await t.mutation(api.wire.claim, { key, id });
-  const reason = `no ${commit}: it breaks login`;
-  await t.mutation(api.wire.finish, { key, id, outcome: "done", reason });
-  const [row] = await t.query(api.summonses.forSubject, { subject: "incident-1" });
-  expect(row).toMatchObject({ state: "done", reason });
-  await expect(t.mutation(api.summonses.summon, { ...ask, commit: "main" })).rejects.toThrow(
-    "commit",
-  );
-});

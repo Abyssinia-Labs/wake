@@ -13,6 +13,7 @@ import type * as deadlines from "../deadlines.js";
 import type * as devices from "../devices.js";
 import type * as ends from "../ends.js";
 import type * as guards from "../guards.js";
+import type * as incidents from "../incidents.js";
 import type * as keys from "../keys.js";
 import type * as limits from "../limits.js";
 import type * as migrate from "../migrate.js";
@@ -42,6 +43,7 @@ const fullApi: ApiFromModules<{
   devices: typeof devices;
   ends: typeof ends;
   guards: typeof guards;
+  incidents: typeof incidents;
   keys: typeof keys;
   limits: typeof limits;
   migrate: typeof migrate;

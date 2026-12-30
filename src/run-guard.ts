@@ -16,7 +16,7 @@ import { mcpOwner } from "./mcp-owner";
 import { readDenials, TOOLCHAINS } from "./read-fence";
 import { configHash, findFence, writeFence } from "./run-fence";
 import { pushArgs } from "./run-tools";
-import { otherServers } from "./runners/codex-check";
+import { type CheckServers, checkServers } from "./runners/codex-check";
 import { gitDirsOf, pointersHold } from "./worktree-pointers";
 
 export type Guarded = {
@@ -28,8 +28,8 @@ export type Guarded = {
    */
   writeDenials: string[];
   mcpRefused: boolean;
-  /** For a check, the tool's other MCP servers, which it may not use (runners/codex-check.ts). */
-  mcpOthers?: string[];
+  /** For a check, which of the tool's MCP servers are the app's (runners/codex-check.ts). */
+  servers?: CheckServers;
   /** Where the refused server points, for the log. */
   elsewhere?: string;
   /** How the person's Claude Code signs in (claude-user.ts). */
@@ -121,6 +121,8 @@ export function realGuard(
           `refs/heads/${o.repo.defaultBranch}`,
           // One would show another commit in place of the one a check reads.
           "refs/replace",
+          // What Wake last saw on origin (commit.ts).
+          "refs/wake",
         ].map((part) => join(commonDir, part)),
         // The pointers that say which git folder is this worktree's (the PR 68 review, round 2).
         join(cwd, ".git"),
@@ -151,7 +153,7 @@ export function realGuard(
       mcpRefused: !owner.ok,
       ...(o.repo?.check
         ? {
-            mcpOthers: await otherServers(
+            servers: await checkServers(
               { name: o.app.mcpServer ?? o.app.app, domain: o.app.domain },
               home,
             ),

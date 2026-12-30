@@ -111,29 +111,6 @@ for (const kind of STORES) {
       ).rejects.toThrow("target.url");
     });
 
-    test("an incident's commit reaches the place, and a check's outcome the host", async () => {
-      const { wake } = await testWake(kind);
-      const key = await pairedKey(wake);
-      const commit = "a".repeat(40);
-      const fix = await wake.summon(ask({ kind: "incident", commit }));
-      expect(await wake.pending(key)).toMatchObject([{ id: fix, branch: "acme-1-fix", commit }]);
-      await wake.claim(key, fix);
-      await wake.finish(key, fix, "done");
-      const id = await wake.summon(
-        ask({ subject: "check-1", kind: "incident-check", branch: undefined, commit }),
-      );
-      const [listed] = await wake.pending(key);
-      expect(listed).toMatchObject({ id, kind: "incident-check", repo: "acme/widgets", commit });
-      expect(listed).not.toHaveProperty("branch");
-      await wake.claim(key, id);
-      await wake.finish(key, id, "done", `no ${commit}: it breaks login`);
-      expect((await wake.forSubject("check-1"))[0]).toMatchObject({
-        state: "done",
-        reason: `no ${commit}: it breaks login`,
-      });
-      await expect(wake.summon(ask({ commit }))).rejects.toThrow("INVALID_SUMMONS: commit");
-    });
-
     test("revoking an agent unpairs its places and drops what waits for it", async () => {
       const { wake } = await testWake(kind);
       const key = await pairedKey(wake);

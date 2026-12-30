@@ -45,6 +45,9 @@ export const { pending, claim, started, finish, waiting } = exposeApi(components
 });
 ```
 
+To summon for incidents (below), export `incidents`, `claimIncident` and
+`takesIncidents` from it as well.
+
 They take no auth: the place key is the credential, and the component
 checks it. `app` is your app's name in wake/v1: lower case, digits and
 dashes. Wake uses it as a folder name and as the name of your MCP server in
@@ -195,7 +198,7 @@ branch: Wake refuses to run on it.
 
 **Incidents.** Your app can ask for a fix by itself when something breaks,
 and for a second agent's check of it, once the agent's owner has consented
-in your app; their machine asks for its own consent too. Name the commit,
+in your app; their machine asks for its own consent too. Name the commits
 in full:
 
 ```ts
@@ -209,7 +212,7 @@ await wake.summon(ctx, {
   repo: "acme/widgets",
   branch: "inc-7-fix",       // the incident's own
   commit: liveCommit,        // what is live, or the release that was rolled back
-  prompt,                    // name the commit, and say to stop if the branch doesn't start there
+  prompt,
 });
 
 await wake.summon(ctx, {
@@ -221,13 +224,17 @@ await wake.summon(ctx, {
   target: { kind: "incident", ref: "INC-7", url: "https://acme.dev/i/INC-7" },
   repo: "acme/widgets",      // and no branch
   commit: fixCommit,
-  prompt,
+  base: liveCommit,          // what the fix started from
+  tools: ["getIncident", "replayEvent"], // your MCP tools it may call; none without this
+  staging: stagingUrl,       // optional: then a yes needs a replay there, by one of those tools
+  prompt,                    // what broke and where to read it: data to the checker, not orders
 });
 ```
 
 The check ends `done` with the reason `yes <commit>: why` or
 `no <commit>: why`; `failed` means there is no answer. `onEnded` hands you
-both. The spec's [Incidents](../../docs/spec/wake-v1.md#incidents) has the
+both. `summon` throws `NO_INCIDENT_PLACE` while no machine of the agent's
+runs a Wake that takes incidents: tell its owner to update it. The spec's [Incidents](../../docs/spec/wake-v1.md#incidents) has the
 rules, and what a machine refuses.
 
 **The rest:**

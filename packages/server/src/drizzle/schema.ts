@@ -12,6 +12,7 @@ import {
   primaryKey,
   text,
 } from "drizzle-orm/pg-core";
+import type { IncidentInfo } from "../incidents";
 import type {
   ActivityToken,
   Platform,
@@ -38,6 +39,7 @@ export const wakePlaces = pgTable(
     pairedAt: ms("paired_at").notNull(),
     lastSeenAt: ms("last_seen_at"),
     lastClaimAt: ms("last_claim_at"),
+    incidentsAt: ms("incidents_at"),
     forgottenAt: ms("forgotten_at"),
   },
   (t) => [
@@ -113,7 +115,7 @@ export const wakeSummonses = pgTable(
     target: jsonb("target").$type<Target>().notNull(),
     repo: text("repo"),
     branch: text("branch"),
-    commit: text("commit"),
+    incident: jsonb("incident").$type<IncidentInfo>(),
     prompt: text("prompt").notNull(),
     state: text("state").$type<State>().notNull(),
     at: ms("at").notNull(),
@@ -136,6 +138,8 @@ export const wakeSummonses = pgTable(
     index("wake_summonses_state_updated_idx").on(t.state, t.updatedAt),
     index("wake_summonses_state_waiting_idx").on(t.state, t.waiting, t.updatedAt),
     index("wake_summonses_place_state_idx").on(t.place, t.state),
+    index("wake_summonses_agent_kind_idx").on(t.agent, t.state, t.kind, t.at),
+    index("wake_summonses_kind_idx").on(t.state, t.kind, t.updatedAt),
   ],
 );
 
@@ -168,7 +172,8 @@ export const WAKE_TABLES_SQL = `
 CREATE TABLE IF NOT EXISTS wake_places (
   id text PRIMARY KEY, agent text NOT NULL, owner text NOT NULL, scope text, tool text,
   machine text NOT NULL, platform text NOT NULL, key_hash text NOT NULL UNIQUE,
-  paired_at bigint NOT NULL, last_seen_at bigint, last_claim_at bigint, forgotten_at bigint
+  paired_at bigint NOT NULL, last_seen_at bigint, last_claim_at bigint, incidents_at bigint,
+  forgotten_at bigint
 );
 CREATE INDEX IF NOT EXISTS wake_places_agent_idx ON wake_places (agent);
 CREATE INDEX IF NOT EXISTS wake_places_scope_idx ON wake_places (scope);
@@ -181,7 +186,7 @@ CREATE INDEX IF NOT EXISTS wake_codes_scope_idx ON wake_codes (scope);
 CREATE TABLE IF NOT EXISTS wake_summonses (
   id text PRIMARY KEY, agent text NOT NULL, owner text NOT NULL, asked_by text NOT NULL,
   asker_name text, scope text, subject text NOT NULL, kind text NOT NULL, target jsonb NOT NULL,
-  repo text, branch text, "commit" text, prompt text NOT NULL, state text NOT NULL, at bigint NOT NULL,
+  repo text, branch text, incident jsonb, prompt text NOT NULL, state text NOT NULL, at bigint NOT NULL,
   updated_at bigint NOT NULL, opened_at bigint, reason text, place text, claimed_at bigint,
   finished_at bigint, run jsonb, waiting boolean
 );
@@ -192,7 +197,10 @@ CREATE INDEX IF NOT EXISTS wake_summonses_scope_idx ON wake_summonses (scope);
 ALTER TABLE wake_places ADD COLUMN IF NOT EXISTS last_claim_at bigint;
 ALTER TABLE wake_summonses ADD COLUMN IF NOT EXISTS asker_name text;
 ALTER TABLE wake_summonses ADD COLUMN IF NOT EXISTS waiting boolean;
-ALTER TABLE wake_summonses ADD COLUMN IF NOT EXISTS "commit" text;
+ALTER TABLE wake_summonses ADD COLUMN IF NOT EXISTS incident jsonb;
+ALTER TABLE wake_places ADD COLUMN IF NOT EXISTS incidents_at bigint;
+CREATE INDEX IF NOT EXISTS wake_summonses_agent_kind_idx ON wake_summonses (agent, state, kind, at);
+CREATE INDEX IF NOT EXISTS wake_summonses_kind_idx ON wake_summonses (state, kind, updated_at);
 CREATE INDEX IF NOT EXISTS wake_summonses_agent_at_idx ON wake_summonses (agent, at);
 CREATE TABLE IF NOT EXISTS wake_watch_codes (
   id text PRIMARY KEY, agent text NOT NULL, agent_name text NOT NULL, owner text NOT NULL,

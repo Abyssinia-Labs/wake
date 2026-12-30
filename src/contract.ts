@@ -28,6 +28,10 @@ export type Summons = {
   branch?: string;
   /** An incident's commit: where its fix starts, or what its check reads (the spec's "Incidents"). */
   commit?: string;
+  /** A check's: the version that broke, where to replay it, and the app's tools it may call. */
+  base?: string;
+  staging?: string;
+  tools?: string[];
   at: number;
 };
 export type Run = { prompt: string };
@@ -57,6 +61,21 @@ export const waitingRef = makeFunctionReference<
   { key: string; id: string; waiting: boolean },
   unknown
 >("wake:waiting");
+
+// Incidents have a list and a claim of their own (the spec's "Incidents"),
+// so a Wake that doesn't know to ask its owner's consent is never shown one.
+export const incidentsRef = makeFunctionReference<"query", { key: string }, unknown>(
+  "wake:incidents",
+);
+export const claimIncidentRef = makeFunctionReference<
+  "mutation",
+  { key: string; id: string },
+  unknown
+>("wake:claimIncident");
+/** Says that this place's Wake takes them: until one does, the app can't summon for an incident. */
+export const takesIncidentsRef = makeFunctionReference<"mutation", { key: string }, unknown>(
+  "wake:takesIncidents",
+);
 
 /** What a wake:* function throws for a key that no longer opens anything. */
 export const UNPAIRED = "UNPAIRED";
@@ -156,6 +175,13 @@ export function isCommit(v: unknown): v is string {
   return typeof v === "string" && /^([0-9a-f]{40}|[0-9a-f]{64})$/.test(v);
 }
 
+/** Tools by their own names: no pattern, nothing that could be read as another setting. */
+function isTools(v: unknown): v is string[] {
+  const named = (one: unknown): boolean =>
+    typeof one === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(one);
+  return Array.isArray(v) && v.length > 0 && v.length <= 16 && v.every(named);
+}
+
 export function asDiscovery(v: unknown): Discovery {
   if (!isRecord(v)) throw new ContractError("discovery");
   if (v.version !== CONTRACT) {
@@ -227,9 +253,20 @@ export function asSummons(v: unknown): Summons | null {
     summons.repo = v.repo;
     summons.branch = v.branch;
   }
-  // Left out when it isn't one, so the run is refused with a reason the app
-  // shows (incidents.ts), and ignored on any other kind, as before.
-  if (isIncidentKind(v.kind) && isCommit(v.commit)) summons.commit = v.commit;
+  if (!isIncidentKind(v.kind)) return summons;
+  // A commit is left out when it isn't one, so the run is refused with a
+  // reason the app shows (incidents.ts).
+  if (isCommit(v.commit)) summons.commit = v.commit;
+  if (isCommit(v.base)) summons.base = v.base;
+  // Both end up in what a check is told and may do: a wrong one, and it is no summons.
+  if (v.staging !== undefined) {
+    if (!isAppUrl(v.staging)) return null;
+    summons.staging = v.staging;
+  }
+  if (v.tools !== undefined) {
+    if (!isTools(v.tools)) return null;
+    summons.tools = v.tools;
+  }
   return summons;
 }
 

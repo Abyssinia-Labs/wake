@@ -1,5 +1,6 @@
 // A summons as the host and Wake read it back: the same shapes the Convex
 // component answers, so a host's code reads alike on either.
+import type { IncidentInfo } from "./incidents";
 import type { PlaceRow, RunInfo, State, SummonsRow, Target } from "./store";
 
 /** The spec's "nothing has claimed it in thirty minutes". */
@@ -32,9 +33,8 @@ export type PendingSummons = {
   target: Target;
   repo?: string;
   branch?: string;
-  commit?: string;
   at: number;
-};
+} & Partial<IncidentInfo>;
 
 export type PlaceView = {
   id: string;
@@ -67,16 +67,12 @@ export function viewOf(row: SummonsRow, now: number): SummonsView {
 }
 
 /** Where a summons's run works, as Wake and a device read it: a branch, and an incident's commit. */
-export function whereOf(row: SummonsRow): {
-  repo?: string;
-  branch?: string;
-  commit?: string;
-} {
-  if (!row.repo || !(row.branch || row.commit)) return {};
+export function whereOf(row: SummonsRow): { repo?: string; branch?: string; commit?: string } {
+  if (!row.repo || !(row.branch || row.incident)) return {};
   return {
     repo: row.repo,
     ...(row.branch ? { branch: row.branch } : {}),
-    ...(row.commit ? { commit: row.commit } : {}),
+    ...(row.incident ? { commit: row.incident.commit } : {}),
   };
 }
 
@@ -87,6 +83,7 @@ export function pendingOf(row: SummonsRow, app: string): PendingSummons {
     kind: row.kind,
     target: row.target,
     ...whereOf(row),
+    ...row.incident,
     at: row.at,
   };
 }

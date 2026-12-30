@@ -4,6 +4,7 @@
 // long its history; apart from wake.ts so the class stays the rules.
 import { overdue } from "./deadlines";
 import { WakeError } from "./errors";
+import { incidentInfo, isIncident } from "./incidents";
 import { checkSummons } from "./shape";
 import type { State, Target } from "./store";
 import { end } from "./upkeep";
@@ -20,8 +21,11 @@ export type SummonArgs = {
   target: Target;
   repo?: string;
   branch?: string;
-  /** With kind `incident` or `incident-check` only: the whole commit id to work from. */
+  /** An incident's alone: see incidents.ts, and the spec's "Incidents". */
   commit?: string;
+  base?: string;
+  staging?: string;
+  tools?: string[];
   prompt: string;
 };
 
@@ -39,6 +43,14 @@ export async function summon(c: WakeContext, o: SummonArgs): Promise<string> {
   checkSummons(o);
   // Revoked for good: nothing it is asked runs, so nothing is made to wait.
   if (await c.store.isRevoked(o.agent)) throw new WakeError("AGENT_UNAVAILABLE");
+  if (isIncident(o.kind)) {
+    // Its owner consented beforehand, so it never waits for a yes, and nobody else can ask for one.
+    if (o.askedBy !== o.owner) throw new WakeError("INVALID_SUMMONS", "askedBy is the owner");
+    const places = await c.store.placesOf(o.agent);
+    if (!places.some((place) => place.incidentsAt !== undefined)) {
+      throw new WakeError("NO_INCIDENT_PLACE");
+    }
+  }
   const now = c.now();
   for (const live of await c.store.liveAbout(o.subject, o.agent)) {
     // A claim whose machine went quiet, or an ask nobody took, blocks nothing.
@@ -57,10 +69,13 @@ export async function summon(c: WakeContext, o: SummonArgs): Promise<string> {
     return live.id;
   }
   const id = crypto.randomUUID();
+  const { commit: _c, base: _b, staging: _s, tools: _t, ...rest } = o;
+  const incident = incidentInfo(o);
   const opens = o.askedBy === o.owner;
   await c.store.insertSummons({
     id,
-    ...o,
+    ...rest,
+    ...(incident ? { incident } : {}),
     state: opens ? "open" : "asking",
     at: now,
     updatedAt: now,
@@ -77,7 +92,8 @@ export async function settle(c: WakeContext, o: SettleArgs): Promise<number> {
   for (const row of await c.store.liveAbout(o.subject, o.agent)) {
     if (!WAITING.includes(row.state) || (o.kind !== undefined && row.kind !== o.kind)) continue;
     const moved = await c.store.moveSummons(row.id, WAITING, {
-      state: o.state,
+      // Only its own run answers a check, so the host ends one without an answer.
+      state: row.kind === "incident-check" ? "dropped" : o.state,
       reason: o.reason.slice(0, 300),
       updatedAt: now,
     });

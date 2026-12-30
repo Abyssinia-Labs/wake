@@ -1,22 +1,24 @@
-// wake:pending, wake:claim and wake:finish, and the optional wake:started
-// and wake:waiting (the spec's "The functions"), behind the host's own
+// wake:pending, wake:claim and wake:finish, and the optional wake:started,
+// wake:waiting and incidents' own calls (the spec's "The functions"), behind the host's own
 // wrappers (client `exposeApi`), which give them their public names and the
 // app's name. Each finds the place by its key's hash and answers for that
 // place's agent only.
-import { ConvexError, v } from "convex/values";
+import { ConvexError, type Infer, v } from "convex/values";
 import type { Doc } from "./_generated/dataModel.js";
 import { type MutationCtx, mutation, type QueryCtx, query } from "./_generated/server.js";
 import { LEASE_MS } from "./deadlines.js";
 import { endSummons, takePrompt } from "./ends.js";
+import { INCIDENT_KINDS, isIncident, outcomeOf } from "./incidents.js";
 import { hashSecret, KEY_SHAPE } from "./keys.js";
 import { isRevoked } from "./revoke.js";
 import { target, tool } from "./schema.js";
 import { cleanReason, isRunReport } from "./shape.js";
 import { scheduleDue } from "./upkeep.js";
-import { whereOf } from "./views.js";
 
 /** Oldest first, at most this many: Wake runs two at a time. */
 const PENDING_LIMIT = 50;
+/** Of each kind of incident, in a list of their own. */
+const INCIDENTS_LIMIT = 10;
 /**
  * A place's last sight moves at most this often. `wake:pending` reads the
  * place row, so every write to it re-runs the subscription for nothing.
@@ -58,15 +60,22 @@ async function claimedBy(
   return row?.place === place._id && row.state === "claimed" ? row : null;
 }
 
-const pendingSummons = v.object({
+const listed = {
   id: v.string(),
   app: v.string(),
   kind: v.string(),
   target,
   repo: v.optional(v.string()),
   branch: v.optional(v.string()),
-  commit: v.optional(v.string()),
   at: v.number(),
+};
+const pendingSummons = v.object(listed);
+const pendingIncident = v.object({
+  ...listed,
+  commit: v.string(),
+  base: v.optional(v.string()),
+  staging: v.optional(v.string()),
+  tools: v.optional(v.array(v.string())),
 });
 
 /** wake:pending: the place's agent's open summonses, oldest first. No text. */
@@ -78,43 +87,108 @@ export const pending = query({
     const rows = await ctx.db
       .query("summonses")
       .withIndex("by_agent_state", (q) => q.eq("agent", place.agent).eq("state", "open"))
+      // Not here: a Wake from before incidents would run a fix without its owner's consent.
+      .filter((q) => q.and(...INCIDENT_KINDS.map((kind) => q.neq(q.field("kind"), kind))))
       .take(PENDING_LIMIT);
-    return rows.map((row) => ({
-      id: row._id,
-      app: args.app,
-      kind: row.kind,
-      target: row.target,
-      ...whereOf(row),
-      at: row.at,
-    }));
+    return rows.map((row) => pendingOf(row, args.app));
   },
 });
 
-/** wake:claim: the first place to ask wins; every other is told it lost. */
-export const claim = mutation({
-  args: { key: v.string(), id: v.string() },
-  returns: v.union(
-    v.object({ claimed: v.literal(true), run: v.object({ prompt: v.string() }) }),
-    v.object({ claimed: v.literal(false) }),
-  ),
+function pendingOf(row: Doc<"summonses">, app: string) {
+  return {
+    id: row._id as string,
+    app,
+    kind: row.kind,
+    target: row.target,
+    ...(row.repo && row.branch ? { repo: row.repo, branch: row.branch } : {}),
+    at: row.at,
+  };
+}
+
+/**
+ * wake:incidents: the place's agent's open incidents, apart from the rest,
+ * so only a Wake that knows to ask its owner's consent sees one, and no
+ * backlog of other work hides it.
+ */
+export const incidents = query({
+  args: { key: v.string(), app: v.string() },
+  returns: v.array(pendingIncident),
   handler: async (ctx, args) => {
     const place = await placeOf(ctx, args.key);
-    const id = ctx.db.normalizeId("summonses", args.id);
-    const row = id ? await ctx.db.get(id) : null;
-    if (!row || row.agent !== place.agent || row.state !== "open")
-      return { claimed: false as const };
-    const now = Date.now();
-    const prompt = await takePrompt(ctx, row);
-    // The lease: a day without a word from the run, and it fails (upkeep.ts).
-    await scheduleDue(ctx, row._id, now + LEASE_MS, {
-      state: "claimed",
-      place: place._id,
-      claimedAt: now,
-      updatedAt: now,
-    });
-    await seen(ctx, place, now, { lastClaimAt: now });
-    return { claimed: true as const, run: { prompt } };
+    const rows: Doc<"summonses">[] = [];
+    for (const kind of INCIDENT_KINDS) {
+      rows.push(
+        ...(await ctx.db
+          .query("summonses")
+          .withIndex("by_agent_state_kind", (q) =>
+            q.eq("agent", place.agent).eq("state", "open").eq("kind", kind),
+          )
+          .take(INCIDENTS_LIMIT)),
+      );
+    }
+    return rows
+      .sort((a, b) => a.at - b.at)
+      .flatMap((row) =>
+        row.incident && row.repo
+          ? [{ ...pendingOf(row, args.app), repo: row.repo, ...row.incident }]
+          : [],
+      );
   },
+});
+
+/** wake:takesIncidents: this place's Wake knows them. Kept once: `summon` makes one only for an agent with such a place. */
+export const takesIncidents = mutation({
+  args: { key: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const place = await placeOf(ctx, args.key);
+    if (place.incidentsAt === undefined) {
+      await ctx.db.patch(place._id, { incidentsAt: Date.now() });
+    }
+    return null;
+  },
+});
+
+const claimed = v.union(
+  v.object({ claimed: v.literal(true), run: v.object({ prompt: v.string() }) }),
+  v.object({ claimed: v.literal(false) }),
+);
+
+async function take(
+  ctx: MutationCtx,
+  args: { key: string; id: string },
+  incident: boolean,
+): Promise<Infer<typeof claimed>> {
+  const place = await placeOf(ctx, args.key);
+  const id = ctx.db.normalizeId("summonses", args.id);
+  const row = id ? await ctx.db.get(id) : null;
+  if (!row || row.agent !== place.agent || row.state !== "open") return { claimed: false };
+  if (isIncident(row.kind) !== incident) return { claimed: false };
+  const now = Date.now();
+  const prompt = await takePrompt(ctx, row);
+  // The lease: a day without a word from the run, and it fails (upkeep.ts).
+  await scheduleDue(ctx, row._id, now + LEASE_MS, {
+    state: "claimed",
+    place: place._id,
+    claimedAt: now,
+    updatedAt: now,
+  });
+  await seen(ctx, place, now, { lastClaimAt: now });
+  return { claimed: true, run: { prompt } };
+}
+
+/** wake:claim: the first place to ask wins; every other is told it lost. Never an incident. */
+export const claim = mutation({
+  args: { key: v.string(), id: v.string() },
+  returns: claimed,
+  handler: async (ctx, args) => await take(ctx, args, false),
+});
+
+/** wake:claimIncident: the same for an incident, and nothing else. */
+export const claimIncident = mutation({
+  args: { key: v.string(), id: v.string() },
+  returns: claimed,
+  handler: async (ctx, args) => await take(ctx, args, true),
 });
 
 /**
@@ -171,7 +245,9 @@ export const finish = mutation({
     const now = Date.now();
     // People read the reason in the host, so control characters go.
     const reason = args.reason === undefined ? undefined : cleanReason(args.reason);
-    await endSummons(ctx, row, args.outcome, reason, now);
+    // A check is done only with an answer for its commit (incidents.ts).
+    const how = outcomeOf(row, args.outcome, reason);
+    await endSummons(ctx, row, how.outcome, how.reason, now);
     await seen(ctx, place, now);
     return true;
   },

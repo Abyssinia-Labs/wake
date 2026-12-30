@@ -25,16 +25,16 @@ export const summonsView = v.object({
 });
 
 /** Where a summons's run works, as Wake and a device read it: a branch, and an incident's commit. */
-export function whereOf(row: Pick<Doc<"summonses">, "repo" | "branch" | "commit">): {
+export function whereOf(row: Pick<Doc<"summonses">, "repo" | "branch" | "incident">): {
   repo?: string;
   branch?: string;
   commit?: string;
 } {
-  if (!row.repo || !(row.branch || row.commit)) return {};
+  if (!row.repo || !(row.branch || row.incident)) return {};
   return {
     repo: row.repo,
     ...(row.branch ? { branch: row.branch } : {}),
-    ...(row.commit ? { commit: row.commit } : {}),
+    ...(row.incident ? { commit: row.incident.commit } : {}),
   };
 }
 

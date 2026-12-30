@@ -155,6 +155,7 @@ describe("runSummons", () => {
     clones: join(home, "clones.json"),
     daily: join(home, "daily.json"),
     attempts: join(home, "incidents.json"),
+    fixes: join(home, "fixes.json"),
     asked: join(home, "asked-repos.json"),
     history: join(home, "runs.json"),
     stops: join(home, "stop"),

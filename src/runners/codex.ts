@@ -7,10 +7,12 @@
 // command outside its sandbox as Claude Code and Cursor can, so Wake pushes
 // the branch after the run (run.ts). The rules ride at the head of the
 // prompt, read from stdin: Codex takes no appended system prompt.
+import { join } from "node:path";
 import { type ClaudeResult, type ClaudeRun, rules, type Spawn, spawnClaude } from "../claude";
-import { runEnv } from "../launchers";
+import { asData } from "../incident-rules";
+import { runEnv, runGit } from "../launchers";
 import { modelArgs } from "../models";
-import { checkFence } from "./codex-check";
+import { callFailed, checkFence, type Seen, see } from "./codex-check";
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
@@ -35,6 +37,8 @@ export function codexFence(o: ClaudeRun): string[] {
     ...(o.readDenials ?? []).map((path): [string, string] => [path, "none"]),
     [":workspace_roots", "write"],
     [":tmpdir", "write"],
+    // Codex guards the .git of the folder it starts in; a check's is one below.
+    ...(o.check ? [[join(o.check.folder, ".git"), "read"] as [string, string]] : []),
   ];
   const table = entries.map(([path, access]) => `${tomlString(path)}=${tomlString(access)}`);
   const off =
@@ -47,7 +51,12 @@ export function codexFence(o: ClaudeRun): string[] {
     "-c",
     `permissions.wake.filesystem={${table.join(",")}}`,
     ...off,
-    ...(o.check ? checkFence(o.check.others) : []),
+    ...(o.check ? checkFence(o.check) : []),
+    // Its shell starts from the person's settings, not from the environment alone.
+    ...Object.entries(runGit(o)).flatMap(([name, value]) => [
+      "-c",
+      `shell_environment_policy.set.${name}=${tomlString(value)}`,
+    ]),
   ];
 }
 
@@ -84,7 +93,8 @@ export function codexArgs(o: ClaudeRun): string[] {
 }
 
 export function codexPrompt(o: ClaudeRun): string {
-  return `${rules({ ...o, tool: "codex" })}\n\n---\n\n${o.prompt}`;
+  const said = o.check ? asData(o.prompt) : o.prompt;
+  return `${rules({ ...o, tool: "codex" })}\n\n---\n\n${said}`;
 }
 
 function oneLine(text: string, max: number): string {
@@ -129,7 +139,8 @@ export async function runCodex(o: ClaudeRun, spawn: Spawn = spawnClaude): Promis
   // Codex can finish a turn (and exit zero) after a refused MCP call.
   // Only a successful retry on the same server and tool resolves it.
   const blocked = new Set<string>();
-  const env = runEnv(o.bin);
+  const seen: Seen = { commands: [], calls: [] };
+  const env = runEnv(o.bin, runGit(o));
   const done = await spawn(codexArgs(o), {
     cwd: o.cwd,
     ...(env ? { env } : {}),
@@ -145,17 +156,11 @@ export async function runCodex(o: ClaudeRun, spawn: Spawn = spawnClaude): Promis
           }
           if (event.type === "item.completed" && isRecord(event.item)) {
             const call = event.item;
+            see(seen, call);
             if (call.type === "agent_message" && typeof call.text === "string") last = call.text;
             if (call.type === "mcp_tool_call") {
               const key = JSON.stringify([call.server, call.tool]);
-              const result = isRecord(call.result) ? call.result : {};
-              if (
-                call.status === "failed" ||
-                call.error != null ||
-                result.isError === true ||
-                result.is_error === true
-              )
-                blocked.add(key);
+              if (callFailed(call)) blocked.add(key);
               else if (call.status === "completed" && call.server && call.tool) blocked.delete(key);
             }
           }
@@ -182,5 +187,5 @@ export async function runCodex(o: ClaudeRun, spawn: Spawn = spawnClaude): Promis
       ok: false,
       reason: "A Codex tool call failed. Check the connection and tool approvals before retrying.",
     };
-  return { ok: true, ...(last === undefined ? {} : { said: last }) };
+  return { ok: true, ...(last === undefined ? {} : { said: last }), ...(o.check ? { seen } : {}) };
 }

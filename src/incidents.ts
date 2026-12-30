@@ -43,8 +43,13 @@ export function incidentRefusal(
       tool === "cursor" ? " Cursor's sandbox doesn't hide credentials, so it runs neither." : "";
     return `${TOOL_NAMES[wanted]} ${role === "fix" ? "writes an incident's fix" : "checks an incident's fix"}, and this agent runs in ${TOOL_NAMES[tool]}.${why}`;
   }
-  return summons.commit ? null : NO_COMMIT;
+  if (!summons.commit) return NO_COMMIT;
+  if (role === "check" && (!summons.base || summons.base === summons.commit)) return NO_BASE;
+  return null;
 }
+
+const NO_BASE =
+  "A check names the version that broke as its base, by its whole commit id, and this one doesn't.";
 
 /**
  * The slots ordinary runs leave free: one once an incident could start here,
@@ -59,10 +64,20 @@ export function incidentSlots(config: Config): number {
   return possible ? 1 : 0;
 }
 
-/** What an incident's attempts are counted under: fixes by the incident, checks by the commit too. */
+/** An incident as the app names it. */
+export function incidentOf(app: Pick<PairedApp, "domain">, summons: Summons): string {
+  return `${app.domain} ${summons.target.kind} ${summons.target.ref}`;
+}
+
+/**
+ * What an incident's attempts are counted under: a fix by its incident, a
+ * check by what it reads. The app words the incident's name, so checks
+ * counted by it could go on for ever.
+ */
 export function attemptKey(app: Pick<PairedApp, "domain">, summons: Summons): string {
-  const incident = `${app.domain} ${summons.target.kind} ${summons.target.ref}`;
-  return summons.kind === INCIDENT_CHECK ? `${incident} check ${summons.commit}` : incident;
+  return summons.kind === INCIDENT_CHECK
+    ? `check ${summons.repo?.toLowerCase()} ${summons.commit}`
+    : incidentOf(app, summons);
 }
 
 export function outOfAttempts(summons: Pick<Summons, "kind">): string {

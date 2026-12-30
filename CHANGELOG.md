@@ -13,18 +13,31 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
 - **An app's incidents can start a fix by themselves, where you allow it.** `wakectl incidents
   allow <owner/name>` lets an app that notices something broke start a run in that repository
   with nobody asking; `wakectl incidents remove` takes it back. Nothing changes until you do.
-  Then one of your two runs at once is kept for incidents, so one never waits behind two long
-  tasks and other work goes one at a time. An incident's run has 45 minutes (`wakectl limits
+  Then one of your two runs at once is kept for incidents and one for other work, so neither
+  waits behind the other. An incident's run has 45 minutes from its claim (`wakectl limits
   incident-stop-after`) and two attempts, starts from the version that broke rather than the
   default branch, and never merges.
 - **Codex can check an incident's fix without being able to change it.** The check is a new
-  session in a folder of its own at the exact commit. It can't commit, push or use any MCP server
-  but the app's, and it ends with a yes or a no for that commit, which the app hears.
+  session in a folder of its own at the exact commit, where nothing the fix brings along can
+  instruct it. It can't commit or push, and may call only the app's tools the app names. It says
+  yes only for a test Wake saw fail without the fix and pass with it.
 - **`wakectl status --json` says where incidents may start runs.** `incidents` lists them by
   app, and `settings.incidentTimeoutMinutes` is their limit.
 
+### Changed
+
+- **No run starts while Wake can't read or keep the day's count of them.** A damaged count used to
+  read as an empty day. `wakectl logs` says so; delete `daily.json` in Wake's folder to start over.
+
+### Fixed
+
+- **A run that ignores its time limit or `wakectl stop` is ended for certain.** Wake asks first,
+  and ten seconds later kills it with what it started, so it no longer holds one of your runs.
+
 ### Security
 
+- **A clone counts as GitHub's only when its address is exactly github.com.** One at a host that
+  merely contains the name, such as `evil-github.com`, matched an approved repository too.
 - **A Claude Code run can no longer write git's replacement refs.** They could show one commit's
   content in place of another's in your clone.
 

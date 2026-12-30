@@ -5,11 +5,14 @@ import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { type Exec, git } from "./exec";
 
+// GitHub's own host and nothing around it: `evil-github.com/…` and
+// `elsewhere.example/github.com/…` name the same owner/name, and aren't it.
+const GITHUB =
+  /^(?:(?:https?|ssh|git):\/\/(?:[^/@\s]+@)?github\.com(?::\d+)?\/+|(?:[^/@:\s]+@)?github\.com:\/*)([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/i;
+
 /** `owner/name`, lower-cased, from any GitHub remote URL, or null. */
 export function repoFromRemote(url: string): string | null {
-  const match = url
-    .trim()
-    .match(/github\.com[:/]+([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/);
+  const match = url.trim().match(GITHUB);
   if (!match?.[1] || !match[2]) return null;
   return `${match[1]}/${match[2]}`.toLowerCase();
 }

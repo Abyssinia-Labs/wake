@@ -3,14 +3,13 @@
 // skips a summons that breaks one, so it is refused when it is made rather
 // than written as a row nobody can run.
 import { WakeError } from "./errors";
+import { badIncident, type IncidentShape, isIncident } from "./incidents";
 
 export const APP = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const KIND = /^[a-z][a-z_-]{0,31}$/;
 const LABEL = /^[^\p{Cc}\p{Cf}]{1,64}$/u;
 const REPO = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_.][A-Za-z0-9_.-]*$/;
 const BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
-/** A whole commit id, SHA-1 or SHA-256, in lower case. */
-const COMMIT = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
 const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/;
 export const MAX_PROMPT = 64 * 1024;
 
@@ -39,13 +38,9 @@ export function isBranch(text: string): boolean {
   );
 }
 
-export type SummonsShape = {
+export type SummonsShape = IncidentShape & {
   askerName?: string;
-  kind: string;
   target: { kind: string; ref: string; url: string };
-  repo?: string;
-  branch?: string;
-  commit?: string;
   prompt: string;
 };
 
@@ -59,18 +54,9 @@ export function checkSummons(s: SummonsShape): void {
   if (!KIND.test(s.target.kind)) bad("target.kind");
   if (!LABEL.test(s.target.ref)) bad("target.ref");
   if (!isUrl(s.target.url)) bad("target.url");
-  // An incident names the commit its fix starts from; its check has that and
-  // no branch, so a Wake from before checks doesn't run it as work on one.
-  const incident = s.kind === "incident" || s.kind === "incident-check";
-  if (incident) {
-    if (s.repo === undefined) bad("repo");
-    if (s.commit === undefined || !COMMIT.test(s.commit)) bad("commit");
-  } else if (s.commit !== undefined) {
-    bad("commit is an incident's");
-  }
-  if (s.kind === "incident-check") {
-    if (s.branch !== undefined) bad("a check has no branch");
-  } else if ((s.repo === undefined) !== (s.branch === undefined)) {
+  const wrong = badIncident(s, isUrl);
+  if (wrong) bad(wrong);
+  if (!isIncident(s.kind) && (s.repo === undefined) !== (s.branch === undefined)) {
     bad("repo and branch come together");
   }
   if (s.repo !== undefined && (!REPO.test(s.repo) || s.repo.includes(".."))) bad("repo");

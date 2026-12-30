@@ -113,11 +113,24 @@ describe("the incident slot", () => {
     expect(going).toEqual(["i1", "t1", "t2"]);
   });
 
-  test("three incidents still make two runs at once, the most there ever are", async () => {
+  test("three incidents leave a slot to other work, and with one slot none", async () => {
+    const three = [incident("i1", 1), incident("i2", 2), incident("i3", 3)];
     const { sch, going } = scheduler(consented);
-    sch.offer(fakePlace(), [incident("i1", 1), incident("i2", 2), incident("i3", 3)]);
+    const place = fakePlace();
+    sch.offer(place, three);
     await settle();
-    expect(going).toEqual(["i1", "i2"]);
+    expect(going).toEqual(["i1"]);
+    sch.offer(place, [...three, ordinary("t1", 4)]);
+    await settle();
+    expect(going).toEqual(["i1", "t1"]);
+    const four = scheduler({ ...consented, maxRuns: 4 });
+    four.sch.offer(fakePlace(), [...three, incident("i4", 4)]);
+    await settle();
+    expect(four.going).toEqual(["i1", "i2", "i3"]);
+    const one = scheduler({ ...consented, maxRuns: 1 });
+    one.sch.offer(fakePlace(), three);
+    await settle();
+    expect(one.going).toEqual(["i1"]);
   });
 
   test("nobody consented: both slots are ordinary runs', as before", async () => {
@@ -196,7 +209,7 @@ describe("an incident this machine won't run", () => {
     const place = fakePlace();
     sch.offer(place, [incident("i1", 1)]);
     config = consented;
-    now = 21_000;
+    now = 91_000;
     sch.poke();
     await settle();
     expect(going).toEqual(["i1"]);

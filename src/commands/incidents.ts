@@ -54,7 +54,7 @@ export function consentNotes(config: Config, domain: string): string[] {
   return [
     `  Claude Code writes the fix and Codex checks it: at most ${MOST_ATTEMPTS} attempts an incident, ${Math.min(config.incidentTimeoutMinutes, config.runTimeoutMinutes)} min each. No run merges.`,
     config.maxRuns > 1
-      ? "  One of your two runs at once is now kept for incidents, so other work goes one at a time."
+      ? `  One of your ${config.maxRuns} runs at once is now kept for incidents, and one is always left for other work.`
       : "  You let one run go at once, so an incident waits for it to end: wakectl limits runs 2 keeps one free.",
     ...(tools.includes("claude")
       ? []
@@ -76,7 +76,7 @@ export async function incidents(
   if (!isRepo(repo)) throw new Error(`${repo} isn't owner/name, as on GitHub.`);
   const domain = domainOf(config, app);
   const next = nextIncidents(config, action, domain, repo);
-  await saveConfig(next);
+  await saveConfig(next, { consents: true });
   const name = bold(repo.toLowerCase());
   if (action === "remove") {
     return say(`${mark.ok()} ${bold(domain)}'s incidents no longer start runs in ${name} here`);

@@ -97,8 +97,10 @@ describe("a summons's branch", () => {
 describe("an incident's summons", () => {
   const commit = "0123456789abcdef0123456789abcdef01234567";
   const target = { kind: "incident", ref: "INC-1", url: "https://acme.dev/i/1" };
-  const check = { kind: "incident-check", target, repo: "acme/widgets", commit, prompt: "Check." };
-  const fix = { ...check, kind: "incident", branch: "inc-1" };
+  const base = "f".repeat(40);
+  const kind = "incident-check";
+  const check = { kind, target, repo: "acme/widgets", commit, base, prompt: "Check." };
+  const fix = { ...check, kind: "incident", branch: "inc-1", base: undefined };
 
   test("a fix names a repository, a branch and a commit; a check has no branch", () => {
     expect(() => checkSummons(fix)).not.toThrow();
@@ -115,5 +117,26 @@ describe("an incident's summons", () => {
     }
     expect(() => checkSummons({ ...fix, kind: "assigned" })).toThrow("commit is an incident's");
     expect(() => checkSummons({ ...fix, kind: "assigned", commit: undefined })).not.toThrow();
+  });
+
+  test("a check names the broken version, and staging only with a tool to reach it", () => {
+    const url = "https://pr-7.staging.acme.dev";
+    expect(() => checkSummons(check)).not.toThrow();
+    expect(() => checkSummons({ ...check, staging: url, tools: ["replayEvent"] })).not.toThrow();
+    for (const bad of [undefined, "main", commit]) {
+      expect(() => checkSummons({ ...check, base: bad })).toThrow("base");
+    }
+    expect(() => checkSummons({ ...check, staging: url })).toThrow("staging");
+    expect(() => checkSummons({ ...check, staging: "staging", tools: ["a"] })).toThrow("staging");
+    for (const tools of [[], ["a b"], ["*"], Array.from({ length: 17 }, (_, i) => `t${i}`)]) {
+      expect(() => checkSummons({ ...check, tools })).toThrow("tools");
+    }
+    expect(() => checkSummons({ ...fix, base })).toThrow("base is a check's");
+    expect(() => checkSummons({ ...fix, tools: ["a"] })).toThrow("tools is a check's");
+  });
+
+  test("a kind that only looks like an incident's is refused, a word of its own is not", () => {
+    expect(() => checkSummons({ ...fix, kind: "incident_fix", commit: undefined })).toThrow("kind");
+    expect(() => checkSummons({ ...fix, kind: "incidental", commit: undefined })).not.toThrow();
   });
 });

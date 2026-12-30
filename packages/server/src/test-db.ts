@@ -6,6 +6,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { drizzle as sqliteProxy } from "drizzle-orm/sqlite-proxy";
 import { drizzleStore, WAKE_TABLES_SQL } from "./drizzle";
+import { wakeHandler } from "./handler";
 import { sqliteStore, WAKE_SQLITE_TABLES } from "./sqlite";
 import type { WakeStore } from "./store";
 import { Wake, type WakeOptions } from "./wake";
@@ -78,6 +79,14 @@ export async function pairedKey(
     tool: "claude",
   });
   return (await wake.pair({ code, machine: { name: machine, platform: "darwin" } })).placeKey;
+}
+
+/** What a Wake that takes incidents does with its key: ask for them once. */
+export async function announce(wake: Wake, key: string): Promise<void> {
+  const headers = { authorization: `Bearer ${key}`, accept: "application/json" };
+  const url = "https://acme.dev/wake/v1/pending?incidents=1";
+  const answer = await wakeHandler(wake)(new Request(url, { headers }));
+  if (answer?.status !== 200) throw new Error(`announce: ${answer?.status}`);
 }
 
 /** A device of `agent`'s owner, added with a watch code as the owner's app would. */

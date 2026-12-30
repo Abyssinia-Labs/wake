@@ -113,17 +113,19 @@ async function placeRoute(
   if (!key) return unpaired();
   if (req.method === "GET" && route === "pending") {
     const place = await wake.placeOf(key);
+    const asks = { incidents: new URL(req.url).searchParams.get("incidents") === "1" };
+    if (asks.incidents) await wake.takesIncidents(place);
     if (req.headers.get("accept")?.includes("text/event-stream")) {
-      return pendingStream(wake, key, place.agent, o);
+      return pendingStream(wake, key, place.agent, o, asks);
     }
-    return json(200, await wake.pending(key));
+    return json(200, await wake.pending(key, asks));
   }
   if (req.method !== "POST") return null;
   const body = await bodyOf(req);
   const id = text(body.id, 128);
   if (route === "claim") {
     if (!id) return invalidBody("{ id }");
-    return json(200, await wake.claim(key, id));
+    return json(200, await wake.claim(key, id, { incidents: body.incidents === true }));
   }
   if (route === "started") {
     const run = typeof body.run === "object" && body.run !== null ? body.run : null;

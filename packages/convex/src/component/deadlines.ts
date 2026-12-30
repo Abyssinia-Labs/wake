@@ -5,6 +5,7 @@
 // `@abyssinia-labs/wake-server`'s.
 import type { Doc } from "./_generated/dataModel.js";
 import type { Ended } from "./ends.js";
+import { isIncident } from "./incidents.js";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -18,6 +19,9 @@ export const ASK_MS = 7 * DAY;
 /** An open summons no machine has claimed this long is dropped. */
 export const OPEN_MS = 7 * DAY;
 
+/** An open incident no machine has claimed this long fails: a fix that starts days later helps nobody. */
+export const INCIDENT_OPEN_MS = HOUR;
+
 /** A pair or watch code is deleted this long after it expires. */
 export const CODE_KEEP_MS = HOUR;
 /** A forgotten place or device is deleted this long after. */
@@ -29,6 +33,8 @@ export const QUIET = "No word from the machine in 24 hours.";
 export const QUIET_WAITING = "No word from the machine in 7 days.";
 export const UNANSWERED = "Nobody answered in 7 days.";
 export const UNTAKEN = "No machine took it in 7 days.";
+export const INCIDENT_UNTAKEN =
+  "No machine that takes incidents claimed it in an hour. Is Wake running and up to date?";
 export const PLACE_FORGOTTEN = "The machine was forgotten.";
 
 /**
@@ -40,7 +46,8 @@ export function deadlineOf(row: Doc<"summonses">): number | null {
     return row.updatedAt + (row.waiting ? WAITING_LEASE_MS : LEASE_MS);
   }
   if (row.state === "asking") return row.updatedAt + ASK_MS;
-  if (row.state === "open") return row.updatedAt + OPEN_MS;
+  if (row.state === "open")
+    return row.updatedAt + (isIncident(row.kind) ? INCIDENT_OPEN_MS : OPEN_MS);
   return null;
 }
 
@@ -49,5 +56,6 @@ export function endingOf(row: Doc<"summonses">): { state: Ended; reason: string 
   if (row.state === "claimed") {
     return { state: "failed", reason: row.waiting ? QUIET_WAITING : QUIET };
   }
+  if (isIncident(row.kind)) return { state: "failed", reason: INCIDENT_UNTAKEN };
   return { state: "dropped", reason: row.state === "asking" ? UNANSWERED : UNTAKEN };
 }

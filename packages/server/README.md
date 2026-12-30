@@ -37,10 +37,11 @@ export {
 
 (or run `WAKE_TABLES_SQL`, which is safe to run again).
 
-**Upgrading from 0.6?** Incidents add one column,
-`wake_summonses.commit`. Migrate it before you deploy the new release:
-drizzle-kit finds it, and `WAKE_TABLES_SQL` run again adds it. On SQLite,
-run `WAKE_SQLITE_0_7_UPGRADE` once.
+**Upgrading from 0.6?** Incidents add two columns,
+`wake_summonses.incident` and `wake_places.incidents_at`, and two indexes.
+Migrate before you deploy the new release: drizzle-kit finds them, and
+`WAKE_TABLES_SQL` run again adds them. On SQLite, run
+`WAKE_SQLITE_0_7_UPGRADE` once.
 
 **Upgrading from 0.5?** 0.6 added two tables (`wake_limits` for
 rate limits, `wake_revoked` for revoked agents) and indexes, and no
@@ -180,7 +181,7 @@ The same calls as the Convex component:
 | Call | When |
 | --- | --- |
 | `wake.issueCode({ agent, agentName, owner, scope?, tool? })` | Your "pair Wake" tool. Answer with `pairCommand(domain, code)`. |
-| `wake.summon({ agent, owner, askedBy, askerName?, scope?, subject, kind, target, repo?, branch?, commit?, prompt })` | A person assigned or mentioned an agent. `askerName` is how the owner's devices say who asks. |
+| `wake.summon({ agent, owner, askedBy, askerName?, scope?, subject, kind, target, repo?, branch?, commit?, base?, staging?, tools?, prompt })` | A person assigned or mentioned an agent. `askerName` is how the owner's devices say who asks. `commit` and after are an incident's, below. |
 | `wake.answer({ id, yes })` | The owner answered a summons someone else made, in your app. |
 | `wake.settle({ subject, agent?, kind?, state, reason })` | It stopped being wanted: unassigned, closed, answered. |
 | `wake.forSubject(subject)` | Each agent's latest summons where it was made, with its `run` (name, tool, machine, and the session for the owner's eyes). |
@@ -209,13 +210,16 @@ const target = { kind: "incident", ref: "INC-7", url: "https://acme.dev/i/INC-7"
 const repo = "acme/widgets";
 // Claude Code writes the fix, from what is live or the release that was rolled back.
 await wake.summon({ agent: claude, owner, askedBy: owner, subject: "INC-7", kind: "incident", target, repo, branch: "inc-7-fix", commit: liveCommit, prompt });
-// Codex checks one commit of it: no branch, and a subject per commit, since a live summons is joined.
-await wake.summon({ agent: codex, owner, askedBy: owner, subject: `INC-7:${fixCommit}`, kind: "incident-check", target, repo, commit: fixCommit, prompt });
+// Codex checks one commit of it against what broke: no branch, and a subject per commit, since a
+// live summons is joined. `tools` are your MCP tools it may call, and with `staging` a yes needs a
+// replay there by one of them.
+await wake.summon({ agent: codex, owner, askedBy: owner, subject: `INC-7:${fixCommit}`, kind: "incident-check", target, repo, commit: fixCommit, base: liveCommit, tools: ["getIncident", "replayEvent"], staging, prompt });
 ```
 
 The check ends `done` with the reason `yes <commit>: why` or
 `no <commit>: why`; `failed` means there is no answer. `hooks.ended` hears
-both. The spec's [Incidents](../../docs/spec/wake-v1.md#incidents) has the
+both. `summon` throws `NO_INCIDENT_PLACE` while no machine of the agent's
+runs a Wake that takes incidents: tell its owner to update it. The spec's [Incidents](../../docs/spec/wake-v1.md#incidents) has the
 rules, what the prompt should say and what a machine refuses.
 
 **Keep your own record in step: `hooks.ended`.** A summons ends in many

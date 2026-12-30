@@ -8,18 +8,22 @@ import { checkClone } from "./clone-guard";
 import { approveLine } from "./commands/repos";
 import { type Config, type PairedApp, type Paths, repoApproved } from "./config";
 import type { AgentTool, Summons } from "./contract";
-import { incidentRole } from "./incidents";
+import { prepareFix, tipOf } from "./fix-worktree";
+import { incidentOf, incidentRole } from "./incidents";
 import { installDependencies } from "./install";
+import { messageOf } from "./log";
 import { madeBranches, madeWorktrees, rememberBranch, rememberWorktree } from "./made";
 import { findClone } from "./repos";
 import type { RunDeps } from "./run";
-import { isMade, prepareWorktree, worktreeRoot } from "./worktree";
+import { isMade, type Prepared, prepareWorktree, worktreeRoot } from "./worktree";
 
 export type RunPlace = {
   cwd: string;
   /** The clone and its default branch, when the run has a repository. */
   clone: string;
   defaultBranch?: string;
+  /** Where a check's agent starts: the folder its worktree is in (check-worktree.ts). */
+  desk?: string;
 };
 
 /**
@@ -69,31 +73,57 @@ export async function settlePlace(
   await checkClone(exec, clone, o.paths.clones);
   const root = worktreeRoot(tool, clone);
   if (check) {
-    const { cwd, defaultBranch } = await prepareCheck(exec, {
+    const { cwd, desk, defaultBranch } = await prepareCheck(exec, {
       clone,
       commit: check,
+      base: summons.base ?? "",
       root,
       id: o.deps.newId(),
     });
     await rememberWorktree(o.paths.made, cwd);
-    await installDependencies(exec, cwd, (line) => o.onEvent?.(line));
-    return { cwd, clone, defaultBranch };
+    await install(cwd, o);
+    return { cwd, desk, clone, defaultBranch };
   }
   const branch = summons.branch ?? "";
-  const prepared = await prepareWorktree(exec, {
-    clone,
-    branch,
-    root,
-    // An incident's fix starts from the version that broke, never the default branch.
-    ...(incidentRole(summons) && summons.commit ? { from: summons.commit } : {}),
-    ours: async (path) => isMade(await madeWorktrees(o.paths.made), path),
-    madeBranch: async (name) =>
-      (await (o.deps.madeBranches ?? (() => madeBranches(o.paths.branches)))()).includes(
-        `${clone}#${name}`,
-      ),
-  });
+  const prepared =
+    incidentRole(summons) === "fix"
+      ? await fixPlace(summons, app, { clone, branch, root }, o)
+      : await prepareWorktree(exec, {
+          clone,
+          branch,
+          root,
+          ours: async (path) => isMade(await madeWorktrees(o.paths.made), path),
+          madeBranch: async (name) =>
+            (await (o.deps.madeBranches ?? (() => madeBranches(o.paths.branches)))()).includes(
+              `${clone}#${name}`,
+            ),
+        });
   await rememberWorktree(o.paths.made, prepared.cwd);
   if (prepared.created) await rememberBranch(o.paths.branches, clone, branch);
-  await installDependencies(exec, prepared.cwd, (line) => o.onEvent?.(line));
+  await install(prepared.cwd, o);
   return { cwd: prepared.cwd, clone, defaultBranch: prepared.defaultBranch };
+}
+
+/** An install that can't even start, an incident's out of time, leaves a place that is cleaned up like any other. */
+async function install(
+  cwd: string,
+  o: { deps: RunDeps; onEvent?: (line: string) => void },
+): Promise<void> {
+  const say = (line: string): void => o.onEvent?.(line);
+  await installDependencies(o.deps.exec, cwd, say).catch((error) =>
+    say(`dependencies weren't installed: ${messageOf(error)}`),
+  );
+}
+
+/** An incident's fix starts from the version that broke, on a branch nobody else had a hand in. */
+async function fixPlace(
+  summons: Summons,
+  app: PairedApp,
+  where: { clone: string; branch: string; root: string },
+  o: { paths: Paths; deps: RunDeps },
+): Promise<Prepared> {
+  const { repo = "", commit = "" } = summons;
+  const fix = { incident: incidentOf(app, summons), repo, commit, branch: where.branch };
+  const tip = await tipOf(o.paths.fixes, fix);
+  return await prepareFix(o.deps.exec, { ...where, commit, tip });
 }

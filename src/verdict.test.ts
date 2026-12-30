@@ -34,9 +34,17 @@ describe("a yes", () => {
     // The field itself is part of the shape.
     const { request: _request, ...without } = yes;
     expect(read(without)).toBeNull();
-    expect(read({ ...yes, picture: { path: "/orders" } })?.picture).toEqual({ path: "/orders" });
-    for (const bad of [{ path: "//elsewhere.example" }, { path: "/a", url: "x" }, "/a"]) {
-      expect(read({ ...yes, picture: bad })).toMatchObject({ pass: true, picture: null });
+    expect(read({ ...yes, picture: { path: "/orders", signedIn: true } })?.picture).toEqual({
+      path: "/orders",
+      signedIn: true,
+    });
+    // A place on the page is that page. A route after the # is one nobody would see in the path.
+    const at = (path: string) => read({ ...yes, picture: { path, signedIn: false } })?.picture;
+    expect(at("/orders#summary")).toEqual({ path: "/orders", signedIn: false });
+    for (const path of ["//elsewhere.example", "https://elsewhere.example/", "/#/orders", "", "#a"])
+      expect([path, at(path)]).toEqual([path, "unread"]);
+    for (const bad of [{ path: "/a" }, { path: "/a", signedIn: false, url: "x" }, "/a"]) {
+      expect(read({ ...yes, picture: bad })).toMatchObject({ pass: true, picture: "unread" });
     }
   });
 
@@ -137,7 +145,7 @@ test("the app hears that it rests on no evidence, on one short line without this
   // Nothing in it, or in the log, says that Wake saw anything.
   expect(`${reason} ${answerLine(answer)}`).not.toMatch(/failed|passed|saw|exit|replay/i);
   // Why Wake has no proof goes first, so that it isn't what is cut.
-  expect(answerReason(answer, SHA, folders, "it couldn't run")).toStartWith(
+  expect(answerReason(answer, SHA, folders, { unproved: "it couldn't run" })).toStartWith(
     `yes ${SHA} evidence=none: No proof: it couldn't run. The test is `,
   );
   const long = { ...answer, pass: false, why: "x".repeat(400) };
@@ -157,7 +165,7 @@ test("the app hears that it rests on no evidence, on one short line without this
   for (const why of [`it sent ${key}`, `${"x ".repeat(105)}${key}`]) {
     for (const said of [
       answerReason({ pass: false, why, test: null, request: null, picture: null }, SHA, []),
-      answerReason(answer, SHA, [], why),
+      answerReason(answer, SHA, [], { unproved: why, unlooked: "not yet" }),
     ]) {
       expect(said).not.toContain("a1B2");
     }

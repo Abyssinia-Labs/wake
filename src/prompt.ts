@@ -86,12 +86,13 @@ export async function text(io: Io, question: string): Promise<string> {
 /**
  * Lines for each of `questions` that must not be seen: typed unshown in a
  * terminal, or read from a pipe, one a line. Never an argument, which `ps`
- * and the shell's history would show.
+ * and the shell's history would show. As they were typed, but for the line's
+ * end: a password may begin or end with a space.
  */
 export async function hiddenLines(questions: readonly string[]): Promise<string[]> {
   if (!process.stdin.isTTY) {
     const lines = (await Bun.stdin.text()).split(/\r?\n/);
-    return questions.map((_, i) => (lines[i] ?? "").trim());
+    return questions.map((_, i) => lines[i] ?? "");
   }
   const nowhere = new Writable({ write: (_chunk, _encoding, done) => done() });
   const rl = createInterface({ input: process.stdin, output: nowhere, terminal: true });
@@ -99,7 +100,7 @@ export async function hiddenLines(questions: readonly string[]): Promise<string[
   try {
     for (const question of questions) {
       say(`${bold(question)} ${dim("(what you type isn't shown)")}`);
-      answers.push((await rl.question("")).trim());
+      answers.push(await rl.question(""));
     }
   } finally {
     rl.close();

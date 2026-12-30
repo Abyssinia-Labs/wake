@@ -19,9 +19,22 @@ import { isOrigin, isStagingPath, MOST_ALSO, type StagingSetting } from "../prov
 import { commitNow } from "../prove/which-staging";
 import { bold, cyan, dim, mark } from "../ui";
 import { domainOf, incidentsLine } from "./repos";
+import { SIGN_IN_FORM, stagingSignIn } from "./staging-sign-in";
 
 const FORM = "--url https://staging.example.com --commit-at /api/version";
-const USAGE = `usage: wakectl staging [allow|remove <owner/name>] ${FORM} [--access] [--pictures [--also <https://…>]…] [--app <domain>]`;
+const USAGE = `usage: wakectl staging [allow|remove <owner/name>] ${FORM} [--access] [--pictures [--also <https://…>]…] [--app <domain>]\n       ${SIGN_IN_FORM} [--app <domain>]`;
+
+/** An address, and all that its owner allowed there. */
+function about(one: StagingSetting): string {
+  const all = [`${one.origin}, its commit at ${one.commitAt}`];
+  if (one.access) all.push("with a service token");
+  if (one.pictures) all.push("and pictures of its pages");
+  for (const other of one.also ?? []) all.push(`which load from ${other}`);
+  if (one.signIn) {
+    all.push(`signed in at ${one.signIn.at}, once a page shows "${one.signIn.shows}"`);
+  }
+  return all.join(", ");
+}
 
 export function stagingLines(config: Config): string[] {
   const entries = Object.entries(config.staging);
@@ -32,10 +45,7 @@ export function stagingLines(config: Config): string[] {
   }
   return entries.flatMap(([domain, list]) => [
     bold(domain),
-    ...list.map(
-      (one) =>
-        `  ${mark.ok()} ${one.repo} ${dim(`${one.origin}, its commit at ${one.commitAt}${one.access ? ", with a service token" : ""}${one.pictures ? ["", ", and pictures of its pages", ...(one.also ?? []).map((it) => `, which load from ${it}`)].join("") : ""}`)}`,
-    ),
+    ...list.map((one) => `  ${mark.ok()} ${one.repo} ${dim(about(one))}`),
   ]);
 }
 
@@ -82,7 +92,7 @@ async function askToken(): Promise<AccessToken> {
     "Service token: Client ID",
     "Service token: Client Secret",
   ]);
-  const token = { id, secret };
+  const token = { id: id.trim(), secret: secret.trim() };
   if (!isAccessToken(token)) throw new Error("That isn't a service token: an ID and a secret.");
   return token;
 }
@@ -97,15 +107,18 @@ export async function staging(
     access?: boolean | undefined;
     pictures?: boolean | undefined;
     also?: string[] | undefined;
+    at?: string | undefined;
+    shows?: string | undefined;
   },
 ): Promise<void> {
   const config = await loadConfig();
   if (action === undefined) return say(stagingLines(config).join("\n"));
-  if ((action !== "allow" && action !== "remove") || !repo) throw new Error(USAGE);
+  if (!["allow", "remove", "sign-in"].includes(action) || !repo) throw new Error(USAGE);
   if (!isRepo(repo)) throw new Error(`${repo} isn't owner/name, as on GitHub.`);
   const domain = domainOf(config, o.app);
   const name = repo.toLowerCase();
   const origin = originOf(o.url);
+  if (action === "sign-in") return await stagingSignIn({ domain, repo: name, origin }, o);
   if (action === "remove") {
     const after = changeConfig((now) => withoutStaging(now, domain, name, origin));
     await forgetUnlisted(config, after);
@@ -150,7 +163,9 @@ export async function staging(
     say(
       dim(
         "  And a picture of one page the check names, opened in this machine's Chrome, signed in as nobody.\n" +
-          "  The page may only read: anything but GET and HEAD is refused. A WebSocket to a listed address stays open.\n" +
+          "  Its requests may only read: anything but GET and HEAD is refused. That is no word about WebSockets:\n" +
+          "  one to a listed address stays open, and over it a page can change what a visitor may change on staging.\n" +
+          "  With a test account (staging sign-in), a page can change what this test account may change on staging.\n" +
           "  What is typed into a field is emptied first; checkboxes, sliders and choices stay as they are.\n" +
           "  A page that shows anything Wake would hide isn't photographed.\n" +
           "  Wake can't read what is drawn in an image or a canvas: list only a staging the app's people may see.",

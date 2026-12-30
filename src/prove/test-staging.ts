@@ -55,6 +55,8 @@ export async function fakeStaging(): Promise<FakeStaging> {
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
+    // One that hangs in a test hangs until Wake ends it.
+    idleTimeout: 0,
     tls: { key: await Bun.file(key).text(), cert: ca },
     fetch: async (request) => {
       const url = new URL(request.url);

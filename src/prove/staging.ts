@@ -5,7 +5,8 @@
 /**
  * `repo` runs at `origin`, which answers the commit it runs at `commitAt`;
  * `access` when it wants a service token. `pictures` when Wake may also open
- * its pages and photograph them, which then may load from `also` as well.
+ * its pages and photograph them, which then may load from `also` as well, and
+ * `signIn` how it may sign in first, with an account kept elsewhere (accounts.ts).
  */
 export type StagingSetting = {
   repo: string;
@@ -14,7 +15,10 @@ export type StagingSetting = {
   access?: true;
   pictures?: true;
   also?: string[];
+  signIn?: SignIn;
 };
+/** On the page `at`, and in once a page shows the text `shows`, which none shows before. */
+export type SignIn = { at: string; shows: string };
 export const MOST_ALSO = 20;
 
 /** What a check asks for: read-only, and a path alone. */
@@ -42,6 +46,19 @@ export function isStagingPath(v: unknown): v is string {
   return url?.origin === "https://staging.invalid" && `${url.pathname}${url.search}` === v;
 }
 
+/** What follows the `#` when it is a route of the page's script, `#/orders`, so another page; else it is a place on it. */
+export const isRoute = (hash: string): boolean => /^#[/!]/.test(hash);
+
+/** A few words as a page shows them, such as "Sign out". */
+export const isShownText = (v: unknown): v is string =>
+  typeof v === "string" && /^[^\s\p{C}](?:[^\p{C}]{0,58}[^\s\p{C}])$/u.test(v);
+
+function signInOf(v: unknown): SignIn | null {
+  if (typeof v !== "object" || v === null) return null;
+  const { at, shows } = v as Record<string, unknown>;
+  return isStagingPath(at) && isShownText(shows) ? { at, shows } : null;
+}
+
 export function isStagingRequest(v: unknown): v is StagingRequest {
   if (typeof v !== "object" || v === null) return false;
   const { method, path } = v as Record<string, unknown>;
@@ -60,7 +77,11 @@ export function readStaging(
     const listed: unknown[] = Array.isArray(list) ? list : [];
     const settings = listed.flatMap((one): StagingSetting[] => {
       if (typeof one !== "object" || one === null) return [];
-      const { repo, origin, commitAt, access, pictures, also } = one as Record<string, unknown>;
+      const { repo, origin, commitAt, access, pictures, also, signIn } = one as Record<
+        string,
+        unknown
+      >;
+      const signs = pictures === true ? signInOf(signIn) : null;
       return isRepo(repo) && isOrigin(origin) && isStagingPath(commitAt)
         ? [
             {
@@ -72,6 +93,7 @@ export function readStaging(
               ...(pictures === true && Array.isArray(also) && also.length > 0
                 ? { also: also.filter(isOrigin).slice(0, MOST_ALSO) }
                 : {}),
+              ...(signs ? { signIn: signs } : {}),
             },
           ]
         : [];

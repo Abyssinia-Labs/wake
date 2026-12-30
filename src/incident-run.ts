@@ -2,7 +2,7 @@
 // summons gets (run.ts): one deadline from the claim to the last command,
 // its owner's consent asked again at the very end, a check's answer read,
 // and what a fix leaves for its second attempt.
-import { attemptsMade } from "./attempts";
+import { attemptsMade, giveAttemptBack } from "./attempts";
 import { removeCheck, stillAt } from "./check-worktree";
 import type { ClaudeResult, ClaudeRun } from "./claude";
 import type { Config, PairedApp } from "./config";
@@ -24,15 +24,35 @@ import { messageOf } from "./log";
 import { forgetWorktree } from "./made";
 import { soon } from "./proc-end";
 import { NO_LIST, processes } from "./processes";
+import { sweepProfiles } from "./prove/chrome-profile";
 import { proveAnswer } from "./prove/for-check";
-import { lookAnswer, stagingOf } from "./prove/look-for-check";
+import { ANSWER_MS, lookAnswer, pagesFor, stagingOf } from "./prove/look-for-check";
 import type { RunOptions } from "./run";
 import type { RunPlace } from "./run-place";
 import { STOPPED } from "./stop";
-import { answerLine, answerReason, NO_ANSWER, readAnswer } from "./verdict";
+import {
+  answerLine,
+  answerReason,
+  NO_ANSWER,
+  readAnswer,
+  UNREAD_PAGE,
+  unseenReason,
+} from "./verdict";
 
 /** What ending the agent and removing a check's folder may take on top. */
 const CLEAN_UP_MS = 60_000;
+
+const SWEEP_MS = 5_000;
+/** Removes the browser folders of Wakes that are gone; that they stay is no reason to do nothing else. */
+export async function sweepLeft(say: (line: string) => void): Promise<void> {
+  try {
+    const gone = await soon(sweepProfiles(), SWEEP_MS, 0);
+    if (gone > 0)
+      say(`removed ${gone} browser folder${gone === 1 ? "" : "s"} an earlier Wake left`);
+  } catch (error) {
+    say(`what an earlier Wake left of its browser stays for now: ${messageOf(error)}`);
+  }
+}
 
 /** An incident's commands: git as it is, and none that outlives the run's time. */
 export function inTime(run: Exec, left: () => number, late: string): Exec {
@@ -59,6 +79,8 @@ export async function inOneStretch(
   work: (o: RunOptions) => Promise<Outcome>,
 ): Promise<Outcome> {
   if (!incidentRole(summons)) return await work(o);
+  // What a Wake left behind that was killed: a browser's folder has its sign-in in it.
+  if (summons.kind === "incident-check") await sweepLeft((line) => o.onEvent?.(line));
   const minutes = minutesFor(o.config, summons);
   const end = Date.now() + minutes * 60_000;
   const left = (): number => end - Date.now();
@@ -122,14 +144,15 @@ export function checkAsked(
     schema: string;
   },
 ): NonNullable<ClaudeRun["check"]> {
-  const stagings = stagingOf(config, app, summons);
+  const pages = pagesFor(config, app, summons);
   return {
     commit: summons.commit ?? "",
     base: summons.base ?? "",
     folder: o.folder,
     ...(summons.staging ? { staging: summons.staging } : {}),
-    ...(stagings.length > 0 ? { looks: true } : {}),
-    ...(stagings.some((one) => one.pictures) ? { pictures: true } : {}),
+    ...(stagingOf(config, app, summons).length > 0 ? { looks: true } : {}),
+    ...(pages.length > 0 ? { pictures: true } : {}),
+    ...(pages.some((one) => one.signIn) ? { signsIn: true } : {}),
     tools: summons.tools ?? [],
     own: o.servers?.own ?? [],
     others: o.servers?.others ?? [],
@@ -152,12 +175,33 @@ export async function outcomeOfCheck(
     return { id, outcome: "failed", reason: NO_ANSWER };
   }
   o.onEvent?.(answerLine(answer));
+  const { request } = answer;
+  // Its own mistake, so this check counts. Where nothing is photographed, no page it names is looked at.
+  const unread = answer.pass && answer.picture === "unread";
+  if (unread && pagesFor(o.config, app, summons).length > 0) {
+    return { id, outcome: "failed", reason: UNREAD_PAGE };
+  }
+  const picture = answer.picture === "unread" ? null : answer.picture;
   const folders = [cwd, ...(desk ? [desk] : [])];
   // A yes is the agent's word; what Wake saw itself goes to the app by a call of its own.
   const unproved =
     answer.pass && answer.test ? await proveAnswer(summons, app, answer.test, place, o) : undefined;
-  if (answer.pass) await lookAnswer(summons, app, answer, o);
-  return { id, outcome: "done", reason: answerReason(answer, commit, folders, unproved) };
+  const named = { request, picture };
+  const unseen = answer.pass ? await lookAnswer(summons, app, named, o, o.deps.look) : undefined;
+  // It said yes to a page nobody could look at: that is one that can't tell.
+  if (unseen && "none" in unseen) {
+    // No fault of the check's, so it isn't one of the commit's two. One that used up its time is.
+    if (!o.signal?.aborted && (!o.left || o.left() > ANSWER_MS)) {
+      giveAttemptBack(o.paths.attempts, attemptKey(app, summons));
+    }
+    return { id, outcome: "failed", reason: unseenReason(picture?.path ?? "", unseen.none) };
+  }
+  const unlooked = unread ? "not allowed" : unseen?.unlooked;
+  return {
+    id,
+    outcome: "done",
+    reason: answerReason(answer, commit, folders, { unproved, unlooked }),
+  };
 }
 
 /** After an incident's run, however it ended: a check's folder goes, a fix's branch is noted. */

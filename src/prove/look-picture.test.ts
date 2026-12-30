@@ -3,6 +3,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { nextIncidents } from "../commands/incidents";
 import { stagingLines, withStaging } from "../commands/staging";
+import { withSignIn } from "../commands/staging-sign-in";
 import { type Config, defaults } from "../config";
 import type { AnyProof, Taken } from "../contract-prove";
 import { exec } from "../exec";
@@ -27,6 +28,8 @@ const one: StagingSetting = {
 const bare: Config = { ...defaults(), repos: { [DOMAIN]: [REPO] } };
 const incidents = nextIncidents(bare, "allow", DOMAIN, REPO);
 const allowed = withStaging(withStaging(incidents, DOMAIN, plain), DOMAIN, one);
+const whose = { domain: DOMAIN, repo: REPO, origin: one.origin };
+const signIn = { at: "/login", shows: "Sign out" };
 const jpeg = (n: number): Uint8Array => new Uint8Array([0xff, 0xd8, n]);
 // The two commits are there once `setUp` has made them.
 const seen = () => ({
@@ -80,14 +83,14 @@ async function run(
       return o.taken ?? { taken: true };
     },
   };
-  const named = { request: null, picture: { path: "/orders" }, ...o.named };
-  await lookAnswer(check(fixed), app("codex"), named, options, {
+  const named = { request: null, picture: { path: "/orders", signedIn: false }, ...o.named };
+  const why = await lookAnswer(check(fixed), app("codex"), named, options, {
     request: async () => ({
       proof: { what: "request", name: "GET /a", after: { commit: fixed, status: 200 } },
     }),
     picture: work,
   });
-  return { said: said.join("\n"), events, sent };
+  return { said: said.join("\n"), events, sent, why };
 }
 
 describe("a picture of a fix", () => {
@@ -102,14 +105,37 @@ describe("a picture of a fix", () => {
     expect(stagingLines(allowed).join("\n")).toContain("which load from https://api.example");
   });
 
+  test("may need a sign-in only where its owner left an account for it", async () => {
+    const o = { folder: "/c", servers: undefined, schema: "/s" };
+    const { config } = withSignIn(allowed, whose, signIn);
+    const rules = (its: Config) =>
+      checkRules({ runName: "x" }, checkAsked(check(fixed), app("codex"), its, o));
+    expect(rules(allowed)).toContain("so signedIn is false");
+    expect(rules(config)).toContain("signs in with a test account first");
+    const named = { picture: { path: "/orders", signedIn: true } };
+    let asked: Parameters<Work>[0] | undefined;
+    const work: Work = async (its) => {
+      asked = its;
+      return { seen: seen() };
+    };
+    // Whether there is one is asked only of the staging that has the fix (picture.ts).
+    await run(work, { named, now: () => config });
+    expect(asked).toMatchObject({ signedIn: true, settings: [plain, { ...one, signIn }] });
+  });
+
   test("goes to the app first, and then the proof that names it", async () => {
     let asked: Parameters<Work>[0] | undefined;
     const { said, events, sent } = await run(async (o) => {
       asked = o;
       return { seen: seen() };
     });
-    // Never an address that is listed for requests alone.
-    expect(asked).toMatchObject({ settings: [one], path: "/orders", base: live, commit: fixed });
+    // One that is listed for requests alone as well: the fix can be there.
+    expect(asked).toMatchObject({
+      settings: [plain, one],
+      path: "/orders",
+      base: live,
+      commit: fixed,
+    });
     expect(events).toEqual(["picture 2", "picture 1", "picture"]);
     expect(sent).toEqual([
       {
@@ -192,6 +218,17 @@ describe("a picture of a fix", () => {
     }
   });
 
+  test("loses the older one alone when that is slow to arrive", async () => {
+    const { events, sent, why } = await run(async () => ({ seen: seen() }), {
+      left: 2 * 60_000 + 1_500,
+      takes: (n) => (n === 1 ? new Promise(() => {}) : `id-${n}`),
+    });
+    expect(events).toEqual(["picture 2", "picture 1", "picture"]);
+    expect(sent).toMatchObject([{ after: { commit: fixed, picture: "id-2" } }]);
+    expect(sent[0]).not.toHaveProperty("before");
+    expect(why).toBeUndefined();
+  });
+
   test("looks at the clock too, since what holds this machine up holds a timer up", async () => {
     let slow = false;
     const { events, sent } = await run(async () => ({ seen: seen() }), {
@@ -241,7 +278,7 @@ describe("a picture of a fix", () => {
     const from = Date.now();
     setTimeout(() => stop.abort(), 50);
     const stopped = await run(hears, { signal: stop.signal });
-    expect(stopped).toEqual({ said: "", events: [], sent: [] });
+    expect(stopped).toMatchObject({ said: "", events: [], sent: [] });
     const late = await run(hears, { left: 2 * 60_000 + 200 });
     expect(late.said).toBe("no picture from staging: it heard");
     expect(Date.now() - from).toBeLessThan(3_000);
@@ -282,11 +319,18 @@ test("the config keeps the other addresses only beside the consent, and only who
       (v): v is string => v === REPO,
     );
   expect(read(one)).toEqual({ [DOMAIN]: [one] });
-  const { pictures: _pictures, ...without } = one;
+  const signs = { ...one, signIn };
+  expect(read(signs)).toEqual({ [DOMAIN]: [signs] });
+  // One without a sign of being in is none, an earlier build's address alone too.
+  const bad = ["/login", { at: "/login" }, { ...signIn, at: "https://elsewhere.example" }];
+  for (const its of [...bad, { ...signIn, shows: " " }, { ...signIn, shows: "a\nb" }]) {
+    expect(read({ ...one, signIn: its })).toEqual({ [DOMAIN]: [one] });
+  }
+  const { pictures: _pictures, ...without } = signs;
   expect(read(without)).toEqual({ [DOMAIN]: [{ ...plain, origin: one.origin }] });
-  const bad = {
+  const wrong = {
     ...one,
     also: ["http://api.example", "https://api.example/x", ...(one.also ?? [])],
   };
-  expect(read(bad)).toEqual({ [DOMAIN]: [one] });
+  expect(read(wrong)).toEqual({ [DOMAIN]: [one] });
 });

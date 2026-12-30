@@ -1,8 +1,10 @@
 // The service token an owner gives Wake for a staging behind Cloudflare
-// Access. It is kept where the place keys are (secrets.ts), one for each
-// address, sent to that address alone and never written anywhere else: not to
-// the config, the log or a proof.
+// Access: kept where the place keys are (secrets.ts), one for each address,
+// sent to that address alone and never written anywhere else: not to the
+// config, the log or a proof. Goes with its listing, as an account does
+// (accounts.ts).
 import { type KeyStore, keychain } from "../secrets";
+import { accountKey } from "./accounts";
 import type { StagingSetting } from "./staging";
 
 export type AccessToken = { id: string; secret: string };
@@ -34,21 +36,27 @@ export async function keepAccess(
 
 type Listed = { staging: Record<string, StagingSetting[]> };
 
-function withAccess(config: Listed): Set<string> {
-  const all = Object.values(config.staging).flat();
-  return new Set(all.filter((one) => one.access).map((one) => one.origin));
+/** What is kept for the addresses as they are listed: a token for each, an account for each app and repository there. */
+function keptFor(config: Listed): Set<string> {
+  const all = Object.entries(config.staging).flatMap(([domain, list]) =>
+    list.map((one) => ({ domain, ...one })),
+  );
+  return new Set(
+    all.flatMap((one) => [
+      ...(one.access ? [nameOf(one.origin)] : []),
+      ...(one.signIn ? [accountKey(one)] : []),
+    ]),
+  );
 }
 
-/** Forgets the token of each address that needed one before and is no longer listed so, whatever took it off. */
+/** Forgets the token and the account of each address that needed one before and is no longer listed so, whatever took it off. */
 export async function forgetUnlisted(
   before: Listed,
   after: Listed,
   store: KeyStore = keychain,
 ): Promise<void> {
-  const still = withAccess(after);
-  for (const origin of withAccess(before)) {
-    if (!still.has(origin)) await store.delete(nameOf(origin));
-  }
+  const still = keptFor(after);
+  for (const name of keptFor(before)) if (!still.has(name)) await store.delete(name);
 }
 
 /** The headers of a request to the address it belongs to. */

@@ -1,7 +1,7 @@
 // The bridge end to end: pairing through its page, a signed webhook that
 // summons, Wake's HTTP calls, and the status comment, against PGlite and a
 // GitHub that answers from a script.
-import { expect, test } from "bun:test";
+import { expect, onTestFinished, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { drizzleStore, WAKE_TABLES_SQL } from "@abyssinia-labs/wake-server/drizzle";
 import { PGlite } from "@electric-sql/pglite";
@@ -30,6 +30,7 @@ const repository = { id: 42, full_name: "acme/widgets" };
 
 async function bench(permission = "write") {
   const client = new PGlite();
+  onTestFinished(() => client.close());
   await client.exec(WAKE_TABLES_SQL + GITHUB_TABLES_SQL + GITHUB_KV_SQL);
   const github: { method: string; path: string; body?: unknown }[] = [];
   const fake = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {

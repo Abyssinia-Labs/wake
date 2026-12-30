@@ -320,11 +320,27 @@ wakectl staging allow acme/widgets --url https://staging.example.com \
 - The page can load only from its own address and from each `--also`, by the
   same rules. When it asked for another one, the log names it, so you know
   what to list. The service token goes to the staging address alone.
-- Looking changes nothing: only `GET` and `HEAD` go out. Whatever else the
-  page tries is refused, and the picture says how many times. A page that
-  loads its content with `POST`, as GraphQL often does, shows without it. A
-  WebSocket to an address you list stays open, since some pages show nothing
-  without one: what your page changes over it by itself, it changes here too.
+- Once staging runs the fix, a check that names a page can say yes only when
+  Wake saw that page. When it couldn't, or staging doesn't say clearly what it
+  runs, the check ends without an answer, the app hears why, and it isn't one
+  of the commit's two checks.
+- Where the fix runs on an address you list without `--pictures`, the check's
+  yes stands, and the app is told that no page was looked at.
+- The page has to open at the path the check named and without a server's
+  error (a status below 500). The app hears the status, since a "not found"
+  can be the fix. The page without the fix may look like anything, and when it
+  can't be photographed, the one with the fix is sent alone.
+- As long as staging doesn't run the fix, for one because it is deployed from
+  `main`, the check's yes stands without a picture. The app is told that
+  nobody looked at staging.
+- The page's requests can only read: nothing but `GET` and `HEAD` goes out.
+  Whatever else it tries is refused, and the picture says how many times. A
+  page that loads its content with `POST`, as GraphQL often does, shows
+  without it.
+- **That is no promise about WebSockets.** One to an address you list stays
+  open, since some pages show nothing without it. Over it a page can change
+  what a visitor may change on staging, and with a test account (below), a
+  page can change what this test account may change on staging.
 - What is typed into a field is emptied first, file names included. What is
   only set stays, since a fix is often about it: checkboxes, radio buttons,
   sliders and the choice of a list.
@@ -338,7 +354,45 @@ wakectl staging allow acme/widgets --url https://staging.example.com \
 - **Wake can't read what is drawn**: text inside an image, a video or a
   canvas goes along as it is. Use this only for a staging whose pages the
   app's people may see.
-- No Chrome on the machine means no picture, and the rest works as before.
+- Without Chrome on the machine there is no picture, so a check that names a
+  page can't say yes there once staging runs the fix.
+
+**For a page that needs a sign-in**, give Wake an account made for this alone,
+on staging only, with nothing real in it:
+
+```bash
+wakectl staging sign-in acme/widgets --url https://staging.example.com \
+  --at /login --shows "Sign out"
+```
+
+- It asks for the e-mail and the password without showing them and tries them
+  at once. Only when they work are they kept, where your place keys are, for
+  this app, repository and address alone. When they don't, nothing changes.
+  The agent and the app never see them. `wakectl staging remove`, or `allow`
+  again, forgets them.
+- `--shows` is a short text that **every page has once you are signed in, and
+  none before**, such as the "Sign out" in its header. Wake looks for it after
+  signing in and again on the page it photographs, which also has to open
+  normally (a status from 200 to 299). Then it opens the same page in a
+  browser that isn't signed in: when the text is there too at any moment, or
+  that visit gets no clear answer, Wake can't tell whether it is signed in,
+  and there is no picture. Wake tries both when you set it up, on the page
+  that signing in leads to.
+- After a try that didn't end with such a page, whether staging refused the
+  account or Wake couldn't tell, there is none for an hour, so checks can't
+  lock it. Giving it anew with `sign-in`
+  ends the wait.
+- The page at `--at` needs one password field and one e-mail or text field in
+  the same form. Wake waits until they are there, fills them and sends them
+  with Enter. It presses nothing else, so a sign-in in two steps, with a code
+  or with a button first doesn't work.
+- The form often asks your backend first: list that address with `--also`.
+- From sending the form until Wake sees that text, 20 seconds at most, the
+  page may send any `POST` to the staging address itself, and to no other one.
+  So an app that signs in at another host, or needs a `POST` before the form,
+  has no signed-in picture.
+- The e-mail is blanked wherever the page shows it, and a page that shows the
+  password isn't photographed. All else the account sees can be in the picture.
 
 **Merges: let Wake merge a fix once it is live.** An app can ship a fix from
 its own branch, once you approved it there. Your default branch doesn't have

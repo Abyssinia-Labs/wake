@@ -72,6 +72,10 @@ const GROUPS: readonly { title: string; entries: readonly Entry[] }[] = [
         what: "Let Wake open a page there in this machine's Chrome too, and send the app a picture of it; --also for each other address its pages load from",
       },
       {
+        use: "staging sign-in <owner/name>",
+        what: 'The test account Wake signs in with for a page there that needs one, asked for unseen; --url https://… --at /login --shows "Sign out"',
+      },
+      {
         use: "merges [allow|remove <owner/name>]",
         what: "Where Wake merges a fix once the version you approved is live; nowhere until you say. Alone, what became of the last ones",
       },

@@ -313,7 +313,7 @@ And of a `picture`:
 | Field | Rule |
 | --- | --- |
 | `proof.name` | The page's path: `/orders`. As a request's, without the method. |
-| `proof.detail` | Optional: how large the page was opened and as whom, whether both pictures are the same byte for byte, and how many requests of the page Wake refused for their method, as above. |
+| `proof.detail` | Optional: how large the page was opened and as whom, the status it answered with, with the fix and without it, whether both pictures are the same byte for byte or there is nothing to compare the one with, and how many requests of the page Wake refused for their method, as above. |
 | `proof.before` | Optional: the same as `after` on the version that broke. |
 | `proof.after` | `{ commit, picture }`: on the fix. `picture` is the id the app gave this picture when Wake sent it ([`prove/picture`](#post-httpbasewakev1provepictureid-optional)), 1 to 128 printable ASCII characters. The app MUST take only ids it gave for this very check, and answers any other with `other_proof`. The same id in `before` and `after` is `shape`: one picture can't show two versions. |
 
@@ -872,8 +872,10 @@ agent starts. Then:
 - A run has 45 minutes, unless the owner set another limit; never longer
   than an ordinary run. They count from the claim, and hold for all of it.
 - An incident gets at most two fixes, and each commit at most two checks,
-  on each machine. These are the machine's own limits: it knows nothing of
-  the owner's others. A limit across machines is the app's to keep.
+  on each machine. A check that ends only because of staging
+  ([A picture](#incidents)) isn't counted. These are the machine's own
+  limits: it knows nothing of the owner's others. A limit across machines is
+  the app's to keep.
 - A fix is told where its branch starts and which attempt it is. Like any
   other run it never merges and never pushes the default branch.
 - A check is always a new session. It starts in an empty folder outside any
@@ -906,7 +908,7 @@ agent starts. Then:
 | `incident` | `done` | Absent. The run ended by itself: read what it did where it did it, such as its pull request. |
 | `incident` | `failed` | Why, for people. |
 | `incident-check` | `done` | `yes <commit> evidence=none: ` or `no <commit> evidence=none: `, and why. |
-| `incident-check` | `failed` | Why there is no answer, for people. |
+| `incident-check` | `failed` | Why there is no answer, for people: the check couldn't tell, or [couldn't see the page](#incidents) it named. |
 
 When the machine's owner hasn't consented, nothing ran, and the `failed`
 begins with one of these two, `<repo>` being the summons's `repo` in lower
@@ -1026,8 +1028,9 @@ Wake makes it, not the agent, and tells the app by `wake:prove` with
 - The owner's setting is read again before every request and before the proof
   is sent. Taken back, it stops there and nothing is sent.
 - All of it, reading the owner's settings and service token included, has one
-  end: five minutes, and never the last two of the check's time. A staging
-  that doesn't answer never costs the check its answer.
+  end: five minutes, and never the last two of the check's time. A request
+  that a staging doesn't answer never costs the check its answer. A page the
+  check named can, when staging runs the fix and Wake can't see it (below).
 - `output` is there only for text. What isn't valid UTF-8 or is full of
   control characters is none, whatever its label says.
 - `before` is there only when another listed address still runs `base`.
@@ -1036,7 +1039,7 @@ Wake makes it, not the agent, and tells the app by `wake:prove` with
 Such a proof states what came back and judges nothing: a `200` can be the
 failure and a `404` the fix. It is an addition to the test's proof, and an
 app MUST NOT ship on it alone. Why there is none is in the machine's own log;
-the finish doesn't say it.
+the finish says it only for a page.
 
 **A picture of staging.** The owner can let Wake open a page there too
 (`--pictures`, off until they do). The checker then may name one page, by its
@@ -1046,36 +1049,124 @@ fix, and one without it where a listed address still runs `base`. All of the
 above holds for it: the listed address, the version before and after, the
 owner's setting read again, the one end. Beside that:
 
-- The browser starts with an empty profile, which is removed afterwards, and
-  is signed in as nobody. Its page can load only from the address and from
-  the others the owner listed for it (`--also`), all over `https` and at
-  public addresses. The page itself has to end at the address.
-- Only `GET` and `HEAD` go out, whichever part of the page asks. Everything
-  else is refused, the question a browser asks another address first
-  (`OPTIONS`) included, and `detail` says how many were. That alone is no
-  reason for no picture, and what a page loads that way is missing on it.
-  **A WebSocket to a listed address stays open**, since some pages show
-  nothing without one, and Wake can't tell what goes over it: a page that
-  changes something that way by itself does so here too.
+- **Once staging runs the fix, a yes that names a page counts only when Wake
+  saw that page.** When it couldn't open the page, sign in or read it, the
+  check finishes `failed`, as one that couldn't tell, and `reason` says why.
+  Every address the owner listed is asked first what it runs, and only then
+  whether Wake may look there: a fix that is on an address without an account
+  for a page that needs one is one Wake couldn't look at, never one that isn't
+  there yet.
+  The same when an address that could have the fix doesn't say clearly what it
+  runs. Such a check isn't one of the commit's two on that machine, unless
+  its own time was up; the machine's daily limit counts it.
+- **Where no staging runs the fix yet, the answer stays the checker's own.**
+  That is the usual case where staging is deployed from the default branch,
+  since a fix is checked before it is merged. Each address has to say clearly
+  that it runs another commit, or the one the summons names. There is no
+  picture, and the why says for people: `Not looked at on staging: it doesn't
+  run this fix yet.` What that is worth is the app's to decide.
+- **Where the owner allows no pictures, the answer stays the checker's own
+  too**, since that is their choice and says nothing of the fix. When it named
+  a page all the same, the why says for people: `No page was looked at:
+  pictures aren't allowed on that staging address.`
+- **It is the page that was asked for.** It has to stay at its path (a slash
+  at its end, or more in its query, is no other path) and to answer with a
+  status below 500. `detail` says which, since a proper "not found" can be the
+  very fix. A place on the page, as in `/orders#summary`, is the page
+  `/orders`. A yes that names its page in no way Wake can read, such as with a
+  host or with a route after the `#` (`/#/orders`), finishes `failed` too and
+  says so; it is one of the commit's two. A page that ends at such a route is
+  another page than the one asked for.
+- **The page without the fix is an extra.** It may have answered anything and
+  have led anywhere on its address. When it can't be photographed, or hangs,
+  the one with the fix stands, and `detail` says `nothing to compare it with`.
+  All that is done for it has one end of its own, before the time in which the
+  other is sent.
+- That the app takes no pictures changes no answer either. The checker is told that it may name a page
+  only where Wake could open one: not when the summons names a staging whose
+  owner didn't allow pictures there.
+- The browser starts with an empty profile, which is removed afterwards.
+  One that a Wake left behind, because it was killed, is removed when a Wake
+  starts and before the next check, once its browser is gone too.
+- It is signed in as nobody, unless the checker says that the page needs a
+  sign-in and the owner left an account for that app, repository and address
+  (`wakectl staging sign-in`). Then Wake signs in first, on the page the owner
+  named: one with one password field and one e-mail or text field in the same
+  form, which it fills and sends with Enter. It presses nothing, and a page
+  that wants more has no such picture. Neither the agent nor the app ever
+  sees the account.
+- **Signed in is only what shows it, on the very page that is photographed.**
+  The owner names a short text that a page shows once somebody is signed in,
+  such as "Sign out". The sign-in page must not show it, and Wake has to see
+  it after signing in: a form that is gone can also be a question for a code,
+  or an error. Then the page itself has to show it as it is photographed,
+  since a session can have ended by then, answer with a status from 200 to 299
+  and have no sign-in form on it. Anything else is "couldn't sign in".
+- **And nobody else may see that text there.** Wake opens the same page once
+  more in a browser that never signed in, and looks at it several times a
+  second for longer than the picture took. Where the text was there at any
+  moment, such as at the foot of every page, Wake "can't tell whether it is
+  signed in", and the owner has to name another one. Nor can it tell when that
+  visit got no answer, one of 500 or above, or no text to read, or was cut
+  short. Both hold when the owner sets it up, on the page that signing in leads
+  to. No picture says without them that it is of somebody signed in.
+- An account that was sent and didn't get in isn't sent again for an hour, or
+  until its owner gives it anew, so that no number of checks locks it. It is
+  written down before it is sent and taken back only once the photographed
+  page has proven that it got in, by both of the above. So a try that was cut
+  short, or one where Wake can't tell, counts as one that didn't.
+- Its page can load only from the address and from the others the owner
+  listed for it (`--also`), all over `https` and at public addresses. The
+  page itself has to end at the address.
+- Of a page's requests only `GET` and `HEAD` go out, whichever part of it
+  asks. Everything else is refused, and `detail` says how many were. That
+  alone is no reason for no picture, and what a page loads that way is missing
+  on it. Two things go out beside them. One is the question a browser itself
+  asks another listed address before a `GET` or `HEAD` (an `OPTIONS`
+  preflight, never one for another method, nor an `OPTIONS` that a script
+  sends). The other is a `POST` to the address itself while Wake signs in.
+  **That is a window in time, not one request**: it opens when the form is
+  sent and closes when Wake sees the owner's text, or after 20 seconds
+  without it. That end is set before the form is sent, and each request is
+  held against it. Every `POST` to the address goes through while it is open,
+  whatever sends it, a redirect's too, and none afterwards or to any other
+  address.
+- **That a page only reads is a promise about requests, not about
+  WebSockets.** One to a listed address stays open, since some pages show
+  nothing without it, and Wake can't tell what goes over it. So a page can
+  change what a visitor may change on staging, and once it is signed in, what
+  this test account may change there.
 - No script of the page runs any more when the picture is made. Wake empties
   what is typed first: text, numbers, dates, searches, passwords, file names
   and anything else that can be written in. What is only set stays, since it
   is often what the fix is about: checkboxes, radio buttons, sliders, colours
   and the choice of a list. Then Wake reads all the text the page shows, in
   its frames and shadow roots too, the choices and the words beside such a
-  control included. Where that holds anything Wake would take out of an
-  output, there is no picture, and none where a part of the page can't be
-  read, such as a PDF. The machine's log says which kind of thing it was.
+  control included. The account's e-mail or name is blanked wherever it
+  shows. Where the text holds the account's password, or anything Wake would
+  take out of an output, there is no picture, and none where a part of the
+  page can't be read, such as a PDF. The machine's log says which kind of
+  thing it was.
 - The owner's setting is read once more right before the picture is taken.
 - **What it can't see** is what is drawn: text in an image, a video or a
   canvas goes with the picture as it is, and so does a secret whose pieces
   stand apart on the page. An owner SHOULD list only a staging
-  whose pages the app's people may see, and an app SHOULD show a picture only
-  to people who may read the repository.
+  whose pages the app's people may see and SHOULD give an account made for
+  this alone, and an app SHOULD show a picture only to people who may read
+  the repository.
+- **What this doesn't show** is which version answered the page itself. Wake
+  asks the address what it runs before the picture, right after it and, with a
+  sign-in, once more at the end. While a deploy rolls out, several versions
+  can answer at one address, and one could answer the page and another each of
+  those questions. Only a version that comes with the page would tell. Nor
+  does the comparison show a text that a server gives now to one visitor and
+  now to another.
 - The pictures are sent first, each by
   [`prove/picture`](#post-httpbasewakev1provepictureid-optional), then the
   proof with the ids the app gave them. An app that takes none gets no proof
-  of it, and the pictures stay nowhere. Two pictures may look the same, but
+  of it, and the pictures stay nowhere. The one without the fix gets only the
+  time that the proof doesn't need: when it is slow, the proof names the other
+  alone. Two pictures may look the same, but
   where the app gave both one id, Wake sends no proof.
 - A stop, or the end of the look's time, ends all of it at once: the browser
   with everything it started, a picture on its way, and whatever would have

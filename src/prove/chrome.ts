@@ -2,10 +2,9 @@
 // in a profile that goes afterwards, spoken to over a pipe that no other
 // program can reach. All it asks for goes through Wake's proxy
 // (staging-proxy.ts); its own sandbox stays on.
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { homedir } from "node:os";
 import { isRecord } from "../contract";
+import { newProfile } from "./chrome-profile";
 
 /** What it says, and the answers to what it was asked, by `send`. */
 export type Said = { method: string; params: Record<string, unknown>; session?: string };
@@ -61,8 +60,6 @@ const FLAGS = [
   "--disable-features=Reporting,NetworkErrorLogging",
   "--block-new-web-contents",
 ];
-/** And what it fetches ahead for a page nobody opened: never (2). */
-const PREFERENCES = { net: { network_prediction_options: 2 } };
 
 /** Where it is on this machine, or null. Its owner's own, never one Wake fetched. */
 export async function findChrome(): Promise<string | null> {
@@ -98,22 +95,6 @@ async function endAll(group: number): Promise<void> {
   }
 }
 
-const remove = (folder: string): Promise<void> =>
-  rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-
-/** A folder of its own to run in, which isn't left behind half made. */
-async function newProfile(): Promise<string> {
-  const profile = await mkdtemp(join(tmpdir(), "wake-chrome-"));
-  try {
-    await mkdir(join(profile, "Default"));
-    await Bun.write(join(profile, "Default", "Preferences"), JSON.stringify(PREFERENCES));
-    return profile;
-  } catch (error) {
-    await remove(profile).catch(() => undefined);
-    throw error;
-  }
-}
-
 export async function startChrome(
   program: string,
   o: {
@@ -130,7 +111,7 @@ export async function startChrome(
   const proc = Bun.spawn(
     [
       ...["/bin/sh", "-c", PIPED, "sh", program, ...FLAGS],
-      `--user-data-dir=${profile}`,
+      `--user-data-dir=${profile.folder}`,
       `--proxy-server=http://${host}`,
       // Without it Chrome goes to this machine's own addresses past the proxy.
       "--proxy-bypass-list=<-loopback>",
@@ -142,9 +123,16 @@ export async function startChrome(
       stdout: "pipe",
       stderr: "ignore",
       detached: true,
-      env: { PATH: "/usr/bin:/bin", HOME: profile },
+      env: { PATH: "/usr/bin:/bin", HOME: profile.folder },
     },
   );
+  try {
+    profile.usedBy(proc.pid);
+  } catch (error) {
+    await endAll(proc.pid);
+    await profile.remove().catch(() => undefined);
+    throw error;
+  }
   let ending: Promise<void> | undefined;
   const end = (): Promise<void> => {
     ending ??= endAll(proc.pid);
@@ -230,7 +218,7 @@ export async function startChrome(
       await end();
       await proc.exited;
       await reading;
-      await remove(profile);
+      await profile.remove();
     },
   };
   try {

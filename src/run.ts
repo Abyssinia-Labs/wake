@@ -1,5 +1,6 @@
 // One summons, from a won claim to an outcome: find the clone, prepare the
 // worktree (or a room, when there is no repository), start Claude Code.
+
 import { join } from "node:path";
 import { giveAttemptBack, takeAttempt } from "./attempts";
 import { type ClaudeResult, type ClaudeRun, runClaude } from "./claude";
@@ -24,6 +25,7 @@ import { attemptKey, incidentRole, MOST_ATTEMPTS, minutesFor, outOfAttempts } fr
 import { describeModel } from "./models";
 import { soon } from "./proc-end";
 import { CannotList } from "./processes";
+import type { LookWork } from "./prove/look-for-check";
 import { type Guard, type Guarded, realGuard } from "./run-guard";
 import { runName, runTitle } from "./run-name";
 import { branchTurn, type RunPlace, settlePlace } from "./run-place";
@@ -64,6 +66,8 @@ export type RunDeps = {
     cwd: string,
     o: { ok: boolean; name: string; signal?: AbortSignal | undefined },
   ) => Promise<Finished>;
+  /** What makes each kind of proof on staging (prove/look-for-check.ts); a test's own. */
+  look?: LookWork;
   /** Whether the tool is signed in; null when it doesn't say (tool-signin.ts). */
   signedIn?: (tool: AgentTool) => Promise<boolean | null>;
 };

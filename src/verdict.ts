@@ -9,7 +9,13 @@
 // unsure one is no answer.
 import { isTestFile, isTestName, type NamedTest, titleOf } from "./prove/named-test";
 import { scrubLine } from "./prove/scrub";
-import { isStagingPath, isStagingRequest, METHODS, type StagingRequest } from "./prove/staging";
+import {
+  isRoute,
+  isStagingPath,
+  isStagingRequest,
+  METHODS,
+  type StagingRequest,
+} from "./prove/staging";
 
 const text = { type: "string" } as const;
 function object(properties: Record<string, unknown>): Record<string, unknown> {
@@ -32,7 +38,9 @@ export const ANSWER_SCHEMA = object({
   request: {
     anyOf: [object({ method: { type: "string", enum: METHODS }, path: text }), { type: "null" }],
   },
-  picture: { anyOf: [object({ path: text }), { type: "null" }] },
+  picture: {
+    anyOf: [object({ path: text, signedIn: { type: "boolean" } }), { type: "null" }],
+  },
 });
 
 export type Answer = {
@@ -41,9 +49,10 @@ export type Answer = {
   test: NamedTest | null;
   /** What Wake might ask staging itself (prove/request.ts). */
   request: StagingRequest | null;
-  /** The page there that Wake might photograph (prove/picture.ts). */
-  picture: { path: string } | null;
+  /** The page there that Wake might photograph (prove/picture.ts), or that it names one in no way Wake can read. */
+  picture: PageNamed | "unread" | null;
 };
+export type PageNamed = { path: string; signedIn: boolean };
 
 /** `v` as an object with exactly these fields, or null. */
 function exactly(v: unknown, fields: readonly string[]): Record<string, unknown> | null {
@@ -90,10 +99,15 @@ function asRequest(v: unknown): StagingRequest | null {
   return isStagingRequest(one) ? { method: one.method, path: one.path } : null;
 }
 
-/** Left out in the same way. */
-function asPage(v: unknown): { path: string } | null {
-  const one = exactly(v, ["path"]);
-  return isStagingPath(one?.path) ? { path: one.path } : null;
+/** Never left out: a yes that names a page counts only when Wake saw it. */
+function asPage(v: unknown): Answer["picture"] {
+  if (v === null) return null;
+  const one = exactly(v, ["path", "signedIn"]);
+  if (!one || typeof one.signedIn !== "boolean" || typeof one.path !== "string") return "unread";
+  // A place on the page isn't sent, and the page is the same; a route after the # is another page.
+  const [path = "", ...rest] = one.path.split("#");
+  const route = isRoute(`#${rest.join("#")}`);
+  return !route && isStagingPath(path) ? { path, signedIn: one.signedIn } : "unread";
 }
 
 /** The answer `said` is, for `commit`; null for anything else. */
@@ -116,25 +130,32 @@ export function readAnswer(said: string | undefined, commit: string): Answer | n
 }
 
 const MAX_REASON = 300;
+/** Why the page a yes named wasn't looked at, where that is no fault of anybody's and the yes stands. */
+export type Unlooked = "not yet" | "not allowed";
+const UNLOOKED: Record<Unlooked, string> = {
+  "not yet": "Not looked at on staging: it doesn't run this fix yet. ",
+  "not allowed": "No page was looked at: pictures aren't allowed on that staging address. ",
+};
 
 /** What Wake says before the checker's words when it has no proof, or one against the yes. */
 const MAX_UNPROVED = 110;
 
 /**
  * `yes <commit> evidence=none: …` or the same with no, on one line of at most
- * 300 characters. `unproved` is why Wake has no proof of a yes. That there is
- * one is never said here: an agent could write that sentence too, and only
+ * 300 characters. `unproved` is why Wake has no proof of a yes, and `unlooked`
+ * why nobody looked at the page it named. That there is a proof is never said here: an agent could write that sentence too, and only
  * `wake:prove` counts.
  */
 export function answerReason(
   answer: Answer,
   commit: string,
   folders: readonly string[],
-  unproved?: string,
+  { unproved, unlooked }: { unproved?: string | undefined; unlooked?: Unlooked | undefined } = {},
 ): string {
   const named = answer.pass && answer.test ? `The test is ${titleOf(answer.test)}. ` : "";
   const first = unproved ? `No proof: ${unproved.slice(0, MAX_UNPROVED).trimEnd()}. ` : "";
-  let told = `${first}${named}${answer.why}`
+  const staging = unlooked ? UNLOOKED[unlooked] : "";
+  let told = `${first}${staging}${named}${answer.why}`
     // An app takes no invisible character in an answer.
     .replace(/\p{Cf}/gu, "")
     .replace(/[\s\p{Cc}]+/gu, " ")
@@ -147,6 +168,18 @@ export function answerReason(
   const said = scrubLine(told, [], told.length + MAX_REASON);
   return `${answer.pass ? "yes" : "no"} ${commit} evidence=none: ${said}`.slice(0, MAX_REASON);
 }
+
+/** Why a check that named a page as evidence has no answer: Wake couldn't see it. */
+export const unseenReason = (path: string, why: string): string =>
+  scrubLine(
+    `No answer: the check named a page on staging, and Wake couldn't see it: ${why}. The page is ${path}.`,
+    [],
+    MAX_REASON,
+  );
+
+/** The same where nobody can tell which page it means. */
+export const UNREAD_PAGE =
+  "No answer: the check named a page on staging, but not as a path that Wake can open, such as /orders.";
 
 /** The answer whole, for this machine's log. */
 export function answerLine(answer: Answer): string {

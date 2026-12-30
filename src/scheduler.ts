@@ -161,7 +161,9 @@ export class Scheduler {
     const most = this.o.maxRuns();
     if (this.running >= most) return false;
     if (!urgent) return this.ordinary < most - (this.o.incidents?.slots() ?? 0);
-    // However many incidents there are, other work goes on, one at a time at least.
+    // However many incidents there are, other work goes on, one at a time at least. With two
+    // runs at most that is one incident at once, which the try of a test account counts on too
+    // (prove/accounts.ts): two checks at once could send the same one twice.
     return most < 2 || this.running - this.ordinary < most - 1;
   }
 

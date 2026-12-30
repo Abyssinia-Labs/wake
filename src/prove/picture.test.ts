@@ -99,6 +99,21 @@ describe.skipIf(program === null)("a page of staging", () => {
     expect(asked).toBe(2);
   }, 60_000);
 
+  test("ends at once when it is stopped, not with its time", async () => {
+    const stop = new AbortController();
+    let from = 0;
+    staging.answer(({ path }) => {
+      if (path.startsWith("/version?")) return new Response(commit);
+      from = Date.now();
+      stop.abort();
+      // A page that never comes would hold it for its whole time.
+      return new Promise(() => {});
+    });
+    expect(await look({ settings: [fixed], signal: stop.signal })).toHaveProperty("none");
+    expect(from).toBeGreaterThan(0);
+    expect(Date.now() - from).toBeLessThan(5_000);
+  }, 60_000);
+
   test("names what it asked for elsewhere, and loads that once it is listed", async () => {
     page = `<p>Orders</p><img src="https://cdn.staging.example/a"><script>new WebSocket("wss://live.example")</script>`;
     expect(await look({ settings: [fixed] })).toHaveProperty("seen");

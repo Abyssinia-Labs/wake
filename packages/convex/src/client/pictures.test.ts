@@ -91,13 +91,13 @@ test("a check that ends while its picture is on the way gets none", async () => 
   const key = await paired(t);
   const id = await summon(t);
   await claim(t, key, id);
-  const body = new ReadableStream<Uint8Array>({
-    async pull(to) {
-      await t.mutation(api.wake.finish, { key, id, outcome: "failed", reason: "stopped" });
-      to.enqueue(pictureBytes());
-      to.close();
-    },
-  });
+  const pull = async (to: ReadableStreamDefaultController<Uint8Array>): Promise<void> => {
+    await t.mutation(api.wake.finish, { key, id, outcome: "failed", reason: "stopped" });
+    to.enqueue(pictureBytes());
+    to.close();
+  };
+  // Not before somebody reads it, which is after the first look at the check.
+  const body = new ReadableStream<Uint8Array>({ pull }, { highWaterMark: 0 });
   const res = await t.fetch(`/wake/v1/prove/picture?id=${id}`, {
     method: "POST",
     headers: { authorization: `Bearer ${key}` },

@@ -121,6 +121,7 @@ describe.skipIf(program === null)("a page of staging", () => {
       "/button": `<input type=button value="${TOKEN}">`,
       "/choice": `<select><option>One<option selected>${TOKEN}</select>`,
       "/label": `<select><option selected label="${TOKEN}">One</select>`,
+      "/group": `<select size=3><optgroup label="${TOKEN}"><option>One</optgroup></select>`,
       "/beside": `<label><input type=checkbox checked> ${TOKEN}</label>`,
       "/svg": `<svg width=400 height=40><text y=20>${TOKEN}</text></svg>`,
       "/late": `<p id=a></p><script>setTimeout(()=>{a.textContent="${TOKEN}"},1500)</script>`,

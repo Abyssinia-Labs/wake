@@ -63,9 +63,6 @@ function walk(node: Fields, frame: string, email: string, found: Found, drawn = 
   }
   if (UNSEEN.test(name)) return;
   if (isField(node, name)) found.empty.push({ frame, node: id });
-  // Shown in place of the choice's text, and nowhere in the layout.
-  const label = /^OPT(?:ION|GROUP)$/.test(name) ? attribute(node, "label") : undefined;
-  if (label) found.drawn.push(label);
   const inside = isRecord(node.contentDocument) ? node.contentDocument : null;
   if (inside) walk(inside, text(node.frameId) || frame, email, found);
   else if (/^(?:IFRAME|FRAME|FENCEDFRAME)$/.test(name)) {

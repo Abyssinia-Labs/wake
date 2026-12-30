@@ -53,6 +53,7 @@ function fakePlace(answer: Claim = { claimed: true, run: { prompt: "go" } }): Fa
       place.finished.push(outcome);
     },
     started: async () => false,
+    prove: async () => null,
     waiting: async () => false,
   };
   return place;

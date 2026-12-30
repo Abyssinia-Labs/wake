@@ -1,11 +1,14 @@
 // How a check ends (WAK-32). Its yes is what it is and no more: a fresh
-// agent's opinion on one exact commit, naming the test and the command that
-// would show it. Wake vouches for none of it. What Codex says it ran can't
-// be told apart from what it did, so nothing here tries to, and the answer
-// says so itself (`evidence=none`). Proof is Wake's own to make, by running
-// that command (WAK-33). What Wake does hold it to is the shape: the final
-// message is one JSON object (`--output-schema`), and prose, a doubled
-// field, another commit or an unsure one is no answer.
+// agent's opinion on one exact commit, naming the test that would show it.
+// Wake vouches for none of it. What Codex says it ran can't be told apart
+// from what it did, so nothing here tries to, and the answer says so itself
+// (`evidence=none`). Proof is Wake's own to make, by running that test
+// (prove/prove.ts), and goes to the app by a call of its own. What Wake does
+// hold the answer to is the shape: the final message is one JSON object
+// (`--output-schema`), and prose, a doubled field, another commit or an
+// unsure one is no answer.
+import { isTestFile, isTestName, type NamedTest, titleOf } from "./prove/named-test";
+import { scrubLine } from "./prove/scrub";
 
 const text = { type: "string" } as const;
 function object(properties: Record<string, unknown>): Record<string, unknown> {
@@ -23,12 +26,10 @@ export const ANSWER_SCHEMA = object({
   verdict: { type: "string", enum: ["yes", "no", "unsure"] },
   reason: text,
   test: {
-    anyOf: [object({ name: text, command: { type: "array", items: text } }), { type: "null" }],
+    anyOf: [object({ file: text, name: text }), { type: "null" }],
   },
 });
 
-/** The test a yes names, and how to run it: a program and its arguments, never a line for a shell. */
-export type NamedTest = { name: string; command: string[] };
 export type Answer = { pass: boolean; why: string; test: NamedTest | null };
 
 /** `v` as an object with exactly these fields, or null. */
@@ -62,11 +63,12 @@ export function namesTwice(json: string): boolean {
 }
 
 function asTest(v: unknown): NamedTest | null {
-  const one = exactly(v, ["name", "command"]);
-  if (!one || !isSaid(one.name) || !Array.isArray(one.command)) return null;
-  const command: unknown[] = one.command;
-  if (!isSaid(command[0]) || !command.every((word) => typeof word === "string")) return null;
-  return { name: one.name.trim(), command: command as string[] };
+  // A file and a name, never how to run them: that is this machine's owner's (prove/setting.ts).
+  const one = exactly(v, ["file", "name"]);
+  if (!one || typeof one.file !== "string") return null;
+  const file = one.file.replace(/^\.\//, "");
+  // Both, always: a proof is about one test, and a whole file could hide a skipped one.
+  return isTestFile(file) && isTestName(one.name) ? { file, name: one.name.trim() } : null;
 }
 
 /** The answer `said` is, for `commit`; null for anything else. */
@@ -89,34 +91,40 @@ export function readAnswer(said: string | undefined, commit: string): Answer | n
 
 const MAX_REASON = 300;
 
-/** The command as a line for people. */
-function shown(command: readonly string[]): string {
-  return command
-    .map((word) => (/^[\w./:@=+-]+$/.test(word) ? word : JSON.stringify(word)))
-    .join(" ");
-}
+/** What Wake says before the checker's words when it has no proof, or one against the yes. */
+const MAX_UNPROVED = 110;
 
-/** `yes <commit> evidence=none: …` or the same with no, on one line of at most 300 characters. */
-export function answerReason(answer: Answer, commit: string, folders: readonly string[]): string {
-  const named =
-    answer.pass && answer.test
-      ? `The test is "${answer.test.name}" (${shown(answer.test.command)}). `
-      : "";
-  let told = `${named}${answer.why}`
+/**
+ * `yes <commit> evidence=none: …` or the same with no, on one line of at most
+ * 300 characters. `unproved` is why Wake has no proof of a yes. That there is
+ * one is never said here: an agent could write that sentence too, and only
+ * `wake:prove` counts.
+ */
+export function answerReason(
+  answer: Answer,
+  commit: string,
+  folders: readonly string[],
+  unproved?: string,
+): string {
+  const named = answer.pass && answer.test ? `The test is ${titleOf(answer.test)}. ` : "";
+  const first = unproved ? `No proof: ${unproved.slice(0, MAX_UNPROVED).trimEnd()}. ` : "";
+  let told = `${first}${named}${answer.why}`
     // An app takes no invisible character in an answer.
     .replace(/\p{Cf}/gu, "")
     .replace(/[\s\p{Cc}]+/gu, " ")
     .trim();
-  // The reason goes to the app, and this machine's folders don't.
+  // The reason goes to the app, and this machine's folders and secrets don't.
   for (const folder of folders) {
     told = told.replaceAll(`${folder}/`, "").replaceAll(folder, "the worktree");
   }
-  return `${answer.pass ? "yes" : "no"} ${commit} evidence=none: ${told}`.slice(0, MAX_REASON);
+  // Before the cut: half a secret no longer looks like one.
+  const said = scrubLine(told, [], told.length + MAX_REASON);
+  return `${answer.pass ? "yes" : "no"} ${commit} evidence=none: ${said}`.slice(0, MAX_REASON);
 }
 
 /** The answer whole, for this machine's log. */
 export function answerLine(answer: Answer): string {
-  const test = answer.test ? `; names ${answer.test.name}: ${shown(answer.test.command)}` : "";
+  const test = answer.test ? `; names ${titleOf(answer.test)}` : "";
   return `answered ${answer.pass ? "yes" : "no"}, its own word: ${answer.why}${test}`;
 }
 

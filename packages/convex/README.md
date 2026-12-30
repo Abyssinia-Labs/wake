@@ -239,6 +239,30 @@ both. `summon` throws `NO_INCIDENT_PLACE` while no machine of the agent's
 runs a Wake that takes incidents: tell its owner to update it. The spec's [Incidents](../../docs/spec/wake-v1.md#incidents) has the
 rules, and what a machine refuses.
 
+**Take a proof.** Where a machine's owner allows it, Wake runs the test the
+checker named itself, on `base` and on `commit`, and sends what it saw while
+the check still runs. Export `prove` in `convex/wake.ts` to take it, and
+keep it in a table of your own:
+
+```ts
+// schema.ts: proofs: defineTable({ check: v.string(), proof: v.object(proofFields) }).index("by_check", ["check"])
+export const prove = exposeProve<DataModel>(components.wake, async (ctx, { id, proof }) => {
+  const kept = await ctx.db.query("proofs").withIndex("by_check", (q) => q.eq("check", id)).first();
+  if (kept) return sameProof(kept.proof, proof); // sent twice is fine, another one isn't
+  await ctx.db.insert("proofs", { check: id, proof });
+  return true;
+});
+```
+
+The component has checked the key, the running check and both commits. It
+counts only once that check ends `done` with a yes, and only when `before`
+is `failed` and `after` is `passed`; anything else speaks against the fix.
+`earlier` names the tests, helpers, snapshots and test settings from before
+the fix that it changed or removed: show it beside the proof, since a fix can
+make a test ask for less. A proof can't rule out a test written to deceive:
+it is for a person who also has the diff and the check. All of it comes from
+the code under test: show it as text.
+
 **The rest:**
 
 | Call | When |

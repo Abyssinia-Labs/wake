@@ -224,6 +224,41 @@ both. `summon` throws `NO_INCIDENT_PLACE` while no machine of the agent's
 runs a Wake that takes incidents: tell its owner to update it. The spec's [Incidents](../../docs/spec/wake-v1.md#incidents) has the
 rules, what the prompt should say and what a machine refuses.
 
+**Take a proof: `onProof`.** Where a machine's owner allows it, Wake runs
+the test the checker named itself, on `base` and on `commit`, and sends what
+it saw while the check still runs. Keep it beside the check:
+
+```ts
+new Wake({
+  app: "acme",
+  store,
+  // Your own table: proofs (check_id text primary key, proof text).
+  onProof: async (check, proof) => {
+    await db.run(sql`insert into proofs select ${check.id}, ${JSON.stringify(proof)}
+      where ${claimHeld(check)} on conflict do nothing`);
+    const kept = await proofOf(check.id);
+    if (!kept) return "over"; // the run ended first
+    return sameProof(kept, proof) ? "kept" : "other_proof"; // sent twice is fine, another one isn't
+  },
+});
+```
+
+`claimHeld` comes from `@abyssinia-labs/wake-server/sqlite` or `/drizzle`
+(on Postgres it is `db.execute`). It puts the check of the claim into the
+statement that stores the proof. A separate check before it isn't enough:
+the run can end in between, and the proof would turn up on a check you have
+already judged.
+
+The key, the running check and both commits are checked already. A proof
+counts only once that check ends `done` with a yes, and only when `before`
+is `failed` and `after` is `passed`; anything else speaks against the fix.
+`earlier` names the tests, helpers, snapshots and test settings from before
+the fix that it changed or removed: show it beside the proof, since a fix can
+make a test ask for less. A proof can't rule out a test written to deceive:
+it is for a person who also has the diff and the check. All of it comes from
+the code under test: show it as text.
+Without `onProof` the route isn't served.
+
 **Keep your own record in step: `hooks.ended`.** A summons ends in many
 ways, some of them on its own: a run's finish, your `settle`, the owner's
 no, a deadline or a lease in the sweep, a forgotten place, a revoke. If

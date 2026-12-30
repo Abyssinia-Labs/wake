@@ -132,6 +132,38 @@ test("claim, started, waiting and finish are POSTs; started and waiting may be m
   ]);
 });
 
+test("a proof goes to `prove`, whose answer is read; an app without it says nothing", async () => {
+  const answers = [
+    Response.json({ taken: true }),
+    Response.json({ taken: false, why: "over" }),
+    new Response(null, { status: 404 }),
+    Response.json("fine"),
+  ];
+  const { calls, deps } = server((call) =>
+    call.url.endsWith("/prove")
+      ? (answers.shift() ?? new Response(null, { status: 500 }))
+      : stream(`event: pending\ndata: []\n\n`),
+  );
+  const run = listen(deps);
+  await run.done;
+  const side = { commit: "a".repeat(40), result: "failed" } as const;
+  const earlier = { files: [], more: 0 };
+  const proof = {
+    what: "test",
+    name: "a.test.ts > a",
+    earlier,
+    before: side,
+    after: side,
+  } as const;
+  const place = run.place();
+  expect(await place?.prove("s1", proof)).toEqual({ taken: true });
+  expect(await place?.prove("s1", proof)).toEqual({ taken: false, why: "over" });
+  for (let i = 0; i < 3; i += 1) expect(await place?.prove("s1", proof)).toBeNull();
+  await run.close();
+  const sent = calls.find((one) => one.url.endsWith("/prove"));
+  expect([sent?.method, sent?.body]).toEqual(["POST", { id: "s1", proof }]);
+});
+
 test("a key that opens nothing unpairs the place once, and listening stops", async () => {
   const { calls, deps } = server(() => Response.json({ error: "unpaired" }, { status: 401 }));
   const run = listen(deps);

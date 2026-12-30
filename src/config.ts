@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { type Agent, type AgentTool, isRepo, type Transport } from "./contract";
 import { hold } from "./lock";
 import { type Models, readModels } from "./models";
+import { type ProofSetting, readProofs } from "./prove/setting";
 import { fenceDir } from "./run-fence";
 
 export type PairedApp = {
@@ -57,6 +58,8 @@ export type Config = {
    * as `repos` is: none until the machine's owner says so (`wakectl incidents`).
    */
   incidents: Record<string, string[]>;
+  /** Where Wake runs a check's test itself, and with which runner: nowhere until said (`wakectl proofs`). */
+  proofs: Record<string, ProofSetting[]>;
   apps: Record<string, PairedApp>;
 };
 
@@ -170,6 +173,7 @@ export function defaults(): Config {
     models: {},
     repos: {},
     incidents: {},
+    proofs: {},
     apps: {},
   };
 }
@@ -240,6 +244,7 @@ function readConfig(): Config {
     models: readModels(v.models),
     repos: approvedRepos(v.repos),
     incidents: approvedRepos(v.incidents),
+    proofs: readProofs(v.proofs, domainKey, isRepo),
     // Anything else in the file, bypassPermissions included, is read as the default.
     permissionMode:
       PERMISSION_MODES.find((mode) => mode === v.permissionMode) ?? base.permissionMode,
@@ -252,14 +257,24 @@ export async function loadConfig(): Promise<Config> {
   return readConfig();
 }
 
-/** Consent as `config` has it, without a repository that isn't approved (any more). */
-function consented(config: Config): Record<string, string[]> {
-  const out: Record<string, string[]> = {};
-  for (const [domain, repos] of Object.entries(config.incidents)) {
-    const kept = repos.filter((repo) => repoApproved(config, domain, repo));
-    if (kept.length > 0) out[domain] = kept;
-  }
-  return out;
+/** The lists' entries that `keep` answers true for, and no domain without one. */
+function only<T>(
+  lists: Record<string, T[]>,
+  keep: (domain: string, one: T) => boolean,
+): Record<string, T[]> {
+  return Object.fromEntries(
+    Object.entries(lists)
+      .map(([domain, list]): [string, T[]] => [domain, list.filter((one) => keep(domain, one))])
+      .filter(([, list]) => list.length > 0),
+  );
+}
+
+/** The consent `config` has, without what rested on one that was taken back. */
+function consented(config: Config): Config {
+  const incidents = only(config.incidents, (domain, repo) => repoApproved(config, domain, repo));
+  const kept = { ...config, incidents };
+  const proofs = only(config.proofs, (domain, one) => incidentsAllowed(kept, domain, one.repo));
+  return { ...kept, proofs };
 }
 
 /** How long a command waits for another that is changing the config: each takes a moment. */
@@ -280,8 +295,7 @@ export function changeConfig(change: (now: Config) => Config): Config {
   const lock = hold(`${file}.lock`, CONFIG_WAIT_MS);
   if (!lock) throw new Error("Another wakectl is changing Wake's settings. Try again.");
   try {
-    const next = change(readConfig());
-    const kept = { ...next, incidents: consented(next) };
+    const kept = consented(change(readConfig()));
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
     const temporary = `${file}.${process.pid}.tmp`;
     writeFileSync(temporary, `${JSON.stringify(kept, null, 2)}\n`, { mode: 0o600 });

@@ -49,6 +49,21 @@ export async function rememberDesk(path: string, desk: string): Promise<void> {
   await oneAtATime(path, async () => await writeJson(path, [...(await read(path)), desk]));
 }
 
+/** The folders on that record. */
+export async function madeDesks(path: string): Promise<string[]> {
+  return await read(path);
+}
+
+export async function forgetDesk(path: string, desk: string): Promise<void> {
+  await oneAtATime(path, async () => {
+    const known = await read(path);
+    await writeJson(
+      path,
+      known.filter((one) => one !== desk),
+    );
+  });
+}
+
 /** Whether `cwd` is a check's worktree: one in a folder that Wake's own record says it made for that. */
 export async function onDesk(path: string, cwd: string): Promise<boolean> {
   return (await read(path)).includes(dirname(cwd));
@@ -63,10 +78,5 @@ export async function removeDesk(path: string, cwd: string): Promise<void> {
   if (!(await onDesk(path, cwd))) return;
   const desk = dirname(cwd);
   await rmdir(desk);
-  await oneAtATime(path, async () =>
-    writeJson(
-      path,
-      (await read(path)).filter((one) => one !== desk),
-    ),
-  );
+  await forgetDesk(path, desk);
 }

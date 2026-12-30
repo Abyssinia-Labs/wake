@@ -1,7 +1,7 @@
 // `wake check` against an app on the HTTP transport (the spec's "The HTTP
 // transport"): each route refuses a key that opens nothing with 401
-// unpaired, and `started` and `waiting`, being optional, may answer 404.
-import { expectRefused, type Probe } from "./check-probe";
+// unpaired, and `started`, `waiting` and `prove`, being optional, may answer 404.
+import { expectRefused, NO_PROVE, type Probe } from "./check-probe";
 
 const BODY = { "content-type": "application/json" };
 
@@ -43,6 +43,11 @@ export async function httpProbes(
       "waiting (optional) refuses it: 401 unpaired",
       post("waiting", { id: "x", waiting: true }),
       "Wake does without it",
+    ),
+    await expectRefused(
+      "prove (optional) refuses it: 401 unpaired",
+      post("prove", { id: "x", proof: null }),
+      NO_PROVE,
     ),
   ];
 }

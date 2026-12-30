@@ -203,12 +203,59 @@ you allow:
   it opens a pull request and never merges it.
 - The check starts fresh, in a folder of its own at the exact commit. It
   can't commit or push, and its folder is thrown away afterwards. Its yes
-  or no is a second agent's opinion, and tells the app so: Wake proves none
-  of it.
+  or no is a second agent's opinion, and tells the app so. Evidence is
+  Wake's own to make, once you let it (below).
 - Taking a repository out of `wakectl repos` takes its consent away too.
   Approving it again doesn't bring it back.
 
 Incident runs are always headless, whatever `wakectl mode` says.
+
+**Proofs: let Wake run the fix's test itself.** An agent can say anything,
+so a check's yes alone proves nothing. The checker also names the test that
+shows the fix, and Wake can run that test itself:
+
+```bash
+wakectl proofs allow acme/widgets --test bun                      # or vitest
+wakectl proofs allow acme/widgets --test vitest --in packages/web # another runner there
+wakectl proofs                                                    # where it may
+wakectl proofs remove acme/widgets                                # take it back
+```
+
+Wake makes two plain copies no agent has been in: the version that broke,
+with the fix's test files put into it, and the fix. It installs each one's
+dependencies, runs the file the test is in three times in both, and
+compares how that one test ended. The app gets the two commits, what ran,
+how each ended and the beginning and end of its output. That proves the fix
+only when the test fails on one of the runner's own `expect` matchers every
+time without it, and passes every time with it. A test that can't run
+without the fix, ends on another error, is skipped, is there twice, ends now
+this way and now that, or takes over five minutes makes no proof. The answer
+then says why.
+
+- The test runs in Codex's sandbox, without network, this machine's own ports
+  included. Your home folder is closed to it whole, and so are other people's,
+  other disks, the shared temporary folders and the repository's git folder.
+  It reads its own copy with its packages, Bun or Node, and the system files
+  that any program may read. It writes only in a folder that goes afterwards,
+  and gets none of your environment. Wake tries all of that first and runs
+  nothing if it doesn't hold.
+- On a Mac, Bun reads no `.env` file in there, and programs a Bun test starts
+  get no environment of their own. A test that needs either makes no proof.
+- A fix can make an earlier test ask for less, and Wake can't judge that. The
+  proof names the test files, helpers, snapshots and test settings from before
+  the fix that it changed or removed, for you to read. Your own CI runs the
+  rest of the tests.
+- You say which runner; neither the app nor the agent names a command.
+- It takes from the check's 45 minutes, at most 15 of them, and no tokens.
+- What leaves your machine has your folders and anything that looks like a
+  credential taken out. The last 50 proofs stay in `proofs.json` in Wake's
+  folder, which is also all there is when the app takes no proofs.
+- A proof doesn't stand alone. The fixing agent wrote the test, and the proof
+  says that it tells the two versions apart, not that it is about what broke.
+  It can't rule out a test written to deceive, so read it with the diff and
+  the check. An assertion that fails in a test's `beforeEach` counts as that
+  test failing, and a test imported from another file as one of the file that
+  ran.
 
 **Worktrees are tidied.** The listener removes the run worktrees it made
 once they are finished with: a day after their branch is merged (squash
@@ -228,8 +275,8 @@ last 200.
 **For a program.** `wakectl status --json` prints what `status` shows as
 JSON: the listener, each pairing's connection, the runs with their resume
 commands and any question they wait on, the approved repositories, those
-where incidents may start runs (`incidents`) and the
-settings. `repos`, `model`,
+where incidents may start runs (`incidents`) and Wake runs tests itself
+(`proofs`), and the settings. `repos`, `model`,
 `doctor` and `open` (the runs this machine remembers, newest first) take
 `--json` too, in the forms that change nothing. Each run in `status --json`
 and `open --json` carries `url`, the page on the app it was summoned for,
@@ -425,6 +472,8 @@ What Wake refuses on its own:
   commit that is on no branch or tag of origin, on a branch that was there
   before and isn't as its own first attempt left it, or past its two
   attempts.
+- To run a fix's test itself where you haven't allowed it (`wakectl
+  proofs`), or where the sandbox doesn't hold.
 - Any run, while Wake can't read or keep the day's count of them.
 - A summons for the default branch in any case (`Main`), for a branch
   checked out in a folder Wake didn't make (your own worktree, say), for a
@@ -474,7 +523,8 @@ lets Wake say a run waits on its owner. Both packages serve these, and
 An app that watches what its users run can ask for a fix by itself: an
 `incident` summons with the commit to start from, then an `incident-check`
 that comes back with a yes or a no
-([Incidents](docs/spec/wake-v1.md#incidents)).
+([Incidents](docs/spec/wake-v1.md#incidents)). An optional `wake:prove`
+brings what Wake saw of the fix's test itself.
 
 - **The spec**: [docs/spec/wake-v1.md](docs/spec/wake-v1.md).
 - **On Convex**: [`@abyssinia-labs/wake-convex`](packages/convex) is the

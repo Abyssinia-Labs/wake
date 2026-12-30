@@ -15,6 +15,7 @@ import { incidentRefusal, incidentSlots } from "./incidents";
 import { becomeListener } from "./listener-lock";
 import { messageOf, note } from "./log";
 import { connectPlace, type LivePlace } from "./place";
+import { sweepFolders } from "./prove/places";
 import { realDeps, runSummons } from "./run";
 import { endAll, endLeftovers } from "./run-groups";
 import { type Place, Scheduler } from "./scheduler";
@@ -169,6 +170,7 @@ export async function listen(): Promise<void> {
             void save();
           },
           report: (run) => place.started(summons.id, run),
+          prove: (proof) => place.prove(summons.id, proof),
           // What it asks stays here, in the state file and the log; the app hears only that it waits.
           onWaiting: (waiting) => {
             const known = runs.get(summons.id);
@@ -316,6 +318,7 @@ export async function listen(): Promise<void> {
   setInterval(tick, RECONCILE_MS);
 
   const tidy = async (): Promise<void> => {
+    await sweepFolders(exec, p.desks);
     const done = await tidyWorktrees(
       {
         paths: p,

@@ -51,6 +51,14 @@ const GROUPS: readonly { title: string; entries: readonly Entry[] }[] = [
         use: "incidents [allow|remove <owner/name>]",
         what: "Where an app's incidents may start a run by themselves; nowhere until you say",
       },
+      {
+        use: "proofs [allow|remove <owner/name>]",
+        what: "Where Wake runs a check's test itself, as evidence; nowhere until you say",
+      },
+      {
+        use: "  --test bun|vitest [--in <folder>]",
+        what: "With what, and in which folder of the repository",
+      },
       { use: "roots [add|remove <folder>]", what: "Where Wake looks for your clones" },
       { use: "mode [headless|herdr]", what: "In the background, or a tab in herdr you can watch" },
       { use: "permissions [mode]", what: "What a run may do unasked: acceptEdits, auto, dontAsk" },
@@ -106,6 +114,7 @@ export const COMMANDS = [
   "trust",
   "repos",
   "incidents",
+  "proofs",
   "roots",
   "limits",
   "prune",

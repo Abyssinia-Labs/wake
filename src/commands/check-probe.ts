@@ -3,6 +3,9 @@
 import { messageOf } from "../log";
 import { isUnpairedError } from "../place";
 
+/** What an app without `prove` goes without. */
+export const NO_PROVE = "what Wake saw of a fix's test stays on the machine";
+
 export type Probe = { what: string; ok: boolean; detail?: string };
 
 /** A key of the right shape that no app ever issued. */

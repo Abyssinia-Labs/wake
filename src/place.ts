@@ -22,6 +22,7 @@ import {
   UNPAIRED,
   waitingRef,
 } from "./contract";
+import { asTaken, proveRef } from "./contract-prove";
 import { connectHttpPlace } from "./http-place";
 import { messageOf } from "./log";
 import type { Place } from "./scheduler";
@@ -114,6 +115,15 @@ export function connectPlace(
       } catch (error) {
         refused(error);
         return false;
+      }
+    },
+    // Optional too, and failing the same way.
+    prove: async (id, proof) => {
+      try {
+        return asTaken(await client.mutation(proveRef, { key, id, proof }));
+      } catch (error) {
+        refused(error);
+        return null;
       }
     },
   };

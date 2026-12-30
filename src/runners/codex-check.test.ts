@@ -143,9 +143,12 @@ test("a check is told what it compares and what counts, and nothing of an ordina
   expect(prompt).not.toContain("origin/main");
   expect(prompt).toContain("only these: getIncident, replayEvent.");
   expect(prompt).not.toContain("staging, at");
-  // It is asked for an opinion, and told of no proof Wake would make of it.
+  // It names a test and never how to run it, which is the machine's owner's to say.
   expect(prompt).not.toMatch(/compares|evidence:|exit_code/);
-  expect(prompt).toContain("a list of the program and each argument");
+  expect(prompt).toContain(
+    "test: the test that shows the fix. Its file is the path inside ./candidate",
+  );
+  expect(prompt).not.toMatch(/its command|program/);
   expect(prompt).not.toMatch(/wakectl push|open a pull request/i);
   const staging = "https://pr-7.staging.app.example";
   expect(codexPrompt({ ...check, check: { ...asked, staging } })).toContain(`at ${staging}`);

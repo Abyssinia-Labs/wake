@@ -13,6 +13,7 @@ import {
   type RunReport,
   type Summons,
 } from "./contract";
+import type { Proof, Taken } from "./contract-prove";
 import type { Exec } from "./exec";
 import { type Finished, finishCodexRun } from "./finish/finish";
 import { herdrRunning, runInHerdr } from "./herdr";
@@ -135,6 +136,8 @@ export type RunOptions = {
   /** What is left of an incident's time, and commands for after it (incident-run.ts). */
   left?: () => number;
   last?: Exec;
+  /** Sends what Wake saw of a check's test (`wake:prove`). */
+  prove?: (proof: Proof) => Promise<Taken | null>;
   /** The clone whose branch this run has to itself; null when there was none. */
   held?: string | null;
 };
@@ -333,7 +336,7 @@ async function runAt(
     for (const line of finished?.lines ?? []) o.onEvent?.(line);
     if (result.ok && finished?.failed) result = { ok: false, reason: finished.failed };
   }
-  if (check && result.ok) return await outcomeOfCheck(summons, result, place, o);
+  if (check && result.ok) return await outcomeOfCheck(summons, result, app, place, o);
   if (result.ok && !o.signal?.aborted) return { id: summons.id, outcome: "done" };
   // A tool ended by `wakectl stop` exits like a failure; the app hears why,
   // and what Wake had already committed or sent.

@@ -5,6 +5,7 @@
 // failing (a proxy that buffers it) falls back to asking every thirty seconds.
 import type { PairedApp } from "./config";
 import { asClaim, asSummonses, isIncidentKind, type Outcome, type RunReport } from "./contract";
+import { asTaken } from "./contract-prove";
 import { messageOf } from "./log";
 import type { LivePlace, PlaceEvents } from "./place";
 import type { Place } from "./scheduler";
@@ -105,6 +106,14 @@ export function connectHttpPlace(
         return (await post("waiting", { id: summons, waiting })).ok;
       } catch {
         return false;
+      }
+    },
+    prove: async (summons, proof) => {
+      try {
+        const res = await post("prove", { id: summons, proof });
+        return res.ok ? asTaken(await res.json()) : null;
+      } catch {
+        return null;
       }
     },
   };

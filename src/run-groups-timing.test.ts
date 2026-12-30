@@ -115,7 +115,62 @@ test("no agent starts once it was stopped, or the listener is stopping, while it
     }
   } finally {
     process.env.PATH = path;
+    // One process runs all test files: the door is open again for whatever comes next.
+    await endLeftovers(file);
   }
+  expect(await agent("exit 0")).toEqual({ code: 0, timedOut: false });
+}, 20_000);
+
+// The sixth PR 81 review.
+test("an agent that finished in time stays so, whatever happens while its last listing is awaited", async () => {
+  await fakePs("/bin/sleep 1.2");
+  try {
+    const finish = async (how: "time" | "stop") => {
+      const to = join(dir, `finished-${how}`);
+      const stop = new AbortController();
+      const run = agent(`/bin/sleep 60 >/dev/null 2>&1 & echo $! > ${to}; /bin/sleep 0.3`, {
+        signal: stop.signal,
+        ...(how === "time" ? { timeoutMs: 1_100 } : {}),
+      });
+      if (how === "stop") setTimeout(() => stop.abort(), 1_100);
+      const child = await pidIn(to);
+      started.push(child);
+      return { how, ...(await run), left: alive(child) };
+    };
+    expect(await Promise.all([finish("time"), finish("stop")])).toEqual([
+      { how: "time", code: 0, timedOut: false, left: true },
+      { how: "stop", code: 0, timedOut: false, left: true },
+    ]);
+  } finally {
+    process.env.PATH = path;
+  }
+}, 20_000);
+
+test("a recovery whose second listing fails signals nothing it couldn't write down either", async () => {
+  const to = join(dir, "second");
+  const script = `/bin/sleep 60 >/dev/null 2>&1 & echo $! > ${to}; wait`;
+  const first = Bun.spawn(["/bin/sh", "-c", script], { detached: true, stdout: "ignore" });
+  const child = await pidIn(to);
+  started.push(first.pid, child);
+  const now = (await processes())?.rows.find((row) => row.pid === first.pid)?.started;
+  const other = await mkdtemp(join(dir, "other-"));
+  const crashed = join(other, "groups.json");
+  const before = JSON.stringify([{ leader: first.pid, own: [[first.pid, now]] }]);
+  await Bun.write(crashed, before);
+  await chmod(other, 0o500);
+  const used = join(dir, "once");
+  await fakePs(`[ -e ${used} ] && exit 1; /usr/bin/touch ${used}`);
+  try {
+    expect(await endLeftovers(crashed)).toBe(0);
+    expect([alive(first.pid), alive(child)]).toEqual([true, true]);
+    expect(await Bun.file(crashed).text()).toBe(before);
+  } finally {
+    process.env.PATH = path;
+    await chmod(other, 0o700);
+  }
+  // Once it can be written, they go.
+  expect(await endLeftovers(crashed)).toBe(1);
+  expect([alive(first.pid), alive(child)]).toEqual([false, false]);
 }, 20_000);
 
 test("what a recovery can't write down it doesn't signal, and a run of its own ends all the same", async () => {

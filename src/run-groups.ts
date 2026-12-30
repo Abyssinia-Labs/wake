@@ -174,12 +174,10 @@ function sayLeft(strangers: number): void {
 async function send(run: Started, name: NodeJS.Signals): Promise<boolean> {
   const led = isRunning(run.child);
   const look = await processes();
-  if (look) {
-    sayLeft(follow(run, look, led));
-    // Before anything is signalled: a listener that dies here leaves the next one all of it.
-    // What an earlier one left is known nowhere else; a run of this one's own is, and ends all the same.
-    if (!save() && !run.child) return false;
-  }
+  if (look) sayLeft(follow(run, look, led));
+  // Before anything is signalled, this listing or not: a listener that dies here leaves the next one all of it.
+  // What an earlier one left is known nowhere else; a run of this one's own is, and ends all the same.
+  if (!save() && !run.child) return false;
   isThere(run);
   const sure = Date.now() - run.sureAt < SURE_MS;
   const whole = isRunning(run.child) || (sure && run.own.has(run.leader));

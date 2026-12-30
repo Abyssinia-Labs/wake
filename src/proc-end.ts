@@ -75,6 +75,9 @@ export async function finishWithin<T>(
     }
     // A listing taken while it ran may still be on its way, with children that are nobody's by now.
     const closed = finished.then(async (value) => {
+      // How it went is settled: neither its time nor a stop can change it while this waits.
+      clearTimeout(timer);
+      o.signal?.removeEventListener("abort", end);
       await atExit;
       return value;
     });

@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { cleanEnv, cleanGit, type GitAt, type Spawned, spawn } from "./clean-git";
 import { isBranch } from "./contract";
 import { bareGit } from "./finish/private-git";
-import { textIfAny } from "./read-file";
+import { fileIfAny } from "./read-file";
 import { type FenceRecord, heldSettings, type Setting } from "./run-fence";
 import { Refused, SAFE_GIT } from "./run-tools";
 
@@ -78,7 +78,7 @@ async function open(
   const layout = await Bun.file(config).text();
   const kept = settings.filter((one) => !LAYOUT.test(one.key));
   // A shallow clone's history ends where this file says.
-  const shallow = await textIfAny(join(r.commonDir, "shallow"));
+  const shallow = await fileIfAny(join(r.commonDir, "shallow"));
   if (shallow !== null) await Bun.write(join(gitDir, "shallow"), shallow);
   const env = {
     ...cleanEnv(r),

@@ -16,7 +16,7 @@ import { cleanGit, type GitAt } from "./clean-git";
 import { writeJson } from "./config";
 import { isBranch, isRepo } from "./contract";
 import { messageOf } from "./log";
-import { isAbsent, textIfAny } from "./read-file";
+import { fileIfAny, isAbsent } from "./read-file";
 import { Refused } from "./run-tools";
 import { pointersHold } from "./worktree-pointers";
 
@@ -80,7 +80,7 @@ export async function configHash(
 ): Promise<string> {
   const hash = createHash("sha256");
   for (const file of [join(o.gitDir, "commondir"), join(o.gitDir, "gitdir"), join(o.cwd, ".git")]) {
-    const text = await textIfAny(file);
+    const text = await fileIfAny(file);
     hash.update(`${file}\n${text ?? "\0absent"}\n`);
   }
   hash.update(listed ?? (await settings(o)));

@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { githubRepo } from "./destination";
 import { exec, git } from "./exec";
 import { as, BRANCH, changed, commit, refs, scene, undelivered, why } from "./finish/scene.test";
-import { messageOf } from "./log";
 import { repoFromRemote } from "./repos";
 
 // Dozens of git processes each, side by side.
@@ -33,12 +32,12 @@ describe("where a push goes", () => {
   ] as const) {
     test.concurrent(`never to another repository, by ${name}`, async () => {
       const s = await scene();
-      await git(exec, ["init", "--quiet", "--bare", s.other]);
+      await git(exec, ["clone", "--quiet", "--bare", s.origin, s.other]);
       await git(exec, ["config", key, value], s.clone);
       // There before the run, so it is no change of the run's.
       await s.guard();
       await undelivered(await changed(s), "somewhere other than acme/widgets");
-      expect(await refs(s.other)).toBe("");
+      expect(await refs(s.other)).toBe("refs/heads/main");
     });
   }
 
@@ -135,18 +134,17 @@ describe("a destination that changes after Wake looked (the second review, item 
     // Not by the run that is there, nor by a later one of any tool, to the
     // same repository or another (the third review, item 1).
     await git(exec, ["init", "--quiet", "--bare", s.other]);
-    const lacking = `${BRANCH} has a commit of an earlier run that never reached GitHub`;
-    expect(await s.push().then(() => "pushed", messageOf)).toContain(lacking);
-    for (const repo of ["acme/widgets", "acme/other"]) {
-      await git(exec, ["remote", "set-url", "origin", `git@github.com:${repo}.git`], s.clone);
-      for (const tool of ["codex", "claude"] as const) {
-        expect(await s.guard(tool, repo).then(() => "ready", messageOf)).toContain(lacking);
-      }
+    expect(await why(s.push())).toContain("has a commit of an earlier run that Wake couldn't push");
+    for (const tool of ["codex", "claude", "cursor"] as const) {
+      expect(await why(s.next(tool))).toContain("that Wake couldn't push");
+      const said = await why(s.next(tool, "acme/other"));
+      expect(said).toContain("unfinished work for acme/widgets");
+      expect(said).toContain("now pushes to acme/other");
     }
     expect(await s.pushed()).toBe("");
     expect(await refs(s.other)).toBe("");
     expect(await s.opened()).toBe(false);
-    expect((await readdir(s.wake)).sort()).toEqual(["bin", "fences"]);
+    expect((await readdir(s.wake)).sort()).toEqual(["bin", "fences", "work"]);
   });
 });
 

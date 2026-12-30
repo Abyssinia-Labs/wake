@@ -5,12 +5,12 @@
 import { constants, fstatSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { readWork, stuck, writeWork } from "../branch-work";
 import { cleanEnv, cleanGit } from "../clean-git";
 import { openDestination } from "../destination";
 import { say } from "../log";
 import { type FenceRecord, fenceDir, findFence, settingsHeld, writeFence } from "../run-fence";
 import { fetchArgs, ghCall, Refused } from "../run-tools";
-import { undelivered } from "../undelivered";
 
 const MAX_BODY = 64 * 1024;
 
@@ -123,13 +123,15 @@ export async function push(dir: string = fenceDir(), from?: string): Promise<voi
   await unchanged(r);
   const commit = await cleanGit(r, ["rev-parse", "-q", "--verify", `refs/heads/${r.branch}`]);
   if (!commit) throw new Refused(`${r.branch} has no commit to push.`);
-  const why = await undelivered(r);
+  const work = await readWork(dirname(dir), r).catch(() => null);
+  const why = await stuck(r, work);
   if (why) throw new Refused(why);
   const to = await openDestination(r, dirname(dir));
   try {
     await to.push(commit);
     // What the run's next push has to find there.
     await writeFence(dir, { ...r, remote: commit });
+    if (work) await writeWork(dirname(dir), r, { ...work, onGitHub: commit }).catch(() => {});
   } finally {
     await to.remove();
   }

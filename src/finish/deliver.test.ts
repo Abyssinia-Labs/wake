@@ -206,6 +206,12 @@ describe("what can't be read isn't empty (the third review, item 4)", () => {
     await chmod(exclude, 0o000);
     await refused(s, "the clone's .git/info/exclude can't be read");
     await rm(exclude);
+    // Nor a list that names itself, which git would only warn of.
+    const own = join(s.cwd, "notes", ".gitignore");
+    await Bun.write(own, "*\n");
+    await chmod(own, 0o000);
+    await refused(s, "notes/.gitignore can't be read");
+    await rm(join(s.cwd, "notes"), { recursive: true });
     // Not there is empty, and then the file is one like any other.
     await rm(join(s.cwd, "personal.txt"));
     const gitDir = await git(exec, ["rev-parse", "--absolute-git-dir"], s.cwd);
@@ -214,6 +220,25 @@ describe("what can't be read isn't empty (the third review, item 4)", () => {
     await rm(join(gitDir, "MERGE_HEAD"), { recursive: true });
     expect((await s.finish()).failed).toBeUndefined();
   });
+});
+
+test.concurrent("a person's ignore list counts as it was read, whatever becomes of it", async () => {
+  const s = await scene();
+  const list = join(s.dir, "list");
+  await writeFile(list, "personal.txt\n");
+  await git(exec, ["config", "core.excludesFile", list], s.clone);
+  await s.guard();
+  const other = join(s.dir, "git");
+  await writeFile(
+    other,
+    `#!/bin/sh\ncase "$*" in *ls-files*) rm -f '${list}';; esac\nexec git "$@"\n`,
+  );
+  await chmod(other, 0o755);
+  await s.record({ git: other });
+  await s.write("personal.txt", "mine\n");
+  await changed(s);
+  expect((await s.finish()).failed).toBeUndefined();
+  expect(await s.files()).toBe(".gitignore\nREADME.md\na.txt\nold.txt");
 });
 
 test.concurrent("a message written while Wake commits with another stays", async () => {

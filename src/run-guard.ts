@@ -5,6 +5,7 @@
 import { readdir, readlink, realpath } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
+import { startWork } from "./branch-work";
 import { readSignIn } from "./claude-user";
 import { cleanGit } from "./clean-git";
 import type { HookCommand } from "./commands/hook";
@@ -14,8 +15,7 @@ import { messageStamp } from "./finish/message";
 import { writeLaunchers } from "./launchers";
 import { mcpOwner } from "./mcp-owner";
 import { readDenials, TOOLCHAINS } from "./read-fence";
-import { configHash, type FenceRecord, findFence, writeFence } from "./run-fence";
-import { noneUndelivered } from "./undelivered";
+import { configHash, type FenceRecord, writeFence } from "./run-fence";
 import { gitDirsOf } from "./worktree-pointers";
 
 export type Guarded = {
@@ -146,13 +146,8 @@ export function realGuard(
       // An earlier run's message, or a person's draft, never commits this run's changes.
       const message = o.tool === "codex" ? await messageStamp(cwd) : "";
       const at = { ...where, git, path, ...(xdg ? { xdg } : {}) };
-      const last = await findFence(fences, cwd);
-      const { name, branch } = o.repo;
-      await noneUndelivered(
-        { ...at, repo: name, branch },
-        last?.cwd === cwd ? last.repo : undefined,
-      );
-      const tracking = `refs/remotes/origin/${branch}`;
+      await startWork(dirname(fences), { ...at, branch: o.repo.branch }, cwd);
+      const tracking = `refs/remotes/origin/${o.repo.branch}`;
       const record: FenceRecord = {
         ...where,
         repo: o.repo.name,

@@ -64,6 +64,8 @@ Codex.
   deleted or changed on GitHub during the run. A commit it couldn't push
   stays on its branch for you, and no run starts there until you push it
   or take it off.
+- A run on a branch with unfinished work for another repository, after you
+  point the clone's `origin` elsewhere.
 - Your clone's git hooks, when it makes a worktree, and your repository's
   install scripts, when it installs dependencies.
 - MCP servers a branch lists for Cursor.

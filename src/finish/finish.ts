@@ -9,6 +9,7 @@
 // the worktree, a person takes it from there, and no later run publishes it.
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
+import { type BranchWork, pushAddress, readWork, writeWork } from "../branch-work";
 import { type Destination, openDestination } from "../destination";
 import { messageOf } from "../log";
 import { findFence, heldSettings } from "../run-fence";
@@ -35,15 +36,27 @@ export type Finished = {
   reached?: string;
 };
 
+type Made = { commit: string; message: Message; branch: BranchWork };
+
 /** The spec's limit on an outcome's reason. */
 const MAX_REASON = 300;
 
+/** The branch's record, there and up to date, and one Wake can write; Refused otherwise. */
+async function workOf(r: Run, wakeDir: string): Promise<BranchWork> {
+  try {
+    const work = await readWork(wakeDir, r);
+    if (work?.repository === (await pushAddress(r))) {
+      await writeWork(wakeDir, r, work);
+      return work;
+    }
+  } catch {
+    // As when there is none: without it, the next run couldn't tell what became of this one's commit.
+  }
+  throw new Refused("Wake can't read or write its record of which repository the branch is for");
+}
+
 /** The run's changes as a commit on its branch, with its message; null when there is nothing to commit. */
-async function commit(
-  r: Run,
-  wakeDir: string,
-  say: (line: string) => void,
-): Promise<{ commit: string; message: Message } | null> {
+async function commit(r: Run, wakeDir: string, say: (line: string) => void): Promise<Made | null> {
   const said = await messageOfRun(r);
   if (!said) {
     say(`no ${MESSAGE_FILE} from this run, so nothing committed`);
@@ -51,11 +64,12 @@ async function commit(
   }
   const { message, stamp } = said;
   const settings = await heldSettings(r);
+  const branch = await workOf(r, wakeDir);
   await mkdir(wakeDir, { recursive: true, mode: 0o700 });
   const p = await openPrivateGit(r, wakeDir, settings);
   try {
     await notTheRepositorys(p);
-    const made = await commitRun(r, p, message);
+    const made = await commitRun(r, p, message, branch.onGitHub);
     if (made) {
       say(`committed ${made.files} file${made.files === 1 ? "" : "s"} on ${r.branch}`);
     } else {
@@ -63,7 +77,7 @@ async function commit(
     }
     // One left behind is known before the next run, and isn't taken for that run's.
     await clearMessage(r, stamp).catch(() => {});
-    return made && { commit: made.commit, message };
+    return made && { commit: made.commit, message, branch };
   } finally {
     await p.remove();
   }
@@ -99,7 +113,7 @@ export async function finishCodexRun(
   };
   const wakeDir = dirname(fences);
 
-  let work: { commit: string; message: Message } | null;
+  let work: Made | null;
   try {
     r.signal?.throwIfAborted();
     work = await commit(r, wakeDir, say);
@@ -112,6 +126,8 @@ export async function finishCodexRun(
   reached = `Wake had committed ${made} in the run's worktree, and pushed nothing.`;
   let to: Destination | undefined;
   try {
+    // Before it is tried: what ends here, a crash too, the next run hears of.
+    await writeWork(wakeDir, r, { ...work.branch, undelivered: work.commit });
     to = await openDestination(r, wakeDir);
     await to.push(work.commit, () => {
       reached = `Wake was pushing ${made}, which may be on GitHub.`;
@@ -123,6 +139,9 @@ export async function finishCodexRun(
     await to?.remove();
   }
   say(`pushed ${r.branch}`);
+  // Should this fail, the next run finds the commit on origin all the same.
+  const { repository } = work.branch;
+  await writeWork(wakeDir, r, { repository, onGitHub: work.commit }).catch(() => {});
   reached = `Wake had pushed ${made}, and opened no pull request.`;
   try {
     const creating = (): void => {

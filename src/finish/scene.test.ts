@@ -4,6 +4,7 @@ import { chmod, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { push } from "../commands/run-tools";
+import type { AgentTool } from "../contract";
 import { exec, git } from "../exec";
 import { messageOf } from "../log";
 import { realGuard } from "../run-guard";
@@ -75,14 +76,14 @@ export async function scene(
     const file = join(fences, name ?? "");
     await writeFile(file, JSON.stringify({ ...(await Bun.file(file).json()), ...change }));
   };
-  const guard = async (tool: "codex" | "claude" = "codex", repo = "acme/widgets") => {
+  const guard = async (tool: AgentTool = "codex", repo = "acme/widgets", at = cwd) => {
     await realGuard(
       fences,
       join(dir, "home"),
     )({
       tool,
       app,
-      cwd,
+      cwd: at,
       repo: { name: repo, branch: BRANCH, defaultBranch: "main", clone },
     });
     await record({ gh });
@@ -106,6 +107,17 @@ export async function scene(
     wake,
     evil,
     guard,
+    /** The next run on the branch, as run.ts starts it, the clone's origin being `repo` by now. */
+    next: async (tool: AgentTool, repo = "acme/widgets", root = "trees") => {
+      await git(exec, ["remote", "set-url", "origin", `git@github.com:${repo}.git`], clone);
+      const again = await prepareWorktree(exec, {
+        clone,
+        branch: BRANCH,
+        root: join(dir, root),
+        madeBranch: async () => true,
+      });
+      await guard(tool, repo, again.cwd);
+    },
     record,
     write: (path: string, text: string) => Bun.write(join(cwd, path), text),
     say: (text = "Add a thing\n\nBecause.\n") => writeFile(join(cwd, MESSAGE_FILE), text),

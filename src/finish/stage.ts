@@ -2,7 +2,7 @@
 // and read back for checking. Plumbing, not `git add`: that asks a changed
 // submodule for its status, which runs git with the settings of whatever
 // repository the run put there.
-import { lstat, readdir } from "node:fs/promises";
+import { lstat, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isAbsent } from "../read-file";
 import type { FenceRecord } from "../run-fence";
@@ -28,13 +28,19 @@ function names(out: Buffer): string[] {
 
 const list = (paths: readonly string[]): string => paths.map((path) => `${path}\0`).join("");
 
-/** Refuses a git folder below the worktree's top, outside what git ignores. */
+/** Refuses a git folder below the worktree's top, outside what git ignores, and an ignore list git would pass over. */
 async function noNestedGit(cwd: string, ignored: ReadonlySet<string>): Promise<void> {
   const folders = [""];
   for (let folder = folders.pop(); folder !== undefined; folder = folders.pop()) {
     for (const entry of await readdir(join(cwd, folder), { withFileTypes: true })) {
       const path = folder ? `${folder}/${entry.name}` : entry.name;
       if (path === ".git") continue;
+      // One that ignores itself is in no list of changes, and git only warns.
+      if (entry.name === ".gitignore" && entry.isFile()) {
+        await readFile(join(cwd, path)).catch(() => {
+          throw new Refused(`${shown(path)} can't be read`);
+        });
+      }
       if (isGitName(entry.name)) throw new Refused(`${shown(path)} is a git folder of its own`);
       if (entry.isDirectory() && !ignored.has(`${path}/`)) folders.push(path);
     }

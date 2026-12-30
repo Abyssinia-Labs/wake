@@ -45,6 +45,9 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
 
 - **A push or fetch by a run no longer goes into submodules.** Git would have run there, outside
   the sandbox, with the settings of whatever repository the run had put in that folder.
+- **Unfinished work stays with its repository.** When a clone's `origin` becomes another repository,
+  such as a fork, no run starts on a branch that still has uncommitted files or commits the new one
+  lacks. Wake now remembers which repository each branch's runs were for.
 - **Settings in files your git config includes count too.** Wake refuses to push or fetch when one
   of them changed during the run, and a push never takes tags along.
 - **Tidying a worktree no longer runs git filters.** A run could name one of your filters in

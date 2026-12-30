@@ -7,10 +7,10 @@ export function isAbsent(error: unknown): boolean {
   );
 }
 
-/** A file's text, or null when there is none. One that can't be read is an error, never none. */
-export async function textIfAny(path: string): Promise<string | null> {
+/** A file's contents, or null when there is none. One that can't be read is an error, never none. */
+export async function fileIfAny(path: string): Promise<Buffer | null> {
   try {
-    return await readFile(path, "utf8");
+    return await readFile(path);
   } catch (error) {
     if (isAbsent(error)) return null;
     throw error;

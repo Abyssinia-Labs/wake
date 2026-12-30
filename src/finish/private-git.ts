@@ -9,7 +9,7 @@
 import { mkdtemp, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { cleanEnv, cleanGit, complaint, type GitAt, REAL_HISTORY, spawn } from "../clean-git";
-import { textIfAny } from "../read-file";
+import { fileIfAny } from "../read-file";
 import type { FenceRecord, Setting } from "../run-fence";
 import { Refused, SAFE_GIT } from "../run-tools";
 
@@ -91,7 +91,7 @@ async function personsFile(
   key: string,
   value: string | undefined,
   name: string,
-): Promise<string> {
+): Promise<Buffer | string> {
   // Git's own reading of `~/` in a path.
   const read = ["config", "--type=path", "--get", "wake.path"];
   const set = value && (await cleanGit(r, ["-c", `wake.path=${value}`, ...read]));
@@ -101,12 +101,12 @@ async function personsFile(
   const file = set ?? join(r.xdg || join(cleanEnv(r).HOME ?? "", ".config"), "git", name);
   try {
     // Most people have none in the usual place; one they named should be there.
-    const text = await textIfAny(resolve(r.cwd, file));
+    const text = await fileIfAny(resolve(r.cwd, file));
     if (text === null && set !== undefined) throw new Error("it isn't there");
+    return text ?? "";
   } catch {
     throw new Refused(`git's ${key} can't be read on this machine`);
   }
-  return file;
 }
 
 async function open(
@@ -126,14 +126,17 @@ async function open(
     ["core.excludesFile", "ignore"],
     ["core.attributesFile", "attributes"],
   ] as const) {
-    lists.push("-c", `${key}=${await personsFile(r, key, config.get(key.toLowerCase()), name)}`);
+    // A copy: git reads what Wake read, whatever becomes of the file.
+    const copy = join(dir, name);
+    await Bun.write(copy, await personsFile(r, key, config.get(key.toLowerCase()), name));
+    lists.push("-c", `${key}=${copy}`);
   }
 
   const index = join(dir, "index");
   for (const name of ["exclude", "attributes"]) {
-    let text: string | null;
+    let text: Buffer | null;
     try {
-      text = await textIfAny(join(r.commonDir, "info", name));
+      text = await fileIfAny(join(r.commonDir, "info", name));
     } catch {
       throw new Refused(`the clone's .git/info/${name} can't be read on this machine`);
     }

@@ -8,7 +8,6 @@ import { bodyFromFile } from "../commands/run-tools";
 import { plainText } from "../contract";
 import type { FenceRecord } from "../run-fence";
 import { Refused } from "../run-tools";
-import { BY_CODEX } from "../undelivered";
 import { folded } from "./check";
 import type { PrivateGit } from "./private-git";
 import { secretsIn } from "./secrets";
@@ -60,7 +59,7 @@ export function readMessage(text: string): Message | null {
 
 /** Git takes trailers from the last paragraph alone, so none the agent wrote count as one. */
 export function commitText(m: Message): string {
-  return `${[m.title, m.body, BY_CODEX].filter(Boolean).join("\n\n")}\n`;
+  return `${[m.title, m.body, "Co-authored-by: Codex <noreply@openai.com>"].filter(Boolean).join("\n\n")}\n`;
 }
 
 export function pullText(m: Message, run: string): string {

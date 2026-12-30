@@ -1,7 +1,7 @@
 // Commits what a Codex run left in its worktree, on the run's own branch.
 import { join } from "node:path";
 import { cleanGit } from "../clean-git";
-import { textIfAny } from "../read-file";
+import { fileIfAny } from "../read-file";
 import { Refused } from "../run-tools";
 import { checkContents, checkLinks, checkPaths, LINK } from "./check";
 import { commitText, type Message } from "./message";
@@ -17,7 +17,7 @@ async function tip(r: Run): Promise<string> {
     throw new Refused(`the worktree isn't on ${r.branch}`);
   }
   for (const one of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"]) {
-    if ((await textIfAny(join(r.gitDir, one))) !== null) {
+    if ((await fileIfAny(join(r.gitDir, one))) !== null) {
       throw new Refused("a merge, cherry-pick or revert is under way in the worktree");
     }
   }
@@ -33,12 +33,17 @@ async function tip(r: Run): Promise<string> {
 
 /**
  * Refuses to build on what Wake didn't check: a commit that is on no branch
- * of origin, and anything staged. Codex can do neither, so both are
- * somebody's work, or a commit Wake couldn't push for an earlier run: that
- * one was a person's to deliver, and still is (the PR 80 reviews).
+ * of origin and wasn't when Wake last saw it there, and anything staged.
+ * Codex can do neither, so both are somebody's work (the PR 80 reviews).
  */
-async function onlyTheRuns(r: Run, p: PrivateGit, head: string): Promise<void> {
-  const own = await cleanGit(r, ["rev-list", "--count", head, "--not", "--remotes=origin"]);
+async function onlyTheRuns(
+  r: Run,
+  p: PrivateGit,
+  head: string,
+  onGitHub: string | undefined,
+): Promise<void> {
+  const known = ["--not", "--remotes=origin", ...(onGitHub ? [onGitHub] : [])];
+  const own = await cleanGit(r, ["rev-list", "--count", "--ignore-missing", head, ...known]);
   if (own !== "0") {
     throw new Refused(
       `${r.branch} has commits GitHub lacks, which Wake won't publish by itself; push them or take them off the branch first`,
@@ -65,9 +70,10 @@ export async function commitRun(
   r: Run,
   p: PrivateGit,
   m: Message,
+  onGitHub: string | undefined,
 ): Promise<{ commit: string; files: number } | null> {
   const head = await tip(r);
-  await onlyTheRuns(r, p, head);
+  await onlyTheRuns(r, p, head, onGitHub);
   const tree = await stage(r, p);
   const changes = await changesBetween(p, head, tree);
   if (changes.length === 0) return null;

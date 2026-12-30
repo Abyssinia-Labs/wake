@@ -1,13 +1,13 @@
 // What must not change a merge's outcome (merges.ts): an answer that gets
-// lost, a restart, and another machine or agent of the same owner.
+// lost, one that never comes, a restart, what this machine wrote down, and
+// another machine or agent of the same owner.
 import { describe, expect, test } from "bun:test";
-import { fakeApp, fakeGitHub, MADE, open } from "../test-merge";
+import { fakeApp, fakeGitHub, fix, HEAD, MADE, NEWER } from "../test-merge";
 import { allowing, DOMAIN, MINUTE, machine, no, yes } from "../test-merge-machine";
 import { NoAnswer } from "./github";
-import { TELL_MS } from "./kept";
 
-describe("an answer that gets lost", () => {
-  test("GitHub's: it is looked at before a word is said, and merged once", async () => {
+describe("GitHub's answer gets lost", () => {
+  test("it is looked at before a word is said, and merged once", async () => {
     const hub = fakeGitHub();
     hub.hooks.answer = () => ({ refused: "unsure", says: "timeout" });
     const app = fakeApp();
@@ -16,7 +16,7 @@ describe("an answer that gets lost", () => {
     expect([hub.made.length, app.told]).toEqual([1, yes as never]);
   });
 
-  test("GitHub's, and it can't be looked at either: nothing is said until it can", async () => {
+  test("and it can't be looked at either: nothing is said until it can", async () => {
     const hub = fakeGitHub();
     hub.hooks.answer = () => ({ refused: "unsure", says: "timeout" });
     let down = false;
@@ -29,81 +29,169 @@ describe("an answer that gets lost", () => {
     const app = fakeApp();
     const one = machine(hub.github);
     await one.tick({ [DOMAIN]: app.place });
-    expect([app.told, one.state.file]).toEqual([[], []]);
-    expect(one.notes.join()).toContain("can't tell yet how acme/widgets#12 stands");
+    expect(app.told).toEqual([]);
+    // Not "not merged": it was.
+    expect(one.shown).toMatchObject([{ later: "not known yet: no network" }]);
     down = false;
     await one.tick({ [DOMAIN]: app.place }, 2 * MINUTE);
     expect([hub.made.length, app.told]).toEqual([1, yes as never]);
   });
+});
 
-  test("the app's: the merge isn't made again, only told again", async () => {
+describe("the app's answer gets lost", () => {
+  test("the next look finds it merged and says so, a restart in between or not", async () => {
+    for (const restart of [false, true]) {
+      const hub = fakeGitHub();
+      const app = fakeApp();
+      app.hooks.tell = () => {
+        app.app.reachable = false;
+      };
+      const one = machine(hub.github);
+      await one.tick({ [DOMAIN]: app.place });
+      expect([hub.made.length, app.told]).toEqual([1, []]);
+      expect(one.notes.join()).toContain("hasn't confirmed what became of acme/widgets#12");
+      app.hooks.tell = undefined;
+      app.app.reachable = true;
+      const after = restart ? machine(hub.github) : one;
+      await after.tick({ [DOMAIN]: app.place }, MINUTE);
+      expect(hub.calls).toEqual(["look", "merge", "look"]);
+      expect([hub.made.length, app.told]).toEqual([1, yes as never]);
+    }
+  });
+
+  test("and the app had kept it: it lists the fix no more, and that is the end", async () => {
     const hub = fakeGitHub();
+    const app = fakeApp();
+    app.app.deaf = true;
+    const one = machine(hub.github);
+    for (let i = 0; i < 3; i += 1) await one.tick({ [DOMAIN]: app.place }, 60 * MINUTE);
+    expect([hub.calls, app.told]).toEqual([["look", "merge"], yes as never]);
+  });
+
+  test("what GitHub says by then is what the app hears", async () => {
+    const hub = fakeGitHub({ status: "DIRTY" });
     const app = fakeApp();
     app.app.reachable = false;
     const one = machine(hub.github);
     await one.tick({ [DOMAIN]: app.place });
-    expect(one.state.file).toMatchObject([{ told: false, outcome: { merged: true } }]);
     app.app.reachable = true;
-    // The listener restarted in between.
-    const after = machine(hub.github, allowing(), one.state.file);
-    await after.tick({ [DOMAIN]: app.place });
+    if (hub.at.pull) hub.at.pull.status = "CLEAN";
+    await one.tick({ [DOMAIN]: app.place }, MINUTE);
     expect([hub.made.length, app.told]).toEqual([1, yes as never]);
   });
 
-  // The PR 88 review, point 2: a merge that was kept became `rights` after a restart.
-  test("what was decided is what is told, whatever GitHub says by then", async () => {
-    for (const [start, said] of [
-      [{}, yes],
-      [{ status: "DIRTY" }, no("conflict")],
-    ] satisfies [object, unknown][]) {
-      const hub = fakeGitHub(start);
-      const app = fakeApp();
+  test("an app that never confirms it is told less and less often, down to once an hour", async () => {
+    const hub = fakeGitHub();
+    const app = fakeApp();
+    let tells = 0;
+    app.hooks.tell = () => {
+      tells += 1;
       app.app.reachable = false;
+    };
+    const one = machine(hub.github);
+    for (let i = 0; i < 24 * 60; i += 1) {
+      one.state.now += MINUTE;
+      if (i % 30 === 0 || i < 60) await one.tick({ [DOMAIN]: app.place });
+    }
+    expect(tells).toBeGreaterThan(20);
+    expect(tells).toBeLessThan(32);
+    expect(hub.made).toHaveLength(1);
+  });
+});
+
+// The second PR 88 review, point 1: the list last heard can be an old one.
+describe("the list is asked for anew right before the merge", () => {
+  test("and a fix that isn't on it any more stays as it is", async () => {
+    for (const now of [[], [{ ...fix, id: "row2" }], [{ ...fix, head: NEWER }], "nothing"]) {
+      const hub = fakeGitHub();
+      const app = fakeApp();
+      hub.hooks.look = () => app.quietly(now);
       const one = machine(hub.github);
       await one.tick({ [DOMAIN]: app.place });
-      const asked = hub.calls.length;
-      app.app.reachable = true;
-      // Signed out by now, or free to merge by now.
-      hub.at.pull = hub.made.length > 0 ? null : { ...open };
-      const after = machine(hub.github, allowing(), one.state.file);
-      await after.tick({ [DOMAIN]: app.place });
-      expect(app.told).toEqual(said as never);
-      expect(hub.calls).toHaveLength(asked);
-      expect(after.state.file).toHaveLength(1);
+      expect([hub.calls, app.app.asked, app.told]).toEqual([["look"], 1, []]);
     }
   });
 
-  test("an app that never answers is told for a day, a restart in between or not", async () => {
-    const hub = fakeGitHub();
-    const app = fakeApp();
-    app.app.reachable = false;
-    let tells = 0;
-    const { tell } = app.place.merges;
-    app.place.merges.tell = async (id, outcome) => {
-      tells += 1;
-      return await tell(id, outcome);
-    };
-    let one = machine(hub.github);
-    let now = one.state.now;
-    const until = now + TELL_MS;
-    let last = now;
-    for (let i = 0; i < 7 * 24 * 2; i += 1) {
-      if (i % 5 === 0) {
-        one = machine(hub.github, allowing(), one.state.file);
-        one.state.now = now;
-      }
-      const before = tells;
-      await one.tick({ [DOMAIN]: app.place }, 30 * MINUTE);
-      now = one.state.now;
-      if (tells > before) last = now;
+  test("no answer, a late one or an error is no merge, and it is tried again later", async () => {
+    const answers = [
+      () => new Promise(() => {}),
+      () => Bun.sleep(60).then(() => [fix]),
+      () => Promise.reject(new Error("offline")),
+    ];
+    for (const list of answers) {
+      const hub = fakeGitHub();
+      const app = fakeApp();
+      app.hooks.list = list;
+      const one = machine(hub.github);
+      await one.tick({ [DOMAIN]: app.place });
+      await Bun.sleep(80);
+      expect([hub.calls, app.told]).toEqual([["look"], []]);
+      expect(one.shown).toMatchObject([
+        { later: "not merged yet, because acme.dev didn't answer whether it is still live" },
+      ]);
+      app.hooks.list = undefined;
+      await one.tick({ [DOMAIN]: app.place }, MINUTE);
+      expect(app.told).toEqual(yes as never);
     }
-    expect(tells).toBeGreaterThan(5);
-    expect(tells).toBeLessThan(60);
-    expect(last).toBeLessThan(until + 30 * MINUTE);
-    expect(hub.calls).toEqual(["look", "merge"]);
-    expect(one.state.file).toMatchObject([{ told: false, outcome: { merged: true } }]);
-    expect(one.notes.join()).toContain("never confirmed what became of acme/widgets#12");
   });
+
+  test("Wake paused, or the consent taken back, while the app answers", async () => {
+    for (const change of ["pause", "consent"]) {
+      const hub = fakeGitHub();
+      const app = fakeApp();
+      const one = machine(hub.github);
+      app.hooks.list = () => {
+        if (change === "pause") one.state.paused = true;
+        else one.state.config = allowing({ merges: {} });
+        return [fix];
+      };
+      await one.tick({ [DOMAIN]: app.place });
+      expect([hub.calls, app.told]).toEqual([["look"], []]);
+      // Taken back during the pause as well: resumed, it asks again.
+      app.hooks.list = () => [];
+      Object.assign(one.state, { paused: false, config: allowing() });
+      await one.tick({ [DOMAIN]: app.place }, MINUTE);
+      expect(hub.calls).toEqual(["look", "look"]);
+    }
+  });
+});
+
+test("a call that hangs holds up no other fix, in the same repository either", async () => {
+  for (const hanging of ["list", "tell"] as const) {
+    const other = { ...fix, id: "row2" };
+    const [hub, app, second] = [fakeGitHub(), fakeApp(), fakeApp([other])];
+    app.hooks[hanging] = () => new Promise(() => {});
+    const config = allowing();
+    const [pairing] = Object.values(config.apps);
+    if (!pairing) throw new Error("no pairing");
+    config.apps["other.dev"] = { ...pairing, domain: "other.dev" };
+    for (const of of [config.repos, config.incidents, config.merges]) of["other.dev"] = [fix.repo];
+    const one = machine(hub.github, config);
+    await one.tick({ [DOMAIN]: app.place, "other.dev": second.place });
+    await Bun.sleep(40);
+    expect([hanging, second.told]).toEqual([hanging, [["row2", { merged: true, commit: MADE }]]]);
+    expect(hub.made).toHaveLength(1);
+  }
+});
+
+// The same review, point 2: the corrected fix got the first one's outcome.
+test("another pull request under the same id is its own fix", async () => {
+  const hub = fakeGitHub({ status: "DIRTY" });
+  const app = fakeApp();
+  app.hooks.tell = () => {
+    if (app.app.fixes !== first) return;
+    // Replaced while the word about the first one is on its way.
+    if (hub.at.pull) Object.assign(hub.at.pull, { status: "CLEAN", head: NEWER });
+    app.list([{ ...fix, pull: 22, head: NEWER }]);
+  };
+  const first = app.app.fixes;
+  await machine(hub.github).tick({ [DOMAIN]: app.place });
+  const said = app.reports.map(({ pull, head, outcome }) => [pull, head, outcome.merged]);
+  expect(said.sort()).toEqual([
+    [12, HEAD, false],
+    [22, NEWER, true],
+  ]);
+  expect(app.kept.get("row1")).toEqual({ merged: true, commit: MADE });
 });
 
 describe("two machines of one owner", () => {
@@ -116,6 +204,8 @@ describe("two machines of one owner", () => {
       await both.promise;
     };
     const app = fakeApp();
+    // What the app lists doesn't change under them: both had their answer.
+    app.hooks.list = () => [fix];
     const [mine, other] = [machine(hub.github), machine(hub.github)];
     await Promise.all([mine.tick({ [DOMAIN]: app.place }), other.tick({ [DOMAIN]: app.place })]);
     expect(hub.calls.slice(0, 2)).toEqual(["look", "look"]);
@@ -123,27 +213,49 @@ describe("two machines of one owner", () => {
     expect(hub.made).toHaveLength(1);
     // Both say the same of it, which the app takes.
     expect(app.told).toEqual([...(yes as never[]), ...(yes as never[])]);
-    for (const one of [mine, other]) expect(one.state.file).toMatchObject([{ told: true }]);
   });
 
-  // The PR 88 review, point 5: `rights` of one took the fix from the other, whose checks still ran.
-  test("one that can't merge says so once, and the other still does", async () => {
+  test("a word of the other's from before the merge comes last, and changes nothing", async () => {
+    const hub = fakeGitHub();
+    const app = fakeApp();
+    await machine(hub.github).tick({ [DOMAIN]: app.place });
+    expect(app.take(fix, { merged: false, why: "conflict" })).toBe(false);
+    expect(app.kept.get("row1")).toEqual({ merged: true, commit: MADE });
+  });
+
+  test("one that can't merge looks less and less often, and the other still merges it", async () => {
     const hub = fakeGitHub({ status: "BLOCKED", checks: "PENDING" });
     const app = fakeApp();
     const able = machine(hub.github);
-    const unable = machine({ ...hub.github, look: async () => null });
-    const tick = async () => {
-      await able.tick({ [DOMAIN]: app.place }, MINUTE);
-      await unable.tick({ [DOMAIN]: app.place }, MINUTE);
+    let looks = 0;
+    const blind = async () => {
+      looks += 1;
+      return null;
     };
-    for (let i = 0; i < 3; i += 1) await tick();
-    expect(app.told).toEqual(no("rights") as never);
+    const unable = machine({ ...hub.github, look: blind });
+    for (let i = 0; i < 60; i += 1) await unable.tick({ [DOMAIN]: app.place }, MINUTE);
+    // After 0, 1, 3, 7, 15 and 31 minutes.
+    expect(looks).toBe(6);
+    expect(new Set(app.told.map((one) => JSON.stringify(one))).size).toBe(1);
+    expect(app.kept.get("row1")).toEqual({ merged: false, why: "rights" });
     if (hub.at.pull) Object.assign(hub.at.pull, { status: "CLEAN", checks: "SUCCESS" });
-    for (let i = 0; i < 3; i += 1) await tick();
-    expect(hub.made).toHaveLength(1);
-    expect(app.told).toEqual([...(no("rights") as never[]), ...(yes as never[])]);
+    await able.tick({ [DOMAIN]: app.place });
     expect(app.kept.get("row1")).toEqual({ merged: true, commit: MADE });
   });
+});
+
+test("a machine that is signed in by now merges what it couldn't before", async () => {
+  const hub = fakeGitHub();
+  const app = fakeApp();
+  let signedIn = false;
+  const look: typeof hub.github.look = async (one) =>
+    signedIn ? await hub.github.look(one) : null;
+  const one = machine({ ...hub.github, look });
+  await one.tick({ [DOMAIN]: app.place });
+  expect(app.told).toEqual(no("rights") as never);
+  signedIn = true;
+  await one.tick({ [DOMAIN]: app.place }, MINUTE);
+  expect(app.told).toEqual([...(no("rights") as never[]), ...(yes as never[])]);
 });
 
 test("two agents of this machine paired with the app: one asks GitHub", async () => {

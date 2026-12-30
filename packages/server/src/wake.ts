@@ -292,8 +292,12 @@ export class Wake {
   toMerge(key: string): Promise<LiveFix[] | null> {
     return toMerge(this.context, this.merges, key);
   }
-  /** What became of one; null when the app lists none. */
-  merged(key: string, id: string, outcome: unknown): Promise<{ taken: boolean } | null> {
-    return merged(this.context, this.merges, key, id, outcome);
+  /** What became of one, `sent` with its pull, head and outcome; null when the app lists none. */
+  merged(
+    key: string,
+    id: string,
+    sent: Record<string, unknown>,
+  ): Promise<{ taken: boolean } | null> {
+    return merged(this.context, this.merges, key, id, sent);
   }
 }

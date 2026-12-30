@@ -19,9 +19,12 @@ export {
   type MergeHolder,
   type MergeHooks,
   type MergeOutcome,
+  type MergeReport,
   type NotMerged,
   sameOutcome,
   settles,
+  takes,
+  weight,
 } from "./merges";
 export type { Caller, CodeFor, Paired, Watched } from "./pairing";
 export {

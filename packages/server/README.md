@@ -321,12 +321,13 @@ new Wake({
   merges: {
     // This owner's alone: approved by them at exactly `head`, live, and not settled.
     list: ({ owner }) => liveFixes(owner), // [{ id, repo, pull, head, branch, base }]
-    merged: async ({ owner }, { id, outcome }) => {
-      await db.run(sql`update fixes
-        set outcome = ${JSON.stringify(outcome)}, settled = ${settles(outcome) ? 1 : 0}
-        where id = ${id} and owner = ${owner} and settled = 0`);
-      const kept = await outcomeOf(id, owner);
-      return kept !== null && sameOutcome(kept, outcome); // sent twice is fine, another one isn't
+    merged: async ({ owner }, { id, pull, head, outcome }) => {
+      // `weight` is 0 without an outcome, and 2 or more once one settled the fix.
+      const [text, counts] = [JSON.stringify(outcome), weight(outcome)];
+      const kept = await db.all(sql`update fixes set outcome = ${text}, weight = ${counts}
+        where id = ${id} and owner = ${owner} and pull = ${pull} and head = ${head}
+          and (weight < ${counts} or outcome = ${text}) returning id`);
+      return kept.length > 0; // `merged` wins, and the same again is fine
     },
   },
 });
@@ -339,7 +340,11 @@ you know. `branch` has to be named as a fix's
 says `merged: false` with a `why` when not
 ([the reasons](../../docs/spec/wake-v1.md#waketomerge-query-and-wakemerged-mutation-both-optional)):
 then it is the owner's to do. `rights` is about that machine alone and settles
-nothing: show it, and go on listing the fix for the owner's other machines.
+nothing: show it, and go on listing the fix. `merged` takes the place of any
+other outcome, however late it comes, and a report about another `pull` or
+`head` than the fix has now says nothing about it. Wake looks again for as
+long as you list a fix, so end that some day, and give one whose `branch` or
+`base` you correct a new `id`.
 Without `merges` neither route is served.
 Wake calls the first only on a machine whose owner ran `wakectl merges allow`
 for that repository, so you can't tell a machine that doesn't allow it from

@@ -1,6 +1,6 @@
 // What the merge tests share: a live fix, GitHub as it stands, and a GitHub
 // that keeps what was asked of it.
-import type { LiveFix, MergeOutcome } from "./contract-merge";
+import type { LiveFix, MergeOutcome, Named } from "./contract-merge";
 import type { MergeCalls } from "./merge/calls";
 import type { GitHub, Merged } from "./merge/github";
 import type { Method, Pull } from "./merge/judge";
@@ -24,6 +24,7 @@ export const open: Pull = {
   archived: false,
   mayWrite: true,
   methods: ["merge", "squash", "rebase"],
+  unknownRule: null,
   state: "OPEN",
   draft: false,
   head: HEAD,
@@ -74,20 +75,52 @@ export function fakeGitHub(start: Partial<Pull> = {}) {
   return { github, at, calls, made, hooks };
 }
 
+const weight = (one: MergeOutcome | undefined): number => {
+  if (!one) return 0;
+  if (one.merged) return 3;
+  return one.why === "rights" ? 1 : 2;
+};
+
 /**
- * An app as the spec has it: it lists what it is given, keeps the first
- * outcome that settles a fix and then lists it no more. `rights` settles none.
+ * An app as the spec has it: a report counts only for the pull request and
+ * commit it lists under that id, `rights` settles nothing, and `merged`
+ * takes the place of any other outcome.
  */
 export function fakeApp(fixes: unknown = [fix]) {
+  /** The outcomes that reached it, and the reports in full. */
   const told: [string, MergeOutcome][] = [];
+  const reports: (Named & { outcome: MergeOutcome })[] = [];
   const kept = new Map<string, MergeOutcome>();
+  /** What it ever listed, by id: a report can come after the list has moved on. */
+  const rows = new Map<string, LiveFix>();
   const heard = new Map<(value: unknown) => void, (missing: boolean) => void>();
-  /** `deaf`: it keeps what it is told, and its answer gets lost. */
-  const app = { fixes, reachable: true, missing: false, deaf: false, connected: true };
-  const list = (next: unknown): void => {
+  /** `deaf`: it keeps what it is told, and its answer gets lost. `asked`: how often the list was asked for anew. */
+  const app = { fixes, reachable: true, missing: false, deaf: false, asked: 0 };
+  /** What a test puts in the way of a call. */
+  const hooks: { list?: () => unknown; tell?: () => void | Promise<void> } = {};
+  const enter = (next: unknown): void => {
     app.fixes = next;
+    for (const one of Array.isArray(next) ? next : []) rows.set(one.id, one);
+  };
+  const list = (next: unknown): void => {
+    enter(next);
     for (const one of heard.keys()) one(next);
   };
+  const take = (one: Named, outcome: MergeOutcome): boolean => {
+    const { id, pull, head } = one;
+    reports.push({ id, pull, head, outcome });
+    told.push([id, outcome]);
+    const row = rows.get(id);
+    if (row?.pull !== pull || row.head !== head) return false;
+    const before = kept.get(id);
+    if (weight(outcome) <= weight(before)) return Bun.deepEquals(before, outcome);
+    kept.set(id, outcome);
+    if (weight(outcome) > 1 && Array.isArray(app.fixes)) {
+      list(app.fixes.filter((other) => other?.id !== id));
+    }
+    return true;
+  };
+  enter(fixes);
   const merges: MergeCalls = {
     watch: (onList, onNone) => {
       if (app.missing) onNone(true);
@@ -97,27 +130,31 @@ export function fakeApp(fixes: unknown = [fix]) {
       }
       return () => heard.delete(onList);
     },
-    tell: async (id, outcome) => {
+    list: async () => {
+      app.asked += 1;
+      if (hooks.list) return await hooks.list();
+      if (!app.reachable) throw new Error("offline");
+      return app.fixes;
+    },
+    tell: async (one, outcome) => {
+      await hooks.tell?.();
       if (!app.reachable) return null;
-      told.push([id, outcome]);
-      const settles = (one: MergeOutcome) => one.merged || one.why !== "rights";
-      const before = kept.get(id);
-      if (!before || !settles(before)) {
-        kept.set(id, outcome);
-        if (settles(outcome) && Array.isArray(app.fixes)) {
-          list(app.fixes.filter((one) => one?.id !== id));
-        }
-      }
-      return app.deaf ? null : JSON.stringify(kept.get(id)) === JSON.stringify(outcome);
+      const taken = take(one, outcome);
+      return app.deaf ? null : taken;
     },
   };
   return {
-    place: { merges, connected: () => app.connected },
+    place: { merges },
     app,
+    hooks,
     told,
+    reports,
     kept,
+    take,
     watching: () => heard.size,
     list,
+    /** Its list is another by now, and the subscription hasn't heard. */
+    quietly: enter,
     /** It serves no list any more (a 404), or none that came through. */
     none: (missing: boolean) => {
       for (const one of heard.values()) one(missing);

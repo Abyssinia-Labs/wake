@@ -31,20 +31,20 @@ export type MergeHooks = {
    * The fixes of `who.owner` alone that are live and that nothing has
    * settled yet (`settles`), oldest first. List one only once the owner
    * approved exactly `head` and it is live and well: Wake merges what is here.
+   * It looks again for as long as you list one, so end that some day. A
+   * corrected `branch` or `base` needs a new `id`.
    */
   list: (who: MergeHolder) => LiveFix[] | Promise<LiveFix[]>;
   /**
-   * What became of one. True once it is kept or when the same one already
-   * is (`sameOutcome`); false when there is no such fix of `who.owner`'s, or
-   * another outcome has settled it. Keep it in one statement that asks for
-   * all of that, since two machines can call at once. Once one `settles` it,
-   * list it no more. `rights` doesn't: show it to the owner, go on listing
-   * the fix, and let any other outcome take its place.
+   * What became of one. False unless there is such a fix of `who.owner`'s
+   * with that very `pull` and `head`, and unless its outcome `takes` this
+   * one: `merged` replaces any other, however late it comes, and nothing
+   * replaces it. True once it is kept. Keep it in one statement that asks
+   * for all of that (`weight`), since two machines can call at once. Once one
+   * `settles` the fix, list it no more. `rights` doesn't: show it to the
+   * owner and go on listing.
    */
-  merged: (
-    who: MergeHolder,
-    one: { id: string; outcome: MergeOutcome },
-  ) => boolean | Promise<boolean>;
+  merged: (who: MergeHolder, one: MergeReport) => boolean | Promise<boolean>;
 };
 
 /** Wake reads this many of a list. */
@@ -52,7 +52,7 @@ const MOST = 20;
 const COMMIT = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
 
 /** An outcome as it was sent, once all of it is as the spec has it; null for anything else. */
-export function readOutcome(sent: unknown): MergeOutcome | null {
+function readOutcome(sent: unknown): MergeOutcome | null {
   if (typeof sent !== "object" || sent === null || Array.isArray(sent)) return null;
   const { merged, commit, why, ...rest } = sent as Record<string, unknown>;
   if (Object.keys(rest).length > 0) return null;
@@ -63,18 +63,47 @@ export function readOutcome(sent: unknown): MergeOutcome | null {
   return merged === false && commit === undefined && known ? { merged, why: known } : null;
 }
 
-/**
- * Whether it ends the fix. `rights` is a word about one machine alone: the
- * fix stays listed for the owner's others, and any other outcome replaces it.
- */
-export function settles(outcome: MergeOutcome): boolean {
-  return outcome.merged || outcome.why !== "rights";
+/** What Wake says of one fix. It is about that `pull` at that `head`, whatever the id stands for by now. */
+export type MergeReport = { id: string; pull: number; head: string; outcome: MergeOutcome };
+
+/** A report as it was sent, once all of it is as the spec has it; null for anything else. */
+export function readReport(id: string, sent: Record<string, unknown>): MergeReport | null {
+  const { pull, head } = sent;
+  const outcome = readOutcome(sent.outcome);
+  if (!outcome || typeof head !== "string" || !COMMIT.test(head)) return null;
+  if (typeof pull !== "number" || !Number.isSafeInteger(pull) || pull < 1) return null;
+  return { id, pull, head, outcome };
 }
 
-/** Whether two are the same, as when Wake sends one again after an answer that got lost. */
+/**
+ * How much an outcome counts: 0 is none yet, 1 is `rights`, 2 any other
+ * reason, 3 `merged`. One takes the place of any that counts less: two
+ * machines can speak of a fix in either order, and a late "not merged" says
+ * nothing against a merge that GitHub made.
+ */
+export function weight(outcome: MergeOutcome | null | undefined): 0 | 1 | 2 | 3 {
+  if (!outcome) return 0;
+  if (outcome.merged) return 3;
+  return outcome.why === "rights" ? 1 : 2;
+}
+
+/**
+ * Whether it ends the fix. `rights` is a word about one machine alone: the
+ * fix stays listed, for the owner's others and for that one once it can.
+ */
+export function settles(outcome: MergeOutcome): boolean {
+  return weight(outcome) > 1;
+}
+
+/** Whether two are the same, as when Wake says one again after an answer that got lost. */
 export function sameOutcome(a: MergeOutcome, b: MergeOutcome): boolean {
   if (a.merged) return b.merged && a.commit === b.commit;
   return !b.merged && a.why === b.why;
+}
+
+/** Whether `outcome` may be kept of a fix that has `before`: it counts for more, or is the same again. */
+export function takes(before: MergeOutcome | null | undefined, outcome: MergeOutcome): boolean {
+  return weight(outcome) > weight(before) || (!!before && sameOutcome(before, outcome));
 }
 
 async function holderOf(c: WakeContext, key: string): Promise<MergeHolder> {
@@ -98,10 +127,10 @@ export async function merged(
   host: MergeHooks | undefined,
   key: string,
   id: string,
-  sent: unknown,
+  sent: Record<string, unknown>,
 ): Promise<{ taken: boolean } | null> {
   if (!host) return null;
   const who = await holderOf(c, key);
-  const outcome = readOutcome(sent);
-  return { taken: outcome !== null && (await host.merged(who, { id, outcome })) };
+  const report = readReport(id, sent);
+  return { taken: report !== null && (await host.merged(who, report)) };
 }

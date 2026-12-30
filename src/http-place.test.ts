@@ -217,6 +217,7 @@ test("an incident is asked for by name, on the list and at the claim; nothing el
 
 test("the live fixes are a GET with the same key, and what became of one a POST", async () => {
   const outcome = { merged: false, why: "closed" } as const;
+  const fix = { id: "f1", pull: 12, head: "a".repeat(40) };
   const { calls, deps } = server((call) => {
     if (call.url.endsWith("/merges")) return Response.json([{ id: "f1" }]);
     if (call.url.endsWith("/merged")) return Response.json({ taken: true });
@@ -228,7 +229,7 @@ test("the live fixes are a GET with the same key, and what became of one a POST"
   expect(calls.some((call) => call.url.includes("/merge"))).toBe(false);
   const heard = new Promise((resolve) => run.merges()?.watch(resolve, () => undefined));
   expect(await heard).toEqual([{ id: "f1" }]);
-  expect(await run.merges()?.tell("f1", outcome)).toBe(true);
+  expect(await run.merges()?.tell(fix, outcome)).toBe(true);
   await run.close();
   const [listed, told] = ["/merges", "/merged"].map((end) =>
     calls.find((call) => call.url === `https://api.acme.dev/wake/v1${end}`),
@@ -237,7 +238,7 @@ test("the live fixes are a GET with the same key, and what became of one a POST"
   expect(told).toMatchObject({
     method: "POST",
     auth: "Bearer ak_secret",
-    body: { id: "f1", outcome },
+    body: { ...fix, outcome },
   });
 });
 

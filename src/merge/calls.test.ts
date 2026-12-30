@@ -1,26 +1,24 @@
-// `wake:toMerge` and `wake:merged` over both transports (calls.ts), and what
-// Wake keeps of a merge on this machine (kept.ts).
-import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+// `wake:toMerge` and `wake:merged` over both transports (calls.ts).
+import { describe, expect, test } from "bun:test";
 import { getFunctionName } from "convex/server";
-import { fix, MADE } from "../test-merge";
-import { convexMerges, httpMerges } from "./calls";
-import { type KeptMerge, keepMerge, mergesFile, readKept } from "./kept";
+import { fix, HEAD, MADE } from "../test-merge";
+import { convexMerges, type Direct, directly, httpMerges } from "./calls";
 
 const done = { merged: true, commit: MADE } as const;
+const about = { id: "row1", pull: 12, head: HEAD };
 
 describe("over Convex", () => {
   type Client = Parameters<typeof convexMerges>[0];
   const placed = (answer: () => unknown, refusedBy = (_: unknown) => false) => {
     const calls: [string, unknown][] = [];
     const hear: { value?: (v: unknown) => void; error?: (e: Error) => void; stopped?: true } = {};
+    const ask = async (ref: Parameters<typeof getFunctionName>[0], args: unknown) => {
+      calls.push([getFunctionName(ref), args]);
+      return answer();
+    };
+    const direct = { query: ask, mutation: ask } as unknown as Direct;
+    // The one that subscribes has neither: what it would answer or send can be hours old.
     const client = {
-      mutation: async (ref: Parameters<typeof getFunctionName>[0], args: unknown) => {
-        calls.push([getFunctionName(ref), args]);
-        return answer();
-      },
       onUpdate: (
         ref: Parameters<typeof getFunctionName>[0],
         args: unknown,
@@ -34,7 +32,7 @@ describe("over Convex", () => {
         };
       },
     } as unknown as Client;
-    return { calls, hear, merges: convexMerges(client, "ak_x", refusedBy) };
+    return { calls, hear, merges: convexMerges(client, () => direct, "ak_x", refusedBy) };
   };
 
   test("lists by the place key alone, and stops when it is told to", () => {
@@ -72,14 +70,90 @@ describe("over Convex", () => {
 
   test("tells the outcome; an answer it can't read counts as none", async () => {
     const { calls, merges } = placed(() => ({ taken: true }));
-    expect(await merges.tell("row1", done)).toBe(true);
-    expect(calls).toEqual([["wake:merged", { key: "ak_x", id: "row1", outcome: done }]]);
-    expect(await placed(() => ({ taken: false })).merges.tell("row1", done)).toBe(false);
-    expect(await placed(() => "ok").merges.tell("row1", done)).toBeNull();
+    expect(await merges.tell(fix, done)).toBe(true);
+    expect(calls).toEqual([["wake:merged", { key: "ak_x", ...about, outcome: done }]]);
+    expect(await placed(() => ({ taken: false })).merges.tell(fix, done)).toBe(false);
+    expect(await placed(() => "ok").merges.tell(fix, done)).toBeNull();
     const down = placed(() => {
       throw new Error("offline");
     });
-    expect(await down.merges.tell("row1", done)).toBeNull();
+    expect(await down.merges.tell(fix, done)).toBeNull();
+  });
+});
+
+describe("asked anew", () => {
+  test("over Convex: a key that opens nothing by now is forgotten, and no answer is no list", async () => {
+    const answers = [
+      () => Response.json({ status: "success", value: [fix], logLines: [] }),
+      () =>
+        Response.json(
+          { status: "error", errorMessage: "ConvexError", errorData: "UNPAIRED", logLines: [] },
+          { status: 560 },
+        ),
+      () => new Response("<html>", { status: 502 }),
+    ];
+    const asked: unknown[] = [];
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (req) => {
+        const { path, args } = (await req.json()) as { path: string; args: unknown[] };
+        asked.push([new URL(req.url).pathname, path, args[0]]);
+        return answers[Math.min(asked.length - 1, 2)]?.() ?? new Response("", { status: 500 });
+      },
+    });
+    try {
+      const refused: unknown[] = [];
+      const client = {} as Parameters<typeof convexMerges>[0];
+      const at = `http://localhost:${server.port}`;
+      const merges = convexMerges(
+        client,
+        () => directly(at),
+        "ak_x",
+        (error) => {
+          refused.push((error as { data?: unknown }).data);
+          return true;
+        },
+      );
+      expect(await merges.list()).toEqual([fix]);
+      expect(merges.list()).rejects.toThrow();
+      expect(merges.list()).rejects.toThrow();
+      await Bun.sleep(20);
+      expect(refused).toEqual(["UNPAIRED", undefined]);
+      expect(asked[0]).toEqual(["/api/query", "wake:toMerge", { key: "ak_x" }]);
+      expect(await merges.tell(fix, done)).toBeNull();
+      expect(asked[3]).toEqual([
+        "/api/mutation",
+        "wake:merged",
+        { key: "ak_x", ...about, outcome: done },
+      ]);
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  test("one that failed is let go, and not sent once the app is back", async () => {
+    const state = { asked: 0, up: false };
+    const server = Bun.serve({
+      port: 0,
+      fetch: () => {
+        state.asked += 1;
+        if (!state.up) return new Response("", { status: 503 });
+        return Response.json({ status: "success", value: { taken: true }, logLines: [] });
+      },
+    });
+    try {
+      const client = {} as Parameters<typeof convexMerges>[0];
+      const direct = () => directly(`http://localhost:${server.port}`);
+      const merges = convexMerges(client, direct, "ak_x", () => false);
+      expect(await merges.tell(fix, done)).toBeNull();
+      state.up = true;
+      await Bun.sleep(50);
+      expect(state.asked).toBe(1);
+      expect(await merges.tell(fix, done)).toBe(true);
+      expect(state.asked).toBe(2);
+    } finally {
+      await server.stop(true);
+    }
   });
 });
 
@@ -150,48 +224,31 @@ describe("over HTTP", () => {
     expect(waits.slice(0, 4)).toEqual([3_600_000, 60_000, 60_000, 60_000]);
   });
 
+  test("asked anew, only a list that came is one, and each call has its time limit", async () => {
+    const stops: unknown[] = [];
+    let answer = () => Response.json([fix]);
+    const merges = httpMerges({
+      call: async (_path, _body, stop) => {
+        stops.push(stop);
+        return answer();
+      },
+      sleep: async () => {},
+      closed: new AbortController().signal,
+    });
+    expect(await merges.list()).toEqual([fix]);
+    answer = () => new Response("", { status: 404 });
+    expect(merges.list()).rejects.toThrow("404");
+    answer = () => new Response("<html>");
+    expect(merges.list()).rejects.toThrow();
+    await merges.tell(fix, done);
+    expect(stops).toEqual(Array(4).fill(expect.any(AbortSignal)));
+  });
+
   test("tells the outcome in its body", async () => {
     const { calls, merges } = served(() => Response.json({ taken: true }));
-    expect(await merges.tell("row1", done)).toBe(true);
-    expect(calls).toEqual([["merged", { id: "row1", outcome: done }]]);
+    expect(await merges.tell(fix, done)).toBe(true);
+    expect(calls).toEqual([["merged", { ...about, outcome: done }]]);
     const failing = served(() => new Response("", { status: 503 }));
-    expect(await failing.merges.tell("row1", done)).toBeNull();
-  });
-});
-
-describe("what is kept", () => {
-  const dirs: string[] = [];
-  afterAll(async () => {
-    for (const dir of dirs) await rm(dir, { recursive: true, force: true });
-  });
-  const one: KeptMerge = {
-    ...fix,
-    domain: "acme.dev",
-    at: 1,
-    outcome: done,
-    told: false,
-  };
-
-  test("each fix once, the last 50, and no line that can't be read", async () => {
-    const home = await mkdtemp(join(tmpdir(), "wake-merges-"));
-    dirs.push(home);
-    const file = mergesFile({ home });
-    expect(await readKept(file)).toEqual([]);
-    await keepMerge(file, one);
-    await keepMerge(file, { ...one, told: true });
-    expect(await readKept(file)).toEqual([{ ...one, told: true }]);
-    await Promise.all(
-      Array.from({ length: 60 }, (_, i) => keepMerge(file, { ...one, id: `other${i}` })),
-    );
-    expect(await readKept(file)).toHaveLength(50);
-    // Another pull request under the same id is another fix, and takes nobody's place.
-    await writeFile(file, JSON.stringify([one]));
-    await keepMerge(file, { ...one, pull: 14 });
-    expect(await readKept(file)).toEqual([one, { ...one, pull: 14 }]);
-    const bad = [{ ...one, outcome: { merged: true } }, { ...one, head: "main" }, 7];
-    await writeFile(file, JSON.stringify([one, ...bad]));
-    expect(await readKept(file)).toEqual([one]);
-    await writeFile(file, "{");
-    expect(await readKept(file)).toEqual([]);
+    expect(await failing.merges.tell(fix, done)).toBeNull();
   });
 });

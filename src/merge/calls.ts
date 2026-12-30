@@ -1,8 +1,8 @@
 // `wake:toMerge` and `wake:merged` over each transport, both optional: an
 // app without them lists nothing, and Wake merges nothing for it. A place
 // is asked only while its machine's owner allows a merge (merges.ts).
-
-import { asKept, type MergeOutcome, mergedRef, toMergeRef } from "../contract-merge";
+import { ConvexHttpClient } from "convex/browser";
+import { asKept, type MergeOutcome, mergedRef, type Named, toMergeRef } from "../contract-merge";
 import type { AppClient } from "../place";
 
 export type MergeCalls = {
@@ -12,13 +12,40 @@ export type MergeCalls = {
    * before counts no more: `missing` when the app doesn't serve one.
    */
   watch(onList: (value: unknown) => void, onNone: (missing: boolean) => void): () => void;
-  /** Whether the app kept it; null when it couldn't be reached. */
-  tell(id: string, outcome: MergeOutcome): Promise<boolean | null>;
+  /** The list as the app has it at this moment, never one from before; rejects when no answer comes. */
+  list(): Promise<unknown>;
+  /** Whether the app kept it; null when no answer came. */
+  tell(fix: Named, outcome: MergeOutcome): Promise<boolean | null>;
 };
+
+/** How long the app has for one of these calls. */
+export const CALL_MS = 15_000;
+
+/** A Convex deployment asked by requests of their own. */
+export type Direct = Pick<ConvexHttpClient, "query" | "mutation">;
+
+/**
+ * Convex's client over HTTP. The one that subscribes answers a query from
+ * what it was sent last, and holds a call back until it is connected again,
+ * hours later if need be: neither will do right before a merge.
+ */
+export const directly = (url: string): Direct =>
+  new ConvexHttpClient(url, {
+    logger: false,
+    fetch: ((input: string | URL | Request, init?: RequestInit) =>
+      fetch(input, {
+        ...init,
+        redirect: "error",
+        signal: AbortSignal.timeout(CALL_MS),
+      })) as typeof fetch,
+  });
+
+const named = ({ id, pull, head }: Named): Named => ({ id, pull, head });
 
 /** `refused` tells the place that its key opens nothing now, and answers whether that was it. */
 export function convexMerges(
-  client: Pick<AppClient, "onUpdate" | "mutation">,
+  client: Pick<AppClient, "onUpdate">,
+  direct: () => Direct,
   key: string,
   refused: (error: unknown) => boolean,
 ): MergeCalls {
@@ -30,9 +57,18 @@ export function convexMerges(
       });
       return () => stop();
     },
-    tell: async (id, outcome) => {
+    list: async () => {
       try {
-        return asKept(await client.mutation(mergedRef, { key, id, outcome }));
+        return await direct().query(toMergeRef, { key });
+      } catch (error) {
+        refused(error);
+        throw error;
+      }
+    },
+    tell: async (fix, outcome) => {
+      try {
+        const args = { key, ...named(fix), outcome };
+        return asKept(await direct().mutation(mergedRef, args, { skipQueue: true }));
       } catch (error) {
         refused(error);
         return null;
@@ -47,7 +83,7 @@ const MISSING_MS = 60 * 60_000;
 
 export type HttpCalls = {
   /** `GET` the path under wake/v1, or `POST` the body to it; a 401 has forgotten the place already. */
-  call: (path: string, body?: unknown) => Promise<Response>;
+  call: (path: string, body?: unknown, stop?: AbortSignal) => Promise<Response>;
   sleep: (ms: number, signal: AbortSignal) => Promise<void>;
   closed: AbortSignal;
 };
@@ -79,9 +115,15 @@ export function httpMerges({ call, sleep, closed }: HttpCalls): MergeCalls {
       void ask(AbortSignal.any([mine.signal, closed]), onList, onNone);
       return () => mine.abort();
     },
-    tell: async (id, outcome) => {
+    list: async () => {
+      const res = await call("merges", undefined, AbortSignal.timeout(CALL_MS));
+      if (!res.ok) throw new Error(`the app answered ${res.status}`);
+      return await res.json();
+    },
+    tell: async (fix, outcome) => {
       try {
-        const res = await call("merged", { id, outcome });
+        const body = { ...named(fix), outcome };
+        const res = await call("merged", body, AbortSignal.timeout(CALL_MS));
         return res.ok ? asKept(await res.json()) : null;
       } catch {
         return null;

@@ -15,6 +15,8 @@ export type Pull = {
   mayWrite: boolean;
   /** The ways of merging that the repository and its branch's rules both allow. */
   methods: Method[];
+  /** A kind of rule on the branch that Wake doesn't know, so it can't tell what that asks. */
+  unknownRule: string | null;
   state: "OPEN" | "CLOSED" | "MERGED";
   draft: boolean;
   head: string;
@@ -36,7 +38,9 @@ export type Judged =
   | { outcome: MergeOutcome }
   | { merge: Method }
   /** Not decided yet, by checks that run or by GitHub itself. */
-  | { wait: "checks" | "github" };
+  | { wait: "checks" | "github" }
+  /** Can't be told: the branch has a rule of this kind. */
+  | { rule: string };
 
 const no = (why: Extract<MergeOutcome, { merged: false }>["why"]): Judged => ({
   outcome: { merged: false, why },
@@ -78,6 +82,8 @@ function standing(seen: Pull): Judged {
   // One that failed counts whether or not GitHub requires it.
   if (seen.checks !== null && seen.checks !== "SUCCESS") return no("checks");
   if (seen.status === "UNKNOWN") return { wait: "github" };
+  // Before GitHub's own word: what such a rule holds today it may let go tomorrow.
+  if (seen.unknownRule) return { rule: seen.unknownRule };
   if (seen.status !== "CLEAN" && seen.status !== "HAS_HOOKS") return no("checks");
   const [method] = seen.methods;
   return method ? { merge: method } : no("checks");

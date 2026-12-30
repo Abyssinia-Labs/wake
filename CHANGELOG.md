@@ -31,7 +31,7 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
   default branch, so the next release doesn't take the fix back. Wake asks GitHub first, with your
   `gh` sign-in: it merges only at exactly the commit that is live, only from an incident's fix
   branch, and never past a check, a review or a rule. `wakectl merges` says what it merged, and why
-  something wasn't. No agent's run can do it, and nothing changes until you allow it.
+  something wasn't or what it waits for. No agent's run can do it, and nothing changes until you allow it.
 - **`wakectl status` says where Wake merges a live fix.** With `--json` it is `merges`, by app.
 
 ## 0.8.0 — 2026-12-30

@@ -222,6 +222,38 @@ describe("the way of merging", () => {
   });
 });
 
+// The second PR 88 review, point 6: a rule of a kind Wake had never read about let a merge through.
+describe("the branch's rules", () => {
+  const unknown = (type: string) => pullOf(answer({}, {}, ruled(rule(type))))?.unknownRule;
+
+  test("a kind that says nothing against a merge, or that Wake reads, is known", () => {
+    for (const type of ["REQUIRED_STATUS_CHECKS", "MERGE_QUEUE", "DELETION", "NON_FAST_FORWARD"]) {
+      expect([type, unknown(type)]).toEqual([type, null]);
+    }
+    expect(pullOf(answer({}, {}, ruled(only("MERGE"))))?.unknownRule).toBeNull();
+  });
+
+  test("any other is named, one GitHub adds tomorrow too", () => {
+    for (const type of ["REQUIRED_SIGNATURES", "REQUIRED_DEPLOYMENTS", "UPDATE", "SOMETHING_NEW"]) {
+      expect([type, unknown(type)]).toEqual([type, type]);
+    }
+    const among = answer({}, {}, ruled(rule("DELETION"), rule("CODE_SCANNING", {})));
+    expect(judge(fix, pullOf(among))).toEqual({ rule: "CODE_SCANNING" });
+  });
+
+  test("don't matter once it is merged or closed: a merge by hand is still found", () => {
+    const { rules } = ruled(rule("REQUIRED_SIGNATURES"));
+    for (const baseRef of [{ rules }, { rules: null }]) {
+      const merged = answer({ state: "MERGED", mergeCommit: { oid: MADE } }, {}, baseRef);
+      expect(judge(fix, pullOf(merged))).toEqual({ outcome: { merged: true, commit: MADE } });
+      expect(judge(fix, pullOf(answer({ state: "CLOSED" }, {}, baseRef)))).toMatchObject({
+        outcome: { why: "closed" },
+      });
+    }
+    expect(pullOf(answer({ state: "MERGED", mergeCommit: null }))).toBeNull();
+  });
+});
+
 describe("merging", () => {
   test("names the one commit it may merge, and passes no rule over", async () => {
     const { hub, asked } = gh(ran({ merged: true, sha: MADE, message: "merged" }));

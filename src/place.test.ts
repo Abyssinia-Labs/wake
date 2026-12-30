@@ -3,6 +3,7 @@ import { getFunctionName } from "convex/server";
 import { ConvexError } from "convex/values";
 import type { PairedApp } from "./config";
 import type { Summons } from "./contract";
+import type { Direct } from "./merge/calls";
 import { type AppClient, connectPlace, isUnpairedError } from "./place";
 
 describe("isUnpairedError", () => {
@@ -65,6 +66,12 @@ describe("a Convex app's incidents", () => {
     const lists: Summons[][] = [];
     const notes: string[] = [];
     const unpaired: string[] = [];
+    const asked: string[] = [];
+    const direct = {
+      query: async () => {
+        throw new ConvexError("UNPAIRED");
+      },
+    } as unknown as Direct;
     const { place, merges } = connectPlace(
       app,
       "ak_secret",
@@ -75,8 +82,12 @@ describe("a Convex app's incidents", () => {
       },
       "app.example/claude",
       () => client,
+      (url) => {
+        asked.push(url);
+        return direct;
+      },
     );
-    return { calls, heard, lists, notes, unpaired, place, merges };
+    return { asked, calls, heard, lists, notes, unpaired, place, merges };
   }
 
   test("join the rest, the app hears once that this Wake takes them, and each is claimed as what it is", async () => {
@@ -132,6 +143,17 @@ describe("a Convex app's incidents", () => {
     expect([none, unpaired, notes, calls]).toEqual([[true], [], [], []]);
     heard.get("wake:toMerge")?.error(new ConvexError("UNPAIRED"));
     expect([none, unpaired]).toEqual([[true, false], ["app.example/claude"]]);
+  });
+
+  test("the list right before a merge is the deployment's own answer, and may say the key is no good", async () => {
+    const { asked, calls, unpaired, merges } = connected();
+    expect(merges.list()).rejects.toThrow("UNPAIRED");
+    await Bun.sleep(1);
+    expect([asked, unpaired, calls]).toEqual([
+      ["https://x.convex.cloud"],
+      ["app.example/claude"],
+      [],
+    ]);
   });
 
   test("a proof whose answer never comes isn't waited for after a stop", async () => {

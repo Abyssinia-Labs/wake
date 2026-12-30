@@ -7,8 +7,8 @@ import { type Config, defaults, mergesAllowed } from "../config";
 import { consented } from "../consent";
 import { NOT_MERGED } from "../contract-merge";
 import { statusJson } from "../json";
-import { HEAD, MADE } from "../test-merge";
-import { type KeptMerge, TELL_MS } from "./kept";
+import { MADE } from "../test-merge";
+import type { Shown } from "./shown";
 
 const colour = process.env.NO_COLOR;
 beforeAll(() => {
@@ -64,19 +64,8 @@ describe("consent", () => {
 });
 
 describe("what wakectl shows", () => {
-  const kept = (id: string, over: Partial<KeptMerge>): KeptMerge => ({
-    domain: APP,
-    id,
-    repo: "acme/widgets",
-    pull: 12,
-    head: HEAD,
-    branch: "acme-7-incident-fix-1",
-    base: "main",
-    at: 0,
-    outcome: { merged: true, commit: MADE },
-    told: true,
-    ...over,
-  });
+  const last = { domain: APP, repo: "acme/widgets", at: 0 };
+  const merged: Shown = { ...last, pull: 12, outcome: { merged: true, commit: MADE } };
   const now = 5 * 60_000;
 
   test("nothing yet: how to say so", () => {
@@ -87,33 +76,30 @@ describe("what wakectl shows", () => {
 
   test("where it may, the last ones first, and why one wasn't", () => {
     const next = nextMerges(running, "allow", APP, "acme/widgets");
+    const later = "not merged yet, because this branch has a rule Wake doesn't know: SOMETHING_NEW";
     const lines = mergesLines(
       next,
       [
-        kept("one", {}),
-        kept("two", { pull: 13, outcome: { merged: false, why: "checks" }, told: false }),
+        merged,
+        { ...last, pull: 13, outcome: { merged: false, why: "checks" } },
+        { ...last, pull: 14, later },
       ],
       now,
     ).join("\n");
     expect(lines).toContain("acme.dev\n  ✓ acme/widgets");
+    expect(lines).toContain(
+      `acme/widgets#14 ${later} · 5 min\n    https://github.com/acme/widgets/pull/14`,
+    );
     expect(lines).toMatch(/#13 not merged: GitHub's checks, reviews or rules hold it/);
-    expect(lines).toContain("acme.dev: delivery not confirmed");
-    // A day on, Wake has stopped telling it.
-    const later = mergesLines(next, [kept("two", { told: false })], TELL_MS).join("\n");
-    expect(later).toContain("acme.dev never confirmed it");
-    expect(lines).toContain("https://github.com/acme/widgets/pull/13");
+    expect(lines).toContain("yours to do: https://github.com/acme/widgets/pull/13");
     expect(lines).toContain(`#12 merged as ${MADE.slice(0, 7)}`);
     expect(lines.indexOf("#13")).toBeLessThan(lines.indexOf("#12"));
   });
 
   test("every reason has its words", () => {
     for (const why of NOT_MERGED) {
-      const [, , , line] = mergesLines(
-        running,
-        [kept("x", { outcome: { merged: false, why } })],
-        now,
-      );
-      expect(line).toMatch(/not merged: [a-zGi][^·]{20,}/);
+      const one: Shown = { ...last, pull: 12, outcome: { merged: false, why } };
+      expect(mergesLines(running, [one], now)[3]).toMatch(/not merged: [a-zGi][^·]{20,}/);
     }
   });
 

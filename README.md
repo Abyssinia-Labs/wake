@@ -362,11 +362,19 @@ itself, with your `gh` sign-in, and merges only when all of it holds:
   merge queue, though GitHub lets an administrator's sign-in do that. A failed
   check holds it even when no rule requires it. Checks that still run are
   waited for, up to two hours.
+- The app, asked once more right before the merge, still says so. If it
+  doesn't answer, Wake tries again later.
 
-When it can't be merged, the app and `wakectl merges` say why, once, and the
-rest is yours: there is a link to the pull request. When you merge it
-yourself, or another machine of yours does, Wake finds it done. When only this
-machine's sign-in can't merge it, another machine of yours still can.
+When it can't be merged, the app and `wakectl merges` say why, and the rest is
+yours: there is a link to the pull request. When you merge it yourself, or
+another machine of yours does, Wake finds it done. When only this machine's
+sign-in can't merge it, another machine of yours still can, or this one once
+you signed in.
+
+Wake doesn't merge into a branch that has a kind of rule it doesn't know, such
+as signed commits or required deployments: it can't tell what that rule asks.
+The app hears nothing of that, but `wakectl merges` names the rule, as it says
+what else a fix waits for.
 
 - It is Wake's listener that merges, never an agent. No run can do it, and no
   `wakectl` command merges.
@@ -375,8 +383,9 @@ machine's sign-in can't merge it, another machine of yours still can.
 - `gh` has to be signed in on this machine by itself: the listener doesn't
   use a `GH_TOKEN` from your shell.
 - If a push to the default branch deploys, this merge starts that deploy too.
-- It uses no tokens of your agent's plan: about two short questions to GitHub
-  for each fix, and one more a minute at most while its checks run.
+- It uses no tokens of your agent's plan: about two short requests to GitHub
+  and two to the app for each fix, one more a minute at most while its checks
+  run, and one or two an hour for one that can't be merged and stays listed.
 
 **Worktrees are tidied.** The listener removes the run worktrees it made
 once they are finished with: a day after their branch is merged (squash

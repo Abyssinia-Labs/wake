@@ -58,7 +58,12 @@ export async function httpProbes(
       ),
       await expectRefused(
         "merged (optional) refuses it: 401 unpaired",
-        post("merged", { id: "x", outcome: { merged: false, why: "closed" } }),
+        post("merged", {
+          id: "x",
+          pull: 1,
+          head: "0".repeat(40),
+          outcome: { merged: false, why: "closed" },
+        }),
         NO_MERGES,
       ),
       NO_MERGES,

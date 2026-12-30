@@ -1,8 +1,8 @@
 // A listener's Merges on a machine of the test's own, for the merge tests:
-// its clock, its config and the file it keeps its outcomes in.
+// its clock, its config and what `wakectl merges` would show there.
 import { type Config, defaults } from "./config";
-import { fixKey, type KeptMerge } from "./merge/kept";
 import { type MergePlace, Merges, type MergesDeps } from "./merge/merges";
+import type { Shown } from "./merge/shown";
 import { fix, MADE } from "./test-merge";
 
 export const DOMAIN = "acme.dev";
@@ -23,23 +23,24 @@ export const allowing = (over: Partial<Config> = {}): Config => ({
   ...over,
 });
 
-/** A machine whose clock the test moves, with its own file of what it said. */
-export function machine(github: MergesDeps["github"], config = allowing(), file: KeptMerge[] = []) {
-  const state = { now: 1_000_000, config, paused: false, file };
+/** A machine whose clock the test moves; `over` replaces a part of it. */
+export function machine(
+  github: MergesDeps["github"],
+  config = allowing(),
+  over: Partial<MergesDeps> = {},
+) {
+  const state = { now: 1_000_000, config, paused: false };
   const notes: string[] = [];
+  const shown: Shown[] = [];
   const merges = new Merges({
     github,
     readConfig: async () => state.config,
     isPaused: () => state.paused,
-    kept: async () => state.file,
-    keep: async (one) => {
-      state.file = [
-        ...state.file.filter((other) => fixKey(other.domain, other) !== fixKey(one.domain, one)),
-        one,
-      ];
-    },
+    show: async (one) => void shown.push(one),
     note: (line) => notes.push(line),
     now: () => state.now,
+    callMs: 20,
+    ...over,
   });
   /** The listener's tick, `after` that long, and all that comes of it. */
   const tick = async (live: Record<string, MergePlace>, after = 0): Promise<void> => {
@@ -47,7 +48,7 @@ export function machine(github: MergesDeps["github"], config = allowing(), file:
     merges.look(state.config, new Map(Object.entries(live)));
     await Bun.sleep(2);
   };
-  return { state, notes, tick };
+  return { state, notes, shown, tick };
 }
 
 export const MINUTE = 60_000;

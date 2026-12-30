@@ -6,29 +6,25 @@
 import { type Config, changeConfig, incidentsAllowed, loadConfig, paths } from "../config";
 import { isRepo } from "../contract";
 import { say } from "../log";
-import { givenUp, type KeptMerge, mergesFile, readKept, says } from "../merge/kept";
+import { mergesFile, readShown, type Shown, wordsOf } from "../merge/shown";
 import { ago, bold, cyan, dim, mark } from "../ui";
 import { domainOf, incidentsLine, withoutRepo } from "./repos";
 
 const USAGE = "usage: wakectl merges [allow|remove <owner/name>] [--app <domain>]";
 const SHOWN = 10;
 
-function keptLines(one: KeptMerge, now: number): string[] {
-  const name = bold(`${one.repo}#${one.pull}`);
-  const heard = givenUp(one, now)
-    ? ` · ${one.domain} never confirmed it`
-    : ` · ${one.domain}: delivery not confirmed`;
-  const when = dim(`· ${ago(one.at, now)}${one.told ? "" : heard}`);
-  if (one.outcome.merged) {
-    return [`  ${mark.ok()} ${name} merged as ${one.outcome.commit.slice(0, 7)} ${when}`];
-  }
+function shownLines(one: Shown, now: number): string[] {
+  const line = `${bold(`${one.repo}#${one.pull}`)} ${wordsOf(one)} ${dim(`· ${ago(one.at, now)}`)}`;
+  if ("outcome" in one && one.outcome.merged) return [`  ${mark.ok()} ${line}`];
+  const page = cyan(`https://github.com/${one.repo}/pull/${one.pull}`);
+  // Of one that isn't settled, it is only where to look.
   return [
-    `  ${mark.warn()} ${name} not merged: ${says(one.outcome.why)} ${when}`,
-    `    ${dim("yours to do:")} ${cyan(`https://github.com/${one.repo}/pull/${one.pull}`)}`,
+    `  ${mark.warn()} ${line}`,
+    `    ${"outcome" in one ? `${dim("yours to do:")} ` : ""}${page}`,
   ];
 }
 
-export function mergesLines(config: Config, kept: readonly KeptMerge[], now: number): string[] {
+export function mergesLines(config: Config, shown: readonly Shown[], now: number): string[] {
   const entries = Object.entries(config.merges);
   const lines =
     entries.length === 0
@@ -39,9 +35,9 @@ export function mergesLines(config: Config, kept: readonly KeptMerge[], now: num
           bold(domain),
           ...repos.map((repo) => `  ${mark.ok()} ${repo}`),
         ]);
-  const last = kept.slice(-SHOWN).reverse();
+  const last = shown.slice(-SHOWN).reverse();
   if (last.length > 0) lines.push("", bold("Last fixes"));
-  return [...lines, ...last.flatMap((one) => keptLines(one, now))];
+  return [...lines, ...last.flatMap((one) => shownLines(one, now))];
 }
 
 /** The config after `repo`'s consent is given or taken back; it is given only where incidents may run. */
@@ -67,7 +63,7 @@ export async function merges(
 ): Promise<void> {
   const config = await loadConfig();
   if (action === undefined) {
-    return say(mergesLines(config, await readKept(mergesFile(paths())), Date.now()).join("\n"));
+    return say(mergesLines(config, await readShown(mergesFile(paths())), Date.now()).join("\n"));
   }
   if ((action !== "allow" && action !== "remove") || !repo) throw new Error(USAGE);
   if (!isRepo(repo)) throw new Error(`${repo} isn't owner/name, as on GitHub.`);

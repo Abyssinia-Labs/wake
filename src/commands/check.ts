@@ -146,6 +146,8 @@ export async function checkApp(
           client.mutation(mergedRef, {
             key: NOBODY,
             id: "x",
+            pull: 1,
+            head: "0".repeat(40),
             outcome: { merged: false, why: "closed" },
           }),
         NO_MERGES,

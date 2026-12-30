@@ -37,7 +37,7 @@ export const mergeOutcome = v.union(
 const COMMIT = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
 
 /** An outcome as it was sent, once all of it is as the spec has it; null for anything else. */
-export function readOutcome(sent: unknown): MergeOutcome | null {
+function readOutcome(sent: unknown): MergeOutcome | null {
   if (typeof sent !== "object" || sent === null || Array.isArray(sent)) return null;
   const { merged, commit, why, ...rest } = sent as Record<string, unknown>;
   if (Object.keys(rest).length > 0) return null;
@@ -48,18 +48,47 @@ export function readOutcome(sent: unknown): MergeOutcome | null {
   return merged === false && commit === undefined && known ? { merged, why: known } : null;
 }
 
-/**
- * Whether it ends the fix. `rights` is a word about one machine alone: the
- * fix stays listed for the owner's others, and any other outcome replaces it.
- */
-export function settles(outcome: MergeOutcome): boolean {
-  return outcome.merged || outcome.why !== "rights";
+/** What Wake says of one fix. It is about that `pull` at that `head`, whatever the id stands for by now. */
+export type MergeReport = { id: string; pull: number; head: string; outcome: MergeOutcome };
+
+/** A report as it was sent, once all of it is as the spec has it; null for anything else. */
+export function readReport(id: string, sent: Record<string, unknown>): MergeReport | null {
+  const { pull, head } = sent;
+  const outcome = readOutcome(sent.outcome);
+  if (!outcome || typeof head !== "string" || !COMMIT.test(head)) return null;
+  if (typeof pull !== "number" || !Number.isSafeInteger(pull) || pull < 1) return null;
+  return { id, pull, head, outcome };
 }
 
-/** Whether two are the same, as when Wake sends one again after an answer that got lost. */
+/**
+ * How much an outcome counts: 0 is none yet, 1 is `rights`, 2 any other
+ * reason, 3 `merged`. One takes the place of any that counts less: two
+ * machines can speak of a fix in either order, and a late "not merged" says
+ * nothing against a merge that GitHub made.
+ */
+export function weight(outcome: MergeOutcome | null | undefined): 0 | 1 | 2 | 3 {
+  if (!outcome) return 0;
+  if (outcome.merged) return 3;
+  return outcome.why === "rights" ? 1 : 2;
+}
+
+/**
+ * Whether it ends the fix. `rights` is a word about one machine alone: the
+ * fix stays listed, for the owner's others and for that one once it can.
+ */
+export function settles(outcome: MergeOutcome): boolean {
+  return weight(outcome) > 1;
+}
+
+/** Whether two are the same, as when Wake says one again after an answer that got lost. */
 export function sameOutcome(a: MergeOutcome, b: MergeOutcome): boolean {
   if (a.merged) return b.merged && a.commit === b.commit;
   return !b.merged && a.why === b.why;
+}
+
+/** Whether `outcome` may be kept of a fix that has `before`: it counts for more, or is the same again. */
+export function takes(before: MergeOutcome | null | undefined, outcome: MergeOutcome): boolean {
+  return weight(outcome) > weight(before) || (!!before && sameOutcome(before, outcome));
 }
 
 /** Whose place the key is: its agent and that agent's owner. A key that opens nothing is UNPAIRED. */

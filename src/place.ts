@@ -25,7 +25,7 @@ import {
 import { asTaken, proveRef } from "./contract-prove";
 import { connectHttpPlace } from "./http-place";
 import { messageOf } from "./log";
-import { convexMerges, type MergeCalls } from "./merge/calls";
+import { convexMerges, type Direct, directly, type MergeCalls } from "./merge/calls";
 import { soon } from "./proc-end";
 import { sendPicture } from "./prove/send-picture";
 import type { Place } from "./scheduler";
@@ -63,11 +63,13 @@ export function connectPlace(
   events: PlaceEvents,
   id: string = app.domain,
   clientFor: (url: string) => AppClient = (url) => new ConvexClient(url),
+  directTo: (url: string) => Direct = directly,
 ): LivePlace {
   // The transport the app named at pairing (the spec's Discovery).
   if (app.transport === "http") return connectHttpPlace(app, key, events, id);
-  if (!app.convexUrl) throw new Error(`${app.domain} has no Convex deployment; pair again.`);
-  const client = clientFor(app.convexUrl);
+  const url = app.convexUrl;
+  if (!url) throw new Error(`${app.domain} has no Convex deployment; pair again.`);
+  const client = clientFor(url);
   let unpaired = false;
 
   const refused = (error: unknown): boolean => {
@@ -191,7 +193,7 @@ export function connectPlace(
 
   return {
     place,
-    merges: convexMerges(client, key, refused),
+    merges: convexMerges(client, () => directTo(url), key, refused),
     connected: () => client.connectionState().isWebSocketConnected && !unpaired,
     close: () => client.close(),
   };

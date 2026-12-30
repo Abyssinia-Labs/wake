@@ -8,6 +8,7 @@ import { judge, type Pull } from "./judge";
 const why = (over: Partial<Pull>, asked: Partial<LiveFix> = {}) => {
   const judged = judge({ ...fix, ...asked }, { ...open, ...over });
   if ("outcome" in judged) return judged.outcome.merged ? "merged" : judged.outcome.why;
+  if ("rule" in judged) return `rule ${judged.rule}`;
   return "wait" in judged ? `wait ${judged.wait}` : `merge ${judged.merge}`;
 };
 
@@ -78,6 +79,17 @@ test("checks that run and a GitHub still at it are waited for", () => {
   expect(why({ status: "BLOCKED", checks: "PENDING" })).toBe("wait checks");
   expect(why({ status: "UNSTABLE", checks: "EXPECTED" })).toBe("wait checks");
   expect(why({ status: "UNKNOWN" })).toBe("wait github");
+});
+
+test("a rule Wake doesn't know can't be told, unless something else already says no", () => {
+  const rule = { unknownRule: "SOMETHING_NEW" };
+  for (const over of [{}, { status: "BLOCKED" }, { methods: [] }]) {
+    expect(why({ ...rule, ...over })).toBe("rule SOMETHING_NEW");
+  }
+  expect(why({ ...rule, status: "DIRTY" })).toBe("conflict");
+  expect(why({ ...rule, checks: "FAILURE", status: "BLOCKED" })).toBe("checks");
+  expect(why({ ...rule, head: NEWER })).toBe("head");
+  expect(why({ ...rule, checks: "PENDING" })).toBe("wait checks");
 });
 
 test("a sign-in that can't see it or write there says so", () => {

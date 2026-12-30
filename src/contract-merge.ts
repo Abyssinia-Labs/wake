@@ -17,7 +17,7 @@ export type LiveFix = {
   base: string;
 };
 
-/** Why one wasn't merged; `says` (merge/kept.ts) has each in words. */
+/** Why one wasn't merged; `wordsOf` (merge/shown.ts) has each in words. */
 export const NOT_MERGED = ["head", "conflict", "checks", "closed", "rights", "branch"] as const;
 export type NotMerged = (typeof NOT_MERGED)[number];
 /** `commit` is what the default branch got. */
@@ -26,10 +26,13 @@ export type MergeOutcome = { merged: true; commit: string } | { merged: false; w
 /** At most this many are read from a list: an app has a few at once. */
 export const MOST_FIXES = 20;
 
+/** What a report says it is about: an app may list another pull request or commit under the same id by now. */
+export type Named = Pick<LiveFix, "id" | "pull" | "head">;
+
 export const toMergeRef = makeFunctionReference<"query", { key: string }, unknown>("wake:toMerge");
 export const mergedRef = makeFunctionReference<
   "mutation",
-  { key: string; id: string; outcome: MergeOutcome },
+  { key: string; outcome: MergeOutcome } & Named,
   unknown
 >("wake:merged");
 

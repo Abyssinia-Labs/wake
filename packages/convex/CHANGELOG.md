@@ -21,7 +21,7 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
   0.8.0.
 - **`exposeMerges` lets Wake merge a fix's pull request once the fix is live.** Export its `toMerge`
   and `merged` in `convex/wake.ts`: you list the owner's fixes that are live, and keep what became
-  of each (`mergeOutcome`, `settles`, `sameOutcome`). Wake merges at exactly the commit you name, on
+  of each (`mergeOutcome`, `takes`, `settles`). Wake merges at exactly the commit you name, on
   a machine whose owner allowed it. Leave them out and nothing changes. That needs the Wake release
   after 0.8.0.
 

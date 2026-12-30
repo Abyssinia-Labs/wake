@@ -103,13 +103,26 @@ const STANDINGS = [
 ];
 const METHODS = ["MERGE", "SQUASH", "REBASE"] as const;
 
+/**
+ * The kinds of rule that don't let Wake merge what it shouldn't: it reads what
+ * the first four ask, and the others are about something else than this merge.
+ * Any other kind, also one GitHub adds tomorrow, is one Wake can't judge.
+ */
+const KNOWN_RULES = new Set([
+  ...["PULL_REQUEST", "REQUIRED_LINEAR_HISTORY", "REQUIRED_STATUS_CHECKS", "MERGE_QUEUE"],
+  ...["CREATION", "DELETION", "NON_FAST_FORWARD", "BRANCH_NAME_PATTERN", "TAG_NAME_PATTERN"],
+  "COPILOT_CODE_REVIEW",
+]);
+
+type Rule = { type: string; linear: boolean; only: string[] };
 /** One rule of the branch: whether it asks for a linear history, and the methods it names, if it does. */
-function ruleOf(v: unknown): { linear: boolean; only: string[] } {
+function ruleOf(v: unknown): Rule {
   const rule = record(v);
   const type = text(rule.type);
   const parameters = orNull(rule.parameters, record);
   const named = type === "PULL_REQUEST" ? list(record(parameters).allowedMergeMethods) : METHODS;
   return {
+    type,
     linear: type === "REQUIRED_LINEAR_HISTORY",
     only: named.map((one) => oneOf(METHODS, one)),
   };
@@ -120,7 +133,7 @@ function ruleOf(v: unknown): { linear: boolean; only: string[] } {
  * very commit that is live in the default branch. The branch's rules are
  * read here, since GitHub doesn't hold an administrator to them.
  */
-function methodsOf(repository: Fields, base: unknown): Method[] {
+function waysOf(repository: Fields, base: unknown): Pick<Pull, "methods" | "unknownRule"> {
   const allowed: [Method, boolean][] = [
     ["merge", flag(repository.mergeCommitAllowed)],
     ["squash", flag(repository.squashMergeAllowed)],
@@ -128,7 +141,7 @@ function methodsOf(repository: Fields, base: unknown): Method[] {
   ];
   const branch = orNull(base, record);
   // The base is gone: there is nothing to merge into.
-  if (!branch) return [];
+  if (!branch) return { methods: [], unknownRule: null };
   const protection = orNull(branch.branchProtectionRule, record);
   const connection = record(branch.rules);
   const rules = list(connection.nodes).map(ruleOf);
@@ -137,10 +150,12 @@ function methodsOf(repository: Fields, base: unknown): Method[] {
   const linear =
     (protection !== null && flag(protection.requiresLinearHistory)) ||
     rules.some((rule) => rule.linear);
-  return allowed
+  const methods = allowed
     .filter(([method, on]) => on && !(method === "merge" && linear))
     .map(([method]) => method)
     .filter((method) => rules.every((rule) => rule.only.includes(method.toUpperCase())));
+  const unknownRule = rules.find((rule) => !KNOWN_RULES.has(rule.type))?.type ?? null;
+  return { methods, unknownRule };
 }
 
 function read(answer: unknown): Pull {
@@ -152,20 +167,25 @@ function read(answer: unknown): Pull {
   if (commits.length !== 1) throw new Unread();
   const { statusCheckRollup } = record(record(commits[0]).commit);
   const permission = orNull(repository.viewerPermission, text);
+  const state = oneOf(STATES, pull.state);
+  const commit = orNull(pull.mergeCommit, (one) => commitId(record(one).oid));
+  // Merged, and not as what: that isn't known yet.
+  if (state === "MERGED" && !commit) throw new Unread();
   const [inQueue, hasQueue] = [flag(pull.isInMergeQueue), flag(pull.isMergeQueueEnabled)];
   return {
     repo: text(repository.nameWithOwner),
     defaultBranch: text(record(repository.defaultBranchRef).name),
     archived: flag(repository.isArchived),
     mayWrite: ["ADMIN", "MAINTAIN", "WRITE"].some((one) => one === permission),
-    methods: methodsOf(repository, pull.baseRef),
-    state: oneOf(STATES, pull.state),
+    // How it may be merged matters only while it still can be.
+    ...(state === "OPEN" ? waysOf(repository, pull.baseRef) : { methods: [], unknownRule: null }),
+    state,
     draft: flag(pull.isDraft),
     head: commitId(pull.headRefOid),
     branch: text(pull.headRefName),
     base: text(pull.baseRefName),
     from: orNull(pull.headRepository, (one) => text(record(one).nameWithOwner)),
-    commit: orNull(pull.mergeCommit, (one) => commitId(record(one).oid)),
+    commit,
     status: oneOf(STANDINGS, pull.mergeStateStatus),
     review: orNull(pull.reviewDecision, (one) => oneOf(REVIEWS, one)),
     queue: inQueue || hasQueue,

@@ -176,8 +176,8 @@ async function placeRoute(
     return taken && json(200, taken);
   }
   if (route === "merged") {
-    if (!id) return invalidBody("{ id, outcome }");
-    const taken = await wake.merged(key, id, body.outcome);
+    if (!id) return invalidBody("{ id, pull, head, outcome }");
+    const taken = await wake.merged(key, id, body);
     return taken && json(200, taken);
   }
   return null;

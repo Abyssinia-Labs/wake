@@ -349,10 +349,10 @@ export const { toMerge, merged } = exposeMerges<DataModel>(components.wake, {
     (await liveFixes(ctx, owner)).map((fix) => ({
       id: fix._id, repo: fix.repo, pull: fix.pull, head: fix.commit, branch: fix.branch, base: "main",
     })),
-  merged: async (ctx, { owner }, { id, outcome }) => {
+  merged: async (ctx, { owner }, { id, pull, head, outcome }) => {
     const fix = await liveFix(ctx, id);
-    if (fix?.owner !== owner) return false;
-    if (fix.settled) return sameOutcome(fix.outcome, outcome); // sent twice is fine, another one isn't
+    if (fix?.owner !== owner || fix.pull !== pull || fix.commit !== head) return false;
+    if (!takes(fix.outcome, outcome)) return false; // `merged` wins, and the same again is fine
     await ctx.db.patch(fix._id, { outcome, settled: settles(outcome) });
     return true;
   },
@@ -366,7 +366,11 @@ only you know. `branch` has to be named as a fix's
 says `merged: false` with a `why` when not
 ([the reasons](../../docs/spec/wake-v1.md#waketomerge-query-and-wakemerged-mutation-both-optional)):
 then it is the owner's to do. `rights` is about that machine alone and settles
-nothing: show it, and go on listing the fix for the owner's other machines.
+nothing: show it, and go on listing the fix. `merged` takes the place of any
+other outcome, however late it comes, and a report about another `pull` or
+`head` than the fix has now says nothing about it. Wake looks again for as
+long as you list a fix, so end that some day, and give one whose `branch` or
+`base` you correct a new `id`.
 Wake calls the first only on a machine whose owner ran `wakectl merges allow`
 for that repository, so you can't tell a machine that doesn't allow it from
 one that is asleep: show the owner the pull request until an outcome comes.

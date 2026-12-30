@@ -5,23 +5,18 @@ import { fakeApp, fakeGitHub, fix, HEAD, MADE, NEWER } from "../test-merge";
 import { allowing, DOMAIN, MINUTE, machine, no, REPO, yes } from "../test-merge-machine";
 import { MOST_REFUSED, WAIT_MS } from "./merges";
 
-test("a live fix is merged once, at its commit, and the app hears it once", async () => {
+test("a live fix is merged once, at its commit, and the app hears of which one it is", async () => {
   const hub = fakeGitHub();
   const app = fakeApp();
   const one = machine(hub.github);
   for (let i = 0; i < 4; i += 1) await one.tick({ [DOMAIN]: app.place }, MINUTE);
   expect(hub.made).toEqual([{ head: HEAD, method: "merge" }]);
-  expect(app.told).toEqual(yes as never);
-  expect(one.state.file).toMatchObject([{ told: true, outcome: { merged: true, commit: MADE } }]);
-  expect(one.notes).toEqual([
-    `acme/widgets#12 is merged, as ${MADE.slice(0, 7)}: the version that went live on acme.dev.`,
+  const outcome = { merged: true, commit: MADE } as const;
+  expect(app.reports).toEqual([{ id: "row1", pull: 12, head: HEAD, outcome }]);
+  expect(one.shown).toEqual([
+    { domain: DOMAIN, repo: REPO, pull: 12, at: 1_000_000 + MINUTE, outcome },
   ]);
-  // Nor after a restart, while the app still lists it.
-  app.list([fix]);
-  const again = machine(hub.github, allowing(), one.state.file);
-  await again.tick({ [DOMAIN]: app.place });
-  expect(app.told).toHaveLength(1);
-  expect(again.notes).toEqual([]);
+  expect(one.notes).toEqual([`acme.dev: acme/widgets#12 merged as ${MADE.slice(0, 7)}`]);
 });
 
 describe("consent", () => {
@@ -93,7 +88,8 @@ describe("a list that is withdrawn", () => {
     ["by a 404", (app) => app.none(true)],
     ["by an answer that didn't come", (app) => app.none(false)],
     ["by one Wake can't read", (app) => app.list({ fixes: [fix] })],
-    ["by a connection that went", (app) => Object.assign(app.app, { connected: false })],
+    ["by a connection that went", (app) => Object.assign(app.app, { reachable: false })],
+    ["without the subscription hearing of it", (app) => app.quietly([])],
     ["for another pull request under the same id", (app) => app.list([{ ...fix, pull: 14 }])],
     [
       "for another branch under the same id",
@@ -107,11 +103,10 @@ describe("a list that is withdrawn", () => {
       const one = machine(hub.github);
       await one.tick({ [DOMAIN]: app.place });
       withdraw(app);
-      const seen = hub.calls.length;
       if (hub.at.pull) Object.assign(hub.at.pull, { status: "CLEAN", checks: "SUCCESS" });
-      // Only the one that is listed now may be asked about: this GitHub has it on another branch.
       for (let i = 0; i < 3; i += 1) await one.tick({ [DOMAIN]: app.place }, MINUTE);
-      if (!how.includes("under the same id")) expect(hub.calls).toHaveLength(seen);
+      if (!how.includes("under the same id")) expect(hub.calls).not.toContain("merge");
+      // Only the one that is listed now is asked about: this GitHub has it on another branch.
       else if (how.includes("branch")) expect(app.told).toEqual(no("branch") as never);
       if (!how.includes("pull request")) expect(hub.made).toEqual([]);
     });
@@ -139,14 +134,10 @@ describe("a list that is withdrawn", () => {
   test("counts again once it is back", async () => {
     const hub = fakeGitHub();
     const app = fakeApp();
-    app.app.connected = false;
+    app.app.reachable = false;
     const one = machine(hub.github);
     await one.tick({ [DOMAIN]: app.place });
-    app.none(false);
-    app.app.connected = true;
-    await one.tick({ [DOMAIN]: app.place }, MINUTE);
-    expect(hub.calls).toEqual([]);
-    app.list([fix]);
+    app.app.reachable = true;
     await one.tick({ [DOMAIN]: app.place }, MINUTE);
     expect(hub.made).toHaveLength(1);
   });
@@ -173,8 +164,10 @@ test("one that can't be done is said once, with its reason", async () => {
   const one = machine(hub.github);
   for (let i = 0; i < 3; i += 1) await one.tick({ [DOMAIN]: app.place }, MINUTE);
   expect([hub.calls, app.told]).toEqual([["look"], no("conflict") as never]);
+  // Nothing of the app's matters for that: it isn't asked for its list again.
+  expect(app.app.asked).toBe(0);
   expect(one.notes).toEqual([
-    "Not merged: acme/widgets#12. Live on acme.dev, but it no longer applies to the default branch without a conflict.",
+    "acme.dev: acme/widgets#12 not merged: it no longer applies to the default branch without a conflict",
   ]);
 });
 
@@ -185,7 +178,9 @@ describe("what may still change", () => {
     const one = machine(hub.github);
     for (let i = 0; i < 3; i += 1) await one.tick({ [DOMAIN]: app.place }, MINUTE);
     expect([hub.made, app.told]).toEqual([[], []]);
-    expect(one.notes).toEqual(["acme/widgets#12 waits to be merged: its checks still run"]);
+    expect(one.notes).toEqual([
+      "acme.dev: acme/widgets#12 not merged yet, because its checks still run",
+    ]);
     if (hub.at.pull) Object.assign(hub.at.pull, { status: "CLEAN", checks: "SUCCESS" });
     await one.tick({ [DOMAIN]: app.place }, MINUTE);
     expect(app.told).toEqual(yes as never);
@@ -220,6 +215,18 @@ describe("what may still change", () => {
       expect(refusals).toBe(stays ? MOST_REFUSED : 1);
       expect(app.told).toEqual((stays ? no("checks") : yes) as never);
     }
+  });
+
+  test("a rule Wake doesn't know is named, and the app hears nothing", async () => {
+    const hub = fakeGitHub({ unknownRule: "REQUIRED_SIGNATURES" });
+    const app = fakeApp();
+    const one = machine(hub.github);
+    for (let i = 0; i < 5; i += 1) await one.tick({ [DOMAIN]: app.place }, 60 * MINUTE);
+    expect([hub.calls, app.told]).toEqual([Array(5).fill("look"), []]);
+    const later =
+      "not merged yet, because this branch has a rule Wake doesn't know: REQUIRED_SIGNATURES";
+    expect(one.notes).toEqual([`acme.dev: acme/widgets#12 ${later}`]);
+    expect(one.shown.at(-1)).toMatchObject({ pull: 12, later });
   });
 });
 

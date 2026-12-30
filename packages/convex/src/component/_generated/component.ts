@@ -112,6 +112,16 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
     migrate: {
       run: FunctionReference<"mutation", "internal", {}, boolean, Name>;
     };
+    pictures: {
+      uploadable: FunctionReference<
+        "query",
+        "internal",
+        { id: string; key: string },
+        | { agent: string; id: string; subject: string }
+        | { why: "not_yours" | "over" },
+        Name
+      >;
+    };
     places: {
       forget: FunctionReference<
         "mutation",
@@ -490,6 +500,13 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
                   detail?: string;
                   name: string;
                   what: "request";
+                }
+              | {
+                  after: { commit: string; picture: string };
+                  before?: { commit: string; picture: string };
+                  detail?: string;
+                  name: string;
+                  what: "picture";
                 };
             subject: string;
           }

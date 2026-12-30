@@ -10,6 +10,7 @@ import {
   answerFor,
   bearer,
   bodyOf,
+  bytesOf,
   invalidBody,
   json,
   noContent,
@@ -17,6 +18,7 @@ import {
   text,
   unpaired,
 } from "./http";
+import { MAX_PICTURE } from "./proof";
 import { MACHINE_PLATFORM } from "./shape";
 import type { Tool } from "./store";
 import { pendingStream, type StreamOptions } from "./stream";
@@ -76,7 +78,7 @@ export function wakeHandler(
 ): (req: Request) => Promise<Response | null> {
   const clientIp = o.clientIp ?? (() => null);
   return async (req) => {
-    const route = new URL(req.url).pathname.match(/\/wake\/v1\/([a-z]+)\/?$/)?.[1];
+    const route = new URL(req.url).pathname.match(/\/wake\/v1\/([a-z]+|prove\/picture)\/?$/)?.[1];
     if (!route) return null;
     const watching = WATCH_ROUTES.has(route);
     // An app without devices serves none of their routes (the spec's "Devices that watch").
@@ -121,6 +123,12 @@ async function placeRoute(
     return json(200, await wake.pending(key, asks));
   }
   if (req.method !== "POST") return null;
+  if (route === "prove/picture") {
+    const check = text(new URL(req.url).searchParams.get("id"), 128);
+    if (!check) return invalidBody("a JPEG, with ?id=");
+    const taken = await wake.picture(key, check, () => bytesOf(req, MAX_PICTURE));
+    return taken && json(200, taken);
+  }
   const body = await bodyOf(req);
   const id = text(body.id, 128);
   if (route === "claim") {

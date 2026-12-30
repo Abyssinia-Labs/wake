@@ -284,13 +284,13 @@ without it.
 
 `{ key, id, proof }` → `{ "taken": true }` or
 `{ "taken": false, "why": "…" }`. What Wake itself saw of the test a check
-named, or of a request it named on staging ([What Wake
+named, or of a request or a page it named on staging ([What Wake
 proves](#incidents)). Only Wake makes this call: no agent holds the place
 key.
 
 | Field | Rule |
 | --- | --- |
-| `proof.what` | `test`, with the fields below, or `request`, with its own. An app may take the one and not the other, and refuses a kind it doesn't take as `shape`. |
+| `proof.what` | `test`, with the fields below, or `request` or `picture`, each with its own. An app may take one and not another, and refuses a kind it doesn't take as `shape`. |
 | `proof.name` | The test's file and the one test in it, by its whole name (`src/save.test.ts > saving > saves twice`): one line, 1 to 200 characters. |
 | `proof.detail` | Optional: what ran and how often, one line, at most 120 characters. |
 | `proof.earlier` | `{ files, more }`: what the fix did to the tests that were there before it. `files` is at most 20 `{ path, how }`, `path` one line of 1 to 200 characters and `how` either `changed` or `removed`; `more`, a whole number from 0, is how many didn't fit. `{ "files": [], "more": 0 }` is none. |
@@ -304,6 +304,15 @@ And of a `request`:
 | `proof.detail` | Optional: how many requests were really made and on which versions, and whether a cache answered, as above. |
 | `proof.before` | Optional: the same as `after` on the version that broke. Absent when no staging runs that version any more. |
 | `proof.after` | `{ commit, status, output? }`: on the fix. `status` is a whole number from 100 to 599, as staging answered in the end. `output` is how what came back begins, where it is text, with the limits above. |
+
+And of a `picture`:
+
+| Field | Rule |
+| --- | --- |
+| `proof.name` | The page's path: `/orders`. As a request's, without the method. |
+| `proof.detail` | Optional: how large the page was opened and as whom, as above. |
+| `proof.before` | Optional: the same as `after` on the version that broke. |
+| `proof.after` | `{ commit, picture }`: on the fix. `picture` is the id the app gave this picture when Wake sent it ([`prove/picture`](#post-httpbasewakev1provepictureid-optional)), 1 to 128 printable ASCII characters. The app MUST take only ids it gave for this very check, and answers any other with `other_proof`. |
 
 The app takes it only while the place that sends it holds the claim on that
 `incident-check`, only with `before.commit`, where there is one, its `base`
@@ -403,6 +412,22 @@ for a deployment without `wake:started`.
 
 `{ "id": "…", "waiting": true | false }` → `204`. An app that does not
 serve it answers `404`, and Wake does without it.
+
+### `POST {httpBase}/wake/v1/prove/picture?id=` (optional)
+
+A picture for a proof of kind `picture`, before that proof. An app on either
+transport serves it here, since it is too large for a Convex function's
+arguments. `id` is the check's summons, the place key goes as a bearer token,
+and the body is a JPEG of at most 1,048,576 bytes with
+`content-type: image/jpeg`. `200` with `{ "picture": "…" }`, the app's own id
+for it, or with `{ "taken": false, "why": "…" }`, where `why` is `not_yours`,
+`over`, `shape` (no JPEG, or too large) or `other_proof` (the app has as many
+for this check as it takes, which is at least two). `401` with
+`error: "unpaired"` as elsewhere. The app MUST check the key and the running
+check before it reads the body, MUST keep the picture with the check it was
+sent for, and MUST NOT serve it as anything but an image. Wake sends it to
+the `httpBase` it knows from pairing, follows no redirect, and doesn't send
+it again. An app that takes no pictures doesn't serve it, and answers `404`.
 
 ### `POST {httpBase}/wake/v1/prove` (optional)
 
@@ -916,6 +941,33 @@ Such a proof states what came back and judges nothing: a `200` can be the
 failure and a `404` the fix. It is an addition to the test's proof, and an
 app MUST NOT ship on it alone. Why there is none is in the machine's own log;
 the finish doesn't say it.
+
+**A picture of staging.** The owner can let Wake open a page there too
+(`--pictures`, off until they do). The checker then may name one page, by its
+path, and Wake opens it in the Chrome that is installed on the machine and
+photographs what shows at first: a JPEG of at most 1,048,576 bytes, with the
+fix, and one without it where a listed address still runs `base`. All of the
+above holds for it: the listed address, the version before and after, the
+owner's setting read again, the one end. Beside that:
+
+- The browser starts with an empty profile, which is removed afterwards, and
+  is signed in as nobody. Its page can load only from the address and from
+  the others the owner listed for it (`--also`), all over `https` and at
+  public addresses. The page itself has to end at the address.
+- No script of the page runs any more when the picture is made. Wake empties
+  every form field first, then reads all the text the page shows, in its
+  frames and shadow roots too. Where that holds anything Wake would take out
+  of an output, there is no picture, and none where a part of the page can't
+  be read, such as a PDF. The machine's log says which kind of thing it was.
+- **What it can't see** is what is drawn: text in an image, a video or a
+  canvas goes with the picture as it is. An owner SHOULD list only a staging
+  whose pages the app's people may see, and an app SHOULD show a picture only
+  to people who may read the repository.
+- The pictures are sent first, each by
+  [`prove/picture`](#post-httpbasewakev1provepictureid-optional), then the
+  proof with the ids the app gave them. An app that takes none gets no proof
+  of it, and the pictures stay nowhere. A picture whose proof never comes is
+  the app's to remove: once its check has ended, no proof will name it.
 
 A `GET` that changes something is the app's own fault, and Wake can't tell
 that it does; it is made up to six times. Any other method stays out: the

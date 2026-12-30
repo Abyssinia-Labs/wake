@@ -13,13 +13,15 @@ import {
   isAccessToken,
   keepAccess,
 } from "../prove/access";
-import { commitNow } from "../prove/request";
-import { isOrigin, isStagingPath, type StagingSetting } from "../prove/staging";
+import { findChrome } from "../prove/chrome";
+
+import { isOrigin, isStagingPath, MOST_ALSO, type StagingSetting } from "../prove/staging";
+import { commitNow } from "../prove/which-staging";
 import { bold, cyan, dim, mark } from "../ui";
 import { domainOf, incidentsLine } from "./repos";
 
 const FORM = "--url https://staging.example.com --commit-at /api/version";
-const USAGE = `usage: wakectl staging [allow|remove <owner/name>] ${FORM} [--access] [--app <domain>]`;
+const USAGE = `usage: wakectl staging [allow|remove <owner/name>] ${FORM} [--access] [--pictures [--also <https://…>]…] [--app <domain>]`;
 
 export function stagingLines(config: Config): string[] {
   const entries = Object.entries(config.staging);
@@ -32,7 +34,7 @@ export function stagingLines(config: Config): string[] {
     bold(domain),
     ...list.map(
       (one) =>
-        `  ${mark.ok()} ${one.repo} ${dim(`${one.origin}, its commit at ${one.commitAt}${one.access ? ", with a service token" : ""}`)}`,
+        `  ${mark.ok()} ${one.repo} ${dim(`${one.origin}, its commit at ${one.commitAt}${one.access ? ", with a service token" : ""}${one.pictures ? ["", ", and pictures of its pages", ...(one.also ?? []).map((it) => `, which load from ${it}`)].join("") : ""}`)}`,
     ),
   ]);
 }
@@ -93,6 +95,8 @@ export async function staging(
     url?: string | undefined;
     commitAt?: string | undefined;
     access?: boolean | undefined;
+    pictures?: boolean | undefined;
+    also?: string[] | undefined;
   },
 ): Promise<void> {
   const config = await loadConfig();
@@ -114,11 +118,18 @@ export async function staging(
   if (!isStagingPath(commitAt)) {
     throw new Error(`${commitAt} isn't a path on ${origin}, such as /api/version.`);
   }
+  const also = [...new Set((o.also ?? []).flatMap((url) => originOf(url) ?? []))].filter(
+    (it) => it !== origin,
+  );
+  if (also.length > 0 && !o.pictures) throw new Error("--also goes with --pictures.");
+  if (also.length > MOST_ALSO) throw new Error(`At most ${MOST_ALSO} other addresses.`);
   const one: StagingSetting = {
     repo: name,
     origin,
     commitAt,
     ...(o.access ? { access: true as const } : {}),
+    ...(o.pictures ? { pictures: true as const } : {}),
+    ...(also.length > 0 ? { also } : {}),
   };
   // Refused before anyone types a secret for it.
   withStaging(config, domain, one);
@@ -135,6 +146,16 @@ export async function staging(
         `  ${bold(domain)} gets the status and up to 1,000 characters of what came back.`,
     ),
   );
+  if (o.pictures) {
+    say(
+      dim(
+        "  And a picture of one page the check names, opened in this machine's Chrome, signed in as nobody.\n" +
+          "  Fields are emptied first, and a page that shows anything Wake would hide isn't photographed.\n" +
+          "  Wake can't read what is drawn in an image or a canvas: list only a staging the app's people may see.",
+      ),
+    );
+    if ((await findChrome()) === null) say(`${mark.warn()} There is no Chrome on this machine yet`);
+  }
   const token = o.access ? await accessOf(origin) : null;
   const said = await commitNow(one, token);
   say(

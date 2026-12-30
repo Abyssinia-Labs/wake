@@ -263,7 +263,38 @@ that with `onRequestProof`, which works as `onProof` does, and keep it in a
 table of its own; without it such a proof is refused as `shape`. It has a
 `status` where the test's has a `result`, and `before` only when a staging
 still ran the version that broke. It says what came back and judges nothing,
-so never ship on it alone. With neither of the two the route isn't served.
+so never ship on it alone. With none of these hooks the route isn't served.
+
+**Take a picture: `onPicture` and `onPictureProof`.** Where the owner lets
+it, Wake opens a page of that staging and photographs it. Each picture comes
+first, by `POST /wake/v1/prove/picture`, and then the proof that names them by
+the ids you gave:
+
+```ts
+onPicture: async (check, jpeg) => {
+  if ((await picturesOf(check.id)).length >= 2) return null; // no more for this check
+  const id = crypto.randomUUID();
+  await db.run(sql`insert into pictures (id, check_id) values (${id}, ${check.id})`);
+  await bucket.put(id, jpeg);
+  return id;
+},
+onPictureProof: async (check, proof) => {
+  const ours = await picturesOf(check.id);
+  const named = [proof.before, proof.after].flatMap((one) => (one ? [one.picture] : []));
+  if (!named.every((id) => ours.includes(id))) return "other_proof"; // not one you gave for this check
+  return await keep(check, proof); // as in onProof
+},
+```
+
+The key, the running check and that it is a JPEG of at most a megabyte are
+checked already; which ids are this check's, only you know. It takes both
+hooks: with one alone, none is taken.
+
+A picture's proof can fail to come: the check ends, or the network does.
+Keep each picture with the check it was for, and when that check has ended,
+remove those no proof names. Show pictures only to people who may read the
+repository, and serve them as `image/jpeg` and nothing else.
+For that, look through the check's rows in `hooks.ended`.
 
 **Keep your own record in step: `hooks.ended`.** A summons ends in many
 ways, some of them on its own: a run's finish, your `settle`, the owner's

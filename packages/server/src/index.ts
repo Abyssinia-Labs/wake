@@ -18,6 +18,8 @@ export type { Caller, CodeFor, Paired, Watched } from "./pairing";
 export {
   type AnyProof,
   type Earlier,
+  type PictureProof,
+  type PictureProofSide,
   type Proof,
   type ProofRefusal,
   type ProofSide,
@@ -25,6 +27,13 @@ export {
   type RequestSide,
   sameProof,
 } from "./proof";
+export type {
+  PictureHook,
+  PictureProofHook,
+  ProofHook,
+  ProofKept,
+  RequestProofHook,
+} from "./proving";
 export type {
   ActivityToken,
   AlertKind,
@@ -50,9 +59,6 @@ export type {
   ClaimResult,
   Plan,
   PlanHook,
-  ProofHook,
-  ProofKept,
-  RequestProofHook,
   RunReport,
   WakeHooks,
   WatchedAgent,

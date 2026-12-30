@@ -104,3 +104,12 @@ export const requestProofFields = {
   before: v.optional(requestSide),
   after: requestSide,
 };
+const pictureSide = v.object({ commit: v.string(), picture: v.string() });
+/** And of the page it photographed there; `picture` is the id you gave it. */
+export const pictureProofFields = {
+  what: v.literal("picture"),
+  name: v.string(),
+  detail: v.optional(v.string()),
+  before: v.optional(pictureSide),
+  after: pictureSide,
+};

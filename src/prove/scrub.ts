@@ -25,11 +25,12 @@ const CODES = new RegExp(
 
 const NAME =
   "(?:secret|token|passw(?:or)?d|passphrase|api[_-]?key|private[_-]?key|access[_-]?key|credential|authorization|cookie|session)";
-const RULES: [RegExp, string][] = [
-  [/-----BEGIN [A-Z0-9 ]{1,60}-----[\s\S]*?(?:-----END [A-Z0-9 ]{1,60}-----|$)/g, HIDDEN],
+/** Each with what it finds, in words for `hides`. */
+const RULES: [RegExp, string, string][] = [
+  [/-----BEGIN [A-Z0-9 ]{1,60}-----[\s\S]*?(?:-----END [A-Z0-9 ]{1,60}-----|$)/g, HIDDEN, "a key"],
   // Everything between a scheme and the last @ of the word: a sign-in in an address.
-  [/([a-z][a-z0-9+.-]{1,20}:\/\/)[^\s/@"'<>]{1,512}@/gi, `$1${HIDDEN}@`],
-  [/\b(bearer|basic)\s+[A-Za-z0-9+/=_.~-]{8,}/gi, `$1 ${HIDDEN}`],
+  [/([a-z][a-z0-9+.-]{1,20}:\/\/)[^\s/@"'<>]{1,512}@/gi, `$1${HIDDEN}@`, "a sign-in in an address"],
+  [/\b(bearer|basic)\s+[A-Za-z0-9+/=_.~-]{8,}/gi, `$1 ${HIDDEN}`, "a token"],
   // A name that says so, and its value to the end of the quotes or of the line.
   [
     new RegExp(
@@ -37,17 +38,24 @@ const RULES: [RegExp, string][] = [
       "gi",
     ),
     `$1${HIDDEN}`,
+    "a value that is named as a secret",
   ],
   // Tokens known by their beginning.
   [
     /(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_|glpat-|xox[abeoprs]-|xapp-|AIza|[srp]k_(?:live|test)_|whsec_|sk-|npm_|AKIA|ASIA|AGE-SECRET-KEY-|gwk_|wk_)[A-Za-z0-9_-]{12,}/g,
     HIDDEN,
+    "a token",
   ],
-  [/(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*)?/g, HIDDEN],
+  [
+    /(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*)?/g,
+    HIDDEN,
+    "a signed token",
+  ],
   // Long and in no word: a key in a shape nobody listed. A commit's 40 digits stay.
   [
     /(?<![A-Za-z0-9+/_-])(?=[A-Za-z0-9+/_-]*[A-Z])(?=[A-Za-z0-9+/_-]*[a-z])(?=[A-Za-z0-9+/_-]*\d)[A-Za-z0-9+_-]{32,}={0,2}(?![A-Za-z0-9])/g,
     HIDDEN,
+    "a long random word",
   ],
 ];
 
@@ -78,6 +86,12 @@ export function withoutNames(text: string, names: readonly (readonly [string, st
   return out;
 }
 
+const NAMES = (): [string, string][] => [
+  [hostname(), "this-machine"],
+  [basename(userInfo().homedir), "user"],
+  [userInfo().username, "user"],
+];
+
 /** `text` without `path`, in whatever case it is written: a Mac's disk takes them all for the same. */
 const withoutPath = (text: string, path: string, by: string): string =>
   text.replace(new RegExp(literal(path), "gi"), by);
@@ -101,11 +115,7 @@ export function scrub(text: string, folders: readonly string[], most: number): s
   for (const home of [homedir(), userInfo().homedir]) {
     if (home.length > 3) out = withoutPath(out, home, "~");
   }
-  out = withoutNames(out, [
-    [hostname(), "this-machine"],
-    [basename(userInfo().homedir), "user"],
-    [userInfo().username, "user"],
-  ]);
+  out = withoutNames(out, NAMES());
   return ends(out.replace(/\n{3,}/g, "\n\n").trim(), most);
 }
 
@@ -114,4 +124,20 @@ export function scrubLine(text: string, folders: readonly string[], most: number
   // Whole, so that the cut below is the only one.
   const line = scrub(text, folders, Number.POSITIVE_INFINITY).replace(/\s+/g, " ");
   return line.length > most ? `${line.slice(0, Math.max(0, most - 1))}…` : line;
+}
+
+/** What kind of thing `scrub` would take out of `text`, for where nothing can be: a picture. Null for none. */
+export function hides(text: string): string | null {
+  const rule = RULES.find(([one]) => text.search(one) >= 0);
+  if (rule) return rule[2];
+  const [secret] = secretsIn(text);
+  if (secret) return secret.kind;
+  if (
+    [homedir(), userInfo().homedir].some(
+      (home) => home.length > 3 && withoutPath(text, home, "") !== text,
+    )
+  ) {
+    return "this machine's home folder";
+  }
+  return withoutNames(text, NAMES()) === text ? null : "a name of this machine's or its account's";
 }

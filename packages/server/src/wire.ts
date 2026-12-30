@@ -9,7 +9,7 @@ import { WakeError } from "./errors";
 import { isIncident, outcomeOf } from "./incidents";
 import { hashSecret, KEY_SHAPE } from "./keys";
 import type { Limits } from "./limits";
-import { type Proof, type ProofTaken, proofFor, type RequestProof } from "./proof";
+import type { ProvingHooks } from "./proving";
 import { cleanReason, type Inclusion, isRunReport } from "./shape";
 import type { PlaceRow, SummonsRow, Tool, WakeStore } from "./store";
 import { end } from "./upkeep";
@@ -41,24 +41,6 @@ export type WatchedAgent = { agent: string; owner: string; scope?: string };
 /** The host's say on an agent's plan, asked at each watch call; without it, everything is included. */
 export type PlanHook = (watched: WatchedAgent) => Plan | Promise<Plan>;
 
-/** Whether the host has the proof now, the run ended before it could, or it has another one of that run. */
-export type ProofKept = "kept" | "over" | "other_proof";
-/**
- * The host's part of `wake:prove`: keep what a check's machine saw beside
- * the check, as text for people. The check can end while this runs, so
- * store the proof in one statement or transaction with the check of the
- * claim (`claimHeld`, from `/drizzle` or `/sqlite`), or a proof turns up on
- * a run its app has already judged. A run has one proof: answer "kept" for
- * the same one again (`sameProof`), and "other_proof" for another. One that
- * throws takes nothing, and Wake tries again.
- */
-export type ProofHook = (check: SummonsRow, proof: Proof) => ProofKept | Promise<ProofKept>;
-/** The same for what a check's machine got from staging: a run has one of each kind. */
-export type RequestProofHook = (
-  check: SummonsRow,
-  proof: RequestProof,
-) => ProofKept | Promise<ProofKept>;
-
 export type WakeContext = {
   app: string;
   store: WakeStore;
@@ -68,9 +50,7 @@ export type WakeContext = {
   limits: Limits | null;
   hooks?: WakeHooks;
   plan?: PlanHook;
-  onProof?: ProofHook;
-  onRequestProof?: RequestProofHook;
-};
+} & ProvingHooks;
 
 export async function tell(
   hook: ((row: SummonsRow) => void | Promise<void>) | undefined,
@@ -262,25 +242,4 @@ export async function waiting(
   );
   await seen(c, place, now);
   if (moved) c.changes.publish(place.agent);
-}
-
-/** What this place's machine saw of the fix a check it is running now is about; null where the host takes none. */
-export async function prove(
-  c: WakeContext,
-  key: string,
-  id: string,
-  sent: unknown,
-): Promise<ProofTaken | null> {
-  if (!c.onProof && !c.onRequestProof) return null;
-  const place = await placeOf(c, key);
-  const row = await c.store.summonsById(id);
-  const read = proofFor(row, place.id, sent);
-  if (!row || "why" in read) return { taken: false, why: "why" in read ? read.why : "not_yours" };
-  const { proof } = read;
-  const keeping =
-    proof.what === "request" ? c.onRequestProof?.(row, proof) : c.onProof?.(row, proof);
-  // A kind this host doesn't take is one it doesn't know.
-  if (keeping === undefined) return { taken: false, why: "shape" };
-  const kept = await keeping;
-  return kept === "kept" ? { taken: true } : { taken: false, why: kept };
 }

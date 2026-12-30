@@ -1,0 +1,183 @@
+// One page of a staging, opened in this machine's Chrome and photographed,
+// or the reason why there is no picture. Everything it loads goes through
+// Wake's proxy, and each request asks first whether its owner still allows
+// it. The page is stopped before anything is blanked, so that what was read
+// is what the picture shows.
+import { isRecord } from "../contract";
+import { type AccessToken, accessHeaders } from "./access";
+import type { Chrome, Said } from "./chrome";
+import { empty, type Frames, read, shows } from "./page-text";
+import { hides } from "./scrub";
+
+export const WIDE = 1280;
+export const HIGH = 800;
+/** What an app takes of one picture, in bytes (contract-prove.ts). */
+const MOST_BYTES = 1024 * 1024;
+const QUALITIES = [80, 60, 40, 20];
+const LOAD_MS = 20_000;
+/** A page that asks its backend first shows something else until then. */
+const SETTLE_MS = 3_000;
+const MOST_SETTLE_MS = 15_000;
+const LOOK_MS = 500;
+
+export type PageOptions = {
+  origin: string;
+  path: string;
+  /** Wake's own way out (staging-proxy.ts), opened for a browser. */
+  proxy: string;
+  may: () => Promise<boolean>;
+  left: () => number;
+  access?: AccessToken;
+  /** Hears of each address it asks for, whether it gets there or not. */
+  asked?: (origin: string) => void;
+};
+
+type Shot = { jpeg: Uint8Array } | { none: string };
+type Page = { frames: Frames; loaded: Promise<void>; crashed: () => boolean };
+
+const word = (v: unknown): string => (typeof v === "string" ? v : "");
+
+/** A tab of its own, with each frame Chrome keeps apart, and Wake's hand on all they ask for. */
+async function openPage(chrome: Chrome, o: PageOptions): Promise<Page> {
+  const { username, password } = new URL(o.proxy);
+  const { targetId } = await chrome.send("Target.createTarget", { url: "about:blank" });
+  const { sessionId } = await chrome.send("Target.attachToTarget", { targetId, flatten: true });
+  const page = word(sessionId);
+  const mine = new Set([page]);
+  const apart = new Map<string, string>();
+  const loaded = Promise.withResolvers<void>();
+  let crashed = false;
+  const hearOf = (url: unknown): void => {
+    const to = URL.parse(word(url));
+    if (to && /^(?:https|wss):$/.test(to.protocol)) o.asked?.(`https://${to.host}`);
+  };
+  // What fails here belongs to a frame that is gone by now.
+  const tell = (method: string, params: Record<string, unknown>, session: string): Promise<void> =>
+    chrome.send(method, params, session).then(
+      () => undefined,
+      () => undefined,
+    );
+  const ready = async (session: string): Promise<void> => {
+    await tell("Fetch.enable", { handleAuthRequests: true, patterns: [{}] }, session);
+    await tell("Page.enable", {}, session);
+    await tell("DOM.enable", {}, session);
+    // For its sockets, which come through nothing else here.
+    await tell("Network.enable", {}, session);
+    const apartToo = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true };
+    await tell("Target.setAutoAttach", apartToo, session);
+  };
+  const paused = async (params: Said["params"], session: string): Promise<void> => {
+    const { requestId, request } = params;
+    if (!(await o.may().catch(() => false))) {
+      return await tell(
+        "Fetch.failRequest",
+        { requestId, errorReason: "BlockedByClient" },
+        session,
+      );
+    }
+    const asked = isRecord(request) ? request : {};
+    hearOf(asked.url);
+    // The token is its address's alone, and a redirect comes through here again.
+    if (!o.access || URL.parse(word(asked.url))?.origin !== o.origin) {
+      return await tell("Fetch.continueRequest", { requestId }, session);
+    }
+    const all = { ...(isRecord(asked.headers) ? asked.headers : {}), ...accessHeaders(o.access) };
+    const headers = Object.entries(all).map(([name, value]) => ({ name, value: String(value) }));
+    await tell("Fetch.continueRequest", { requestId, headers }, session);
+  };
+  const hear = async ({ method, params, session }: Said): Promise<void> => {
+    if (session === undefined || !mine.has(session)) return;
+    if (method === "Target.attachedToTarget") {
+      const its = word(params.sessionId);
+      const info = isRecord(params.targetInfo) ? params.targetInfo : {};
+      mine.add(its);
+      if (info.type === "iframe") apart.set(word(info.targetId), its);
+      await ready(its);
+      await tell("Runtime.runIfWaitingForDebugger", {}, its);
+    } else if (method === "Target.detachedFromTarget") {
+      for (const [frame, its] of apart) if (its === params.sessionId) apart.delete(frame);
+    } else if (method === "Fetch.authRequired") {
+      const { requestId, authChallenge } = params;
+      // The proxy's word alone. A site that asks for a sign-in gets none.
+      const proxy = isRecord(authChallenge) && authChallenge.source === "Proxy";
+      const answer = proxy
+        ? { response: "ProvideCredentials", username, password }
+        : { response: "CancelAuth" };
+      await tell("Fetch.continueWithAuth", { requestId, authChallengeResponse: answer }, session);
+    } else if (method === "Fetch.requestPaused") await paused(params, session);
+    else if (method === "Network.webSocketCreated") hearOf(params.url);
+    else if (method === "Page.javascriptDialogOpening") {
+      await tell("Page.handleJavaScriptDialog", { accept: false }, session);
+    } else if (method === "Page.loadEventFired" && session === page) loaded.resolve();
+    else if (method === "Inspector.targetCrashed") crashed = true;
+  };
+  chrome.on((said) => void hear(said));
+  await chrome.send("Browser.setDownloadBehavior", { behavior: "deny" });
+  await ready(page);
+  await tell("Inspector.enable", {}, page);
+  const size = { width: WIDE, height: HIGH, deviceScaleFactor: 1, mobile: false };
+  await chrome.send("Emulation.setDeviceMetricsOverride", size, page);
+  return { frames: { page, apart }, loaded: loaded.promise, crashed: () => crashed };
+}
+
+/** Waits until its text stays the same for a moment; a clock on it only costs the most. */
+async function settle(chrome: Chrome, { frames }: Page, left: () => number): Promise<void> {
+  const from = Date.now();
+  let before = "";
+  while (Date.now() - from < Math.min(MOST_SETTLE_MS, left())) {
+    await Bun.sleep(LOOK_MS);
+    const now = await read(chrome, frames);
+    const text = "lines" in now ? now.lines.join("\n") : "";
+    if (Date.now() - from >= SETTLE_MS && text === before) return;
+    before = text;
+  }
+}
+
+/** Why what is on the page now may not be photographed, or null. */
+async function against(chrome: Chrome, page: Page, o: PageOptions): Promise<string | null> {
+  const { frameTree } = await chrome.send("Page.getFrameTree", {}, page.frames.page);
+  const frame = isRecord(frameTree) && isRecord(frameTree.frame) ? frameTree.frame : {};
+  if (URL.parse(word(frame.url))?.origin !== o.origin) return "the page went on to another address";
+  const now = await read(chrome, page.frames);
+  if ("none" in now) return now.none;
+  const all = now.lines.join("\n");
+  const own = o.access ? [o.access.id, o.access.secret] : [];
+  if (own.some((one) => shows(now.lines, one))) return "the page shows Wake's own service token";
+  const kind = hides(all);
+  return kind === null ? null : `the page shows ${kind}`;
+}
+
+async function shoot(chrome: Chrome, session: string): Promise<Uint8Array | null> {
+  for (const quality of QUALITIES) {
+    const how = { format: "jpeg", quality };
+    const { data } = await chrome.send("Page.captureScreenshot", how, session);
+    const jpeg = Buffer.from(word(data), "base64");
+    if (jpeg.length > 0 && jpeg.length <= MOST_BYTES) return jpeg;
+  }
+  return null;
+}
+
+export async function photograph(chrome: Chrome, o: PageOptions): Promise<Shot> {
+  const page = await openPage(chrome, o);
+  const { frames } = page;
+  if (!(await o.may())) return { none: "it was stopped" };
+  const url = new URL(o.path, o.origin).href;
+  const { errorText } = await chrome.send("Page.navigate", { url }, frames.page);
+  if (errorText) return { none: "the page couldn't be opened" };
+  const late = Math.min(LOAD_MS, o.left());
+  await Promise.race([page.loaded, Bun.sleep(late)]);
+  await settle(chrome, page, o.left);
+  // From here on no script of the page's writes anything into it.
+  for (const session of [frames.page, ...frames.apart.values()]) {
+    await chrome.send("Emulation.setScriptExecutionDisabled", { value: true }, session);
+  }
+  const closed = await empty(chrome, frames, "");
+  if (closed) return { none: closed };
+  const before = await against(chrome, page, o);
+  if (before) return { none: before };
+  const jpeg = await shoot(chrome, frames.page);
+  const after = await against(chrome, page, o);
+  if (after) return { none: after };
+  if (page.crashed()) return { none: "the page crashed" };
+  return jpeg ? { jpeg } : { none: "the picture is too large" };
+}

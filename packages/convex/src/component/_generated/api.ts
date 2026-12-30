@@ -17,6 +17,7 @@ import type * as incidents from "../incidents.js";
 import type * as keys from "../keys.js";
 import type * as limits from "../limits.js";
 import type * as migrate from "../migrate.js";
+import type * as pictures from "../pictures.js";
 import type * as places from "../places.js";
 import type * as proof from "../proof.js";
 import type * as revoke from "../revoke.js";
@@ -48,6 +49,7 @@ const fullApi: ApiFromModules<{
   keys: typeof keys;
   limits: typeof limits;
   migrate: typeof migrate;
+  pictures: typeof pictures;
   places: typeof places;
   proof: typeof proof;
   revoke: typeof revoke;

@@ -131,6 +131,8 @@ test("a service token is kept for one address, never in the config, and goes wit
   expect(kept.size).toBe(0);
 });
 
+type Work = LookWork["request"];
+
 describe("a check", () => {
   const seen: RequestProof = {
     what: "request",
@@ -139,7 +141,7 @@ describe("a check", () => {
     after: { commit: fixed, status: 200 },
   };
   const run = async (
-    work: LookWork,
+    work: Work,
     config: Config = allowed,
     now: Config | (() => Config) = config,
     left = 45 * 60_000,
@@ -166,7 +168,10 @@ describe("a check", () => {
         return { taken: true } as const;
       },
     };
-    await lookAnswer(check(fixed), app("codex"), request, options, work);
+    await lookAnswer(check(fixed), app("codex"), { request, picture: null }, options, {
+      request: work,
+      picture: async () => ({ none: "it wasn't asked for" }),
+    });
     return { said: said.join("\n"), sent };
   };
 
@@ -180,7 +185,7 @@ describe("a check", () => {
   });
 
   test("has what Wake saw sent to the app, and kept here", async () => {
-    let asked: Parameters<LookWork>[0] | undefined;
+    let asked: Parameters<Work>[0] | undefined;
     const { said, sent } = await run(async (o) => {
       asked = o;
       return { proof: seen };
@@ -199,7 +204,7 @@ describe("a check", () => {
 
   test("leaves the check the time for its answer", async () => {
     let left = Number.NaN;
-    const work: LookWork = async (o) => {
+    const work: Work = async (o) => {
       left = o.left();
       return { none: "there was no time left for it" };
     };
@@ -213,7 +218,7 @@ describe("a check", () => {
   });
 
   test("ends with its time, whatever hangs", async () => {
-    const work: LookWork = () => new Promise(() => {});
+    const work: Work = () => new Promise(() => {});
     const { said, sent } = await run(work, allowed, allowed, 2 * 60_000 + 200);
     expect(said).toBe("nothing from staging: there was no time left for it");
     expect(sent).toEqual([]);
@@ -222,7 +227,7 @@ describe("a check", () => {
   test("asks its owner's settings again before each request, and before the proof is sent", async () => {
     let now = allowed;
     const answers: boolean[] = [];
-    const work: LookWork = async (o) => {
+    const work: Work = async (o) => {
       answers.push(await o.listed(one));
       now = withStaging(incidents, DOMAIN, { ...one, commitAt: "/elsewhere" });
       answers.push(await o.listed(one));
@@ -241,7 +246,7 @@ describe("a check", () => {
       throw new Error("no port");
     });
     expect(broken.said).toContain("looking at staging stopped: no port");
-    const never: LookWork = async () => {
+    const never: Work = async () => {
       throw new Error("nothing should be asked");
     };
     expect(await run(never, allowed, incidents)).toEqual({ said: "", sent: [] });

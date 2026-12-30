@@ -1,0 +1,120 @@
+// A page of staging photographed in this machine's own Chrome (picture.ts):
+// on which address, for which version, and what its owner hears.
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { findChrome } from "./chrome";
+import { lookAtPage, type PictureOptions } from "./picture";
+import type { StagingSetting } from "./staging";
+import { chromeFlags, fakeStaging } from "./test-staging";
+
+const program = await findChrome();
+const staging = await fakeStaging();
+const base = "a1".repeat(20);
+const commit = "b2".repeat(20);
+const setting = (host: string): StagingSetting => ({
+  repo: "acme/widgets",
+  origin: `https://${host}`,
+  commitAt: "/version",
+  pictures: true,
+});
+const [fixed, old] = [setting("staging.example"), setting("old.staging.example")];
+const version = new Map<string, string>();
+let page = "<p>Orders</p>";
+let said: string[] = [];
+
+beforeEach(() => {
+  staging.reset();
+  said = [];
+  page = "<p>Orders</p>";
+  version.clear();
+  version.set("staging.example", commit).set("old.staging.example", base);
+  staging.answer(({ host, path }) => {
+    if (path.startsWith("/version?")) return new Response(version.get(host) ?? "none");
+    if (path !== "/orders") return new Response("", { status: 404 });
+    return new Response(`<!doctype html>${page}`, { headers: { "content-type": "text/html" } });
+  });
+});
+afterAll(staging.stop);
+
+const look = (o: Partial<PictureOptions> = {}): ReturnType<typeof lookAtPage> => {
+  const until = Date.now() + 40_000;
+  return lookAtPage({
+    settings: [fixed, old],
+    listed: async () => true,
+    base,
+    commit,
+    path: "/orders",
+    left: () => until - Date.now(),
+    say: (line) => said.push(line),
+    dial: staging.dial,
+    ca: staging.ca,
+    chrome: { flags: chromeFlags(staging.ca) },
+    ...o,
+  });
+};
+const pages = (): string[] =>
+  staging.seen.filter((one) => one.path === "/orders").map((one) => one.host);
+
+describe.skipIf(program === null)("a page of staging", () => {
+  test("is photographed with the fix and without it, once each", async () => {
+    const made = await look();
+    if ("none" in made) throw new Error(made.none);
+    expect(made.seen).toMatchObject({
+      detail: "1280 by 800, signed in as nobody",
+      before: { commit: base },
+      after: { commit },
+    });
+    expect(made.seen.after.jpeg[0]).toBe(0xff);
+    expect(pages()).toEqual(["staging.example", "old.staging.example"]);
+    expect(said).toEqual([]);
+  }, 60_000);
+
+  test("names what it asked for elsewhere, and loads that once it is listed", async () => {
+    page = `<p>Orders</p><img src="https://cdn.staging.example/a"><script>new WebSocket("wss://live.example")</script>`;
+    expect(await look({ settings: [fixed] })).toHaveProperty("seen");
+    expect(said).toHaveLength(1);
+    expect(said[0]).toStartWith("https://staging.example: the page asked for https://");
+    for (const one of ["https://cdn.staging.example", "https://live.example"]) {
+      expect(said[0]).toContain(one);
+    }
+    expect(staging.seen.some((one) => one.host === "cdn.staging.example")).toBe(false);
+    said = [];
+    const also = ["https://cdn.staging.example"];
+    await look({ settings: [{ ...fixed, also }] });
+    expect(staging.seen.some((one) => one.host === "cdn.staging.example")).toBe(true);
+    expect(said[0]).not.toContain("cdn.staging.example");
+  }, 60_000);
+
+  test("is none once another version runs there, and none of the old one costs nothing", async () => {
+    page = `<p>Orders</p><script>fetch("/deploy")</script>`;
+    staging.answer(({ host, path }) => {
+      if (path === "/deploy") version.set(host, "c3".repeat(20));
+      if (path.startsWith("/version?")) return new Response(version.get(host) ?? "none");
+      return new Response(`<!doctype html>${path === "/orders" ? page : ""}`, {
+        headers: { "content-type": "text/html" },
+      });
+    });
+    expect(await look({ settings: [fixed] })).toEqual({
+      none: "https://staging.example: it no longer says that it runs that version",
+    });
+    version.set("staging.example", commit).set("old.staging.example", base);
+    page = "<p>Orders</p>";
+    const only = await look({ settings: [fixed, { ...old, commitAt: "/gone" }] });
+    expect("seen" in only && only.seen.before).toBeUndefined();
+  }, 60_000);
+});
+
+test("nothing is opened without a Chrome, a listed staging or the fix on it", async () => {
+  const chrome = { program: "/bin/false", flags: [] };
+  expect(await look({ named: "https://elsewhere.example", chrome })).toEqual({
+    none: "the app's staging isn't one its owner listed here",
+  });
+  version.set("staging.example", "c3".repeat(20));
+  expect(await look({ chrome })).toEqual({
+    none: "no staging listed here says that it runs the fix",
+  });
+  version.set("staging.example", commit);
+  expect(await look({ chrome })).toEqual({
+    none: "https://staging.example: Chrome stopped, or couldn't open it",
+  });
+  expect(pages()).toEqual([]);
+});

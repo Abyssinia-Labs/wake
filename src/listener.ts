@@ -171,6 +171,7 @@ export async function listen(): Promise<void> {
           },
           report: (run) => place.started(summons.id, run),
           prove: (proof) => place.prove(summons.id, proof),
+          picture: (jpeg) => place.picture(summons.id, jpeg),
           // What it asks stays here, in the state file and the log; the app hears only that it waits.
           onWaiting: (waiting) => {
             const known = runs.get(summons.id);

@@ -1,6 +1,7 @@
 // A staging for tests: one TLS server on this machine that answers for any
 // host under staging.example, and a dial that leads there whatever address a
 // name was given, so that Wake's own checks of the address stay in between.
+import { createHash, X509Certificate } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
@@ -24,6 +25,13 @@ export type FakeStaging = {
   reset: () => void;
   stop: () => Promise<void>;
 };
+
+/** Has Chrome take this one certificate, and no other it wouldn't. */
+export function chromeFlags(ca: string): string[] {
+  const key = new X509Certificate(ca).publicKey.export({ type: "spki", format: "der" });
+  const known = createHash("sha256").update(key).digest("base64");
+  return [`--ignore-certificate-errors-spki-list=${known}`];
+}
 
 export async function fakeStaging(): Promise<FakeStaging> {
   const dir = await mkdtemp(join(tmpdir(), "wake-staging-"));

@@ -270,6 +270,37 @@ proof is refused as `shape`. It has a `status` where the test's has a
 `result`, and `before` only when a staging still ran the version that broke.
 It says what came back and judges nothing, so never ship on it alone.
 
+**Take a picture.** Where the owner lets it, Wake opens a page of that
+staging and photographs it. The pictures come first, over a route, and then
+the proof that names them by the ids you gave:
+
+```ts
+// http.ts
+registerRoutes<DataModel>(http, components.wake, {
+  app: "acme",
+  picture: async (ctx, { id }, jpeg) => {
+    const file = await ctx.storage.store(jpeg);
+    // Your own mutation: a row { check, file }, and false once the check has two.
+    if (await ctx.runMutation(internal.proofs.keepPicture, { check: id, file })) return file;
+    await ctx.storage.delete(file);
+    return null;
+  },
+});
+// wake.ts: exposeProve(components.wake, keep, { request, picture })
+```
+
+`picture` in `exposeProve` keeps the proof (`pictureProofFields`). Answer
+false there unless every id in it is one you gave for this very check: the
+component can't know them. The route has checked the key, the running check
+and that it is a JPEG of at most a megabyte. Without `picture` in both places
+Wake keeps none.
+
+A picture's proof can fail to come: the check ends, or the network does.
+Keep each picture with the check it was for, and when that check has ended,
+remove those no proof names. Show pictures only to people who may read the
+repository, and serve them as `image/jpeg` and nothing else.
+For that, look through the check's rows in `onEnded`.
+
 **The rest:**
 
 | Call | When |

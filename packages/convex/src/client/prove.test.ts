@@ -2,70 +2,22 @@
 // The spec's `wake:prove` through a host's own function: only the machine
 // running a check says what it saw of it, about that check's two commits,
 // and the host keeps the first one.
-import { convexTest } from "convex-test";
 import { expect, test } from "vitest";
 import { proofCases, requestCases } from "../../../proof-cases.js";
 import { api, components } from "../../example/convex/_generated/api.js";
-import { hashSecret, newPairCode, newPlaceKey } from "../component/keys.js";
-import schema from "../component/schema.js";
+import {
+  BASE,
+  claim,
+  FIX,
+  type Harness,
+  harness,
+  paired,
+  summon,
+} from "../../example/test-host.js";
+import { newPlaceKey } from "../component/keys.js";
 import { exposeProve } from "./prove.js";
 
-const app = import.meta.glob("../../example/convex/**/*.*s");
-const component = import.meta.glob(["../component/**/*.ts", "!../component/**/*.test.ts"]);
-const FIX = "a".repeat(40);
-const BASE = "b".repeat(40);
 const [good] = proofCases(FIX, BASE)[0] ?? [];
-
-function harness() {
-  const t = convexTest(undefined, app);
-  t.registerComponent("wake", schema, component);
-  return t;
-}
-type Harness = ReturnType<typeof harness>;
-
-async function paired(t: Harness): Promise<string> {
-  const code = await hashSecret(newPairCode());
-  const key = newPlaceKey("ex_");
-  await t.run(async (ctx) => {
-    await ctx.runMutation(components.wake.places.storeCode, {
-      agent: "agent-1",
-      agentName: "Codex",
-      owner: "ada",
-      codeHash: code,
-      expiresAt: Date.now() + 600_000,
-    });
-    await ctx.runMutation(components.wake.places.pair, {
-      codeHash: code,
-      keyHash: await hashSecret(key),
-      machine: "Ada's Mac",
-      platform: "darwin",
-    });
-    await ctx.runMutation(components.wake.wire.takesIncidents, { key });
-  });
-  return key;
-}
-
-const summon = async (t: Harness, over: Record<string, unknown> = {}): Promise<string> =>
-  await t.run(
-    async (ctx) =>
-      await ctx.runMutation(components.wake.summonses.summon, {
-        agent: "agent-1",
-        owner: "ada",
-        askedBy: "ada",
-        subject: "check-1",
-        kind: "incident-check",
-        target: { kind: "incident", ref: "INC-1", url: "https://acme.dev/i/1" },
-        repo: "acme/widgets",
-        commit: FIX,
-        base: BASE,
-        prompt: "Read INC-1.",
-        ...over,
-      }),
-  );
-const claim = async (t: Harness, key: string, id: string) =>
-  await t.run(
-    async (ctx) => await ctx.runMutation(components.wake.wire.claimIncident, { key, id }),
-  );
 const kept = async (t: Harness) =>
   await t.run(async (ctx) => await ctx.db.query("proofs").collect());
 

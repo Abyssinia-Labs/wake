@@ -25,6 +25,7 @@ import {
 import { asTaken, proveRef } from "./contract-prove";
 import { connectHttpPlace } from "./http-place";
 import { messageOf } from "./log";
+import { sendPicture } from "./prove/send-picture";
 import type { Place } from "./scheduler";
 
 export type LivePlace = {
@@ -126,6 +127,7 @@ export function connectPlace(
         return null;
       }
     },
+    picture: (id, jpeg) => sendPicture(app, key, id, jpeg),
   };
 
   /** The summonses in one list, those Wake can't read said and left out. */

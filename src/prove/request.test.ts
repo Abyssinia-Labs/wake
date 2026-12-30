@@ -1,10 +1,11 @@
 // What Wake tells of a fix on staging (request.ts): which address it asks,
 // for which version, what counts as an answer and what leaves this machine.
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
-import { commitNow, type LookOptions, look } from "./request";
+import { type LookOptions, look } from "./request";
 import type { StagingSetting } from "./staging";
 import { type FakeStaging, fakeStaging } from "./test-staging";
 import { commitIn } from "./version-at";
+import { commitNow } from "./which-staging";
 
 const base = "a1".repeat(20);
 const commit = "b2".repeat(20);

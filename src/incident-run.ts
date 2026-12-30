@@ -122,12 +122,14 @@ export function checkAsked(
     schema: string;
   },
 ): NonNullable<ClaudeRun["check"]> {
+  const stagings = stagingOf(config, app, summons);
   return {
     commit: summons.commit ?? "",
     base: summons.base ?? "",
     folder: o.folder,
     ...(summons.staging ? { staging: summons.staging } : {}),
-    ...(stagingOf(config, app, summons).length > 0 ? { looks: true } : {}),
+    ...(stagings.length > 0 ? { looks: true } : {}),
+    ...(stagings.some((one) => one.pictures) ? { pictures: true } : {}),
     tools: summons.tools ?? [],
     own: o.servers?.own ?? [],
     others: o.servers?.others ?? [],
@@ -154,7 +156,7 @@ export async function outcomeOfCheck(
   // A yes is the agent's word; what Wake saw itself goes to the app by a call of its own.
   const unproved =
     answer.pass && answer.test ? await proveAnswer(summons, app, answer.test, place, o) : undefined;
-  if (answer.pass && answer.request) await lookAnswer(summons, app, answer.request, o);
+  if (answer.pass) await lookAnswer(summons, app, answer, o);
   return { id, outcome: "done", reason: answerReason(answer, commit, folders, unproved) };
 }
 

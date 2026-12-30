@@ -36,7 +36,18 @@ export type RequestProof = {
   before?: RequestSide;
   after: RequestSide;
 };
-export type AnyProof = Proof | RequestProof;
+/** A picture of one commit, by the id the app gave it when Wake sent it. */
+export type PictureProofSide = { commit: string; picture: string };
+/** A page Wake opened on such a staging and photographed (prove/picture.ts). */
+export type PictureProof = {
+  what: "picture";
+  /** The page's path: `/orders`. */
+  name: string;
+  detail?: string;
+  before?: PictureProofSide;
+  after: PictureProofSide;
+};
+export type AnyProof = Proof | RequestProof | PictureProof;
 
 /** What the app takes of each, in characters. */
 export const PROOF_NAME = 200;
@@ -51,6 +62,15 @@ export const proveRef = makeFunctionReference<
   { key: string; id: string; proof: AnyProof },
   unknown
 >("wake:prove");
+
+/** The app's own id for a picture it took, or why it took none. */
+export function asPicture(v: unknown): { picture: string } | { why: string } {
+  if (isRecord(v) && typeof v.picture === "string" && /^[!-~]{1,128}$/.test(v.picture)) {
+    return { picture: v.picture };
+  }
+  if (isRecord(v) && v.taken === false && isLabel(v.why)) return { why: v.why };
+  throw new ContractError("wake/v1/prove/picture");
+}
 
 /** The app has the proof, or says why it won't take it. */
 export type Taken = { taken: true } | { taken: false; why: string };

@@ -108,3 +108,48 @@ export function requestCases(
     [{ ...good, before: after, after: before }, "commit"],
   ];
 }
+
+/** And for a page of staging, whose pictures the app took before it and named `after` and `before`. */
+export function pictureCases(
+  commit: string,
+  base: string,
+  ids: { before: string; after: string } = { before: "picture-1", after: "picture-2" },
+): readonly (readonly [proof: unknown, why: "commit" | "shape" | null])[] {
+  const before = { commit: base, picture: ids.before };
+  const after = { commit, picture: ids.after };
+  const good = { what: "picture", name: "/orders", detail: "1280 by 800", before, after };
+  const { detail: _detail, before: _before, ...bare } = good;
+  return [
+    [good, null],
+    [bare, null],
+    [{ ...bare, before: null }, "shape"],
+    [{ ...bare, name: "orders" }, "shape"],
+    [{ ...bare, name: "GET /orders" }, "shape"],
+    [{ ...bare, name: "//staging.example/orders" }, "shape"],
+    [{ ...bare, name: "/a\\b" }, "shape"],
+    [{ ...bare, name: `/${"x".repeat(200)}` }, "shape"],
+    [{ ...bare, detail: "x".repeat(121) }, "shape"],
+    [{ ...bare, after: undefined }, "shape"],
+    [{ ...bare, after: { ...after, picture: "" } }, "shape"],
+    [{ ...bare, after: { ...after, picture: "a b" } }, "shape"],
+    [{ ...bare, after: { ...after, picture: "x".repeat(129) } }, "shape"],
+    [{ ...bare, after: { ...after, url: "https://elsewhere.example/a.jpg" } }, "shape"],
+    [{ ...bare, after: { ...after, commit: base } }, "commit"],
+    [{ ...good, before: after, after: before }, "commit"],
+  ];
+}
+
+/** Bytes an app takes for a picture, and those it doesn't. */
+export function pictureBytes(length = 64): Uint8Array<ArrayBuffer> {
+  const all = new Uint8Array(length);
+  all.set([0xff, 0xd8, 0xff]);
+  all.set([0xff, 0xd9], length - 2);
+  return all;
+}
+export const NOT_PICTURES: readonly Uint8Array<ArrayBuffer>[] = [
+  new Uint8Array(),
+  new TextEncoder().encode("<svg onload='alert(1)'></svg>"),
+  // Cut short on its way.
+  pictureBytes().slice(0, 40),
+  pictureBytes(1024 * 1024 + 1),
+];

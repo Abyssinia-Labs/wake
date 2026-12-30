@@ -8,6 +8,7 @@ import { asClaim, asSummonses, isIncidentKind, type Outcome, type RunReport } fr
 import { asTaken } from "./contract-prove";
 import { messageOf } from "./log";
 import type { LivePlace, PlaceEvents } from "./place";
+import { sendPicture } from "./prove/send-picture";
 import type { Place } from "./scheduler";
 import { sseParser } from "./sse";
 
@@ -116,6 +117,7 @@ export function connectHttpPlace(
         return null;
       }
     },
+    picture: (summons, jpeg) => sendPicture(app, key, summons, jpeg, deps.fetch),
   };
 
   const list = (value: unknown): void => {

@@ -9,6 +9,7 @@ import { type Agent, type AgentTool, isRepo, type Transport } from "./contract";
 import { hold } from "./lock";
 import { type Models, readModels } from "./models";
 import { type ProofSetting, readProofs } from "./prove/setting";
+import { readStaging, type StagingSetting } from "./prove/staging";
 import { fenceDir } from "./run-fence";
 
 export type PairedApp = {
@@ -60,6 +61,8 @@ export type Config = {
   incidents: Record<string, string[]>;
   /** Where Wake runs a check's test itself, and with which runner: nowhere until said (`wakectl proofs`). */
   proofs: Record<string, ProofSetting[]>;
+  /** Where Wake may look at a fix on staging itself: nowhere until said (`wakectl staging`). */
+  staging: Record<string, StagingSetting[]>;
   apps: Record<string, PairedApp>;
 };
 
@@ -174,6 +177,7 @@ export function defaults(): Config {
     repos: {},
     incidents: {},
     proofs: {},
+    staging: {},
     apps: {},
   };
 }
@@ -245,6 +249,7 @@ function readConfig(): Config {
     repos: approvedRepos(v.repos),
     incidents: approvedRepos(v.incidents),
     proofs: readProofs(v.proofs, domainKey, isRepo),
+    staging: readStaging(v.staging, domainKey, isRepo),
     // Anything else in the file, bypassPermissions included, is read as the default.
     permissionMode:
       PERMISSION_MODES.find((mode) => mode === v.permissionMode) ?? base.permissionMode,
@@ -273,8 +278,12 @@ function only<T>(
 function consented(config: Config): Config {
   const incidents = only(config.incidents, (domain, repo) => repoApproved(config, domain, repo));
   const kept = { ...config, incidents };
-  const proofs = only(config.proofs, (domain, one) => incidentsAllowed(kept, domain, one.repo));
-  return { ...kept, proofs };
+  const stays = (domain: string, one: { repo: string }) => incidentsAllowed(kept, domain, one.repo);
+  return {
+    ...kept,
+    proofs: only(config.proofs, stays),
+    staging: only(config.staging, stays),
+  };
 }
 
 /** How long a command waits for another that is changing the config: each takes a moment. */

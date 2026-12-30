@@ -3,43 +3,19 @@
 // repository and both commits are the app's own, and nothing the agent said
 // is in it but which test. It is kept on this machine too, and only there
 // when the app has no `wake:prove`.
-import { readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { proofsLine } from "../commands/proofs";
 import { plainGit } from "../commit";
-import { type PairedApp, writeJson } from "../config";
+import type { PairedApp } from "../config";
 import type { Summons } from "../contract";
-import type { Proof, Taken } from "../contract-prove";
+import type { Proof } from "../contract-prove";
 import type { Exec } from "../exec";
 import { EXACT_GIT } from "../launchers";
-import { soon } from "../proc-end";
 import type { RunOptions } from "../run";
 import type { RunPlace } from "../run-place";
-import { oneAtATime } from "../turns";
+import { deliver } from "./deliver";
 import { type NamedTest, titleOf } from "./named-test";
 import { type ProveOptions, proveTest, shows } from "./prove";
-
-const DELIVER_MS = 30_000;
-const AGAIN_MS = 5_000;
-const KEPT = 50;
-
-type Kept = { summons: string; app: string; ref: string; at: number; taken: boolean; proof: Proof };
-
-/** Adds it to this machine's own list, `proofs.json` in Wake's folder. */
-async function keep(file: string, one: Kept): Promise<void> {
-  await oneAtATime(file, async () => {
-    const before: unknown = await readFile(file, "utf8").then(JSON.parse, () => []);
-    await writeJson(file, [...(Array.isArray(before) ? before : []), one].slice(-KEPT));
-  });
-}
-
-async function deliver(send: () => Promise<Taken | null>, over: () => boolean) {
-  const taken = await soon(send(), DELIVER_MS, null);
-  if (taken || over()) return taken;
-  // The same one sent again changes nothing (the spec), so one lost answer costs no proof.
-  await Bun.sleep(AGAIN_MS);
-  return over() ? null : await soon(send(), DELIVER_MS, null);
-}
 
 const against = (proof: Proof): string =>
   proof.after.result === "failed"
@@ -105,19 +81,8 @@ export async function proveAnswer(
     return proved.none;
   }
   const { proof } = proved;
-  const { prove } = o;
-  const taken = prove ? await deliver(() => prove(proof), over) : null;
-  say(
-    `${titleOf(test)}: ${proof.before.result} without the fix, ${proof.after.result} with it, ${taken?.taken ? "sent to the app" : `kept on this machine only (${taken ? taken.why : "the app takes none, or couldn't be reached"})`}`,
-  );
-  await keep(join(o.paths.home, "proofs.json"), {
-    summons: summons.id,
-    app: app.domain,
-    ref: summons.target.ref,
-    at: Date.now(),
-    taken: taken?.taken === true,
-    proof,
-  }).catch(() => undefined);
+  const saw = `${titleOf(test)}: ${proof.before.result} without the fix, ${proof.after.result} with it`;
+  const taken = await deliver(proof, saw, summons, app, o, over);
   if (!shows(proof)) return against(proof);
   if (taken?.taken) return undefined;
   return taken

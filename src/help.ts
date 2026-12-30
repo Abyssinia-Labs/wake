@@ -59,6 +59,14 @@ const GROUPS: readonly { title: string; entries: readonly Entry[] }[] = [
         use: "  --test bun|vitest [--in <folder>]",
         what: "With what, and in which folder of the repository",
       },
+      {
+        use: "staging [allow|remove <owner/name>]",
+        what: "Where Wake looks at a fix on staging itself, as evidence; nowhere until you say",
+      },
+      {
+        use: "  --url https://… --commit-at <path>",
+        what: "Which address, and where on it the commit it runs is; --access for a service token",
+      },
       { use: "roots [add|remove <folder>]", what: "Where Wake looks for your clones" },
       { use: "mode [headless|herdr]", what: "In the background, or a tab in herdr you can watch" },
       { use: "permissions [mode]", what: "What a run may do unasked: acceptEdits, auto, dontAsk" },
@@ -115,6 +123,7 @@ export const COMMANDS = [
   "repos",
   "incidents",
   "proofs",
+  "staging",
   "roots",
   "limits",
   "prune",
@@ -131,7 +140,7 @@ export function help(): string {
   for (const group of GROUPS) {
     lines.push(bold(group.title));
     for (const entry of group.entries) {
-      lines.push(`  ${pad(cyan(entry.use), width)}${dim(entry.what)}`);
+      lines.push(`  ${pad(cyan(entry.use), width - 1)} ${dim(entry.what)}`);
     }
     lines.push("");
   }

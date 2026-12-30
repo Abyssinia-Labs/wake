@@ -9,6 +9,7 @@ import type { Waiting } from "./herdr-waiting";
 import type { RunRecord } from "./history";
 import type { ToolModel } from "./models";
 import type { ProofSetting } from "./prove/setting";
+import type { StagingSetting } from "./prove/staging";
 import type { ListenerState } from "./state";
 import { resumeLine, toolOf } from "./tools";
 
@@ -59,6 +60,8 @@ export type StatusJson = {
   incidents: Record<string, string[]>;
   /** Where Wake runs a check's test itself, and with what (`wakectl proofs`). */
   proofs: Record<string, ProofSetting[]>;
+  /** Where Wake looks at a fix on staging itself (`wakectl staging`); no token is in it. */
+  staging: Record<string, StagingSetting[]>;
   runs: RunJson[];
   settings: {
     run: RunMode;
@@ -135,6 +138,7 @@ export function statusJson(input: {
     repos: config.repos,
     incidents: config.incidents,
     proofs: config.proofs,
+    staging: config.staging,
     runs,
     settings: {
       run: config.run,

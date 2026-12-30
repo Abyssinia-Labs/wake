@@ -257,6 +257,40 @@ then says why.
   test failing, and a test imported from another file as one of the file that
   ran.
 
+**Staging: let Wake look at the fix there.** A check can also name one
+request that shows the failure is gone, and Wake makes it itself, on a
+staging address you list:
+
+```bash
+wakectl staging allow acme/widgets --url https://staging.example.com --commit-at /api/version
+wakectl staging                      # which ones
+wakectl staging remove acme/widgets  # take it back
+```
+
+`--commit-at` is a path there that answers with the commit staging runs,
+whole or its first seven digits or more, as text or JSON. Wake tells you at
+once what it reads there. It asks again before and after each look, and sends
+nothing unless staging runs the fix both times.
+
+- Wake makes one `GET` or `HEAD`, three times, without a body, cookies or a
+  sign-in. The agent picks the path and nothing else. A `GET` that changes
+  something in your app would do so here too.
+- It goes only to the addresses you list, over `https` and to public internet
+  addresses: a staging inside your own network can't be used. A redirect to
+  anywhere else ends it.
+- The app gets the status and the first 1,000 characters of what came back,
+  with anything that looks like a credential taken out. List only a staging
+  whose pages the app's people may read.
+- List a second address that still runs the released version, and the app
+  gets the answer from there too, as before and after. Without one there is
+  the fix's answer alone.
+- Is it behind Cloudflare Access? Add `--access`: Wake asks for a service
+  token's ID and secret without showing them, keeps them where your place
+  keys are, and sends them to that address only. `wakectl staging remove`
+  forgets them.
+- What came back is a fact, not a verdict, and comes on top of the test's
+  proof. Preview addresses that change with each deploy can't be listed.
+
 **Worktrees are tidied.** The listener removes the run worktrees it made
 once they are finished with: a day after their branch is merged (squash
 merges included, through `gh`), or a week after their last run once
@@ -275,8 +309,8 @@ last 200.
 **For a program.** `wakectl status --json` prints what `status` shows as
 JSON: the listener, each pairing's connection, the runs with their resume
 commands and any question they wait on, the approved repositories, those
-where incidents may start runs (`incidents`) and Wake runs tests itself
-(`proofs`), and the settings. `repos`, `model`,
+where incidents may start runs (`incidents`), Wake runs tests itself
+(`proofs`) and looks at staging (`staging`), and the settings. `repos`, `model`,
 `doctor` and `open` (the runs this machine remembers, newest first) take
 `--json` too, in the forms that change nothing. Each run in `status --json`
 and `open --json` carries `url`, the page on the app it was summoned for,
@@ -474,6 +508,8 @@ What Wake refuses on its own:
   attempts.
 - To run a fix's test itself where you haven't allowed it (`wakectl
   proofs`), or where the sandbox doesn't hold.
+- To ask any address for a fix but a staging you listed (`wakectl staging`),
+  or that one while it leads into a private network.
 - Any run, while Wake can't read or keep the day's count of them.
 - A summons for the default branch in any case (`Main`), for a branch
   checked out in a folder Wake didn't make (your own worktree, say), for a

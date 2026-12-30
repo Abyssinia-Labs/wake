@@ -9,6 +9,7 @@
 // unsure one is no answer.
 import { isTestFile, isTestName, type NamedTest, titleOf } from "./prove/named-test";
 import { scrubLine } from "./prove/scrub";
+import { isStagingRequest, METHODS, type StagingRequest } from "./prove/staging";
 
 const text = { type: "string" } as const;
 function object(properties: Record<string, unknown>): Record<string, unknown> {
@@ -28,9 +29,18 @@ export const ANSWER_SCHEMA = object({
   test: {
     anyOf: [object({ file: text, name: text }), { type: "null" }],
   },
+  request: {
+    anyOf: [object({ method: { type: "string", enum: METHODS }, path: text }), { type: "null" }],
+  },
 });
 
-export type Answer = { pass: boolean; why: string; test: NamedTest | null };
+export type Answer = {
+  pass: boolean;
+  why: string;
+  test: NamedTest | null;
+  /** What Wake might ask staging itself (prove/request.ts). */
+  request: StagingRequest | null;
+};
 
 /** `v` as an object with exactly these fields, or null. */
 function exactly(v: unknown, fields: readonly string[]): Record<string, unknown> | null {
@@ -71,6 +81,12 @@ function asTest(v: unknown): NamedTest | null {
   return isTestFile(file) && isTestName(one.name) ? { file, name: one.name.trim() } : null;
 }
 
+/** Something to look at beside the test: one Wake wouldn't send is left out, and the answer stands. */
+function asRequest(v: unknown): StagingRequest | null {
+  const one = exactly(v, ["method", "path"]);
+  return isStagingRequest(one) ? { method: one.method, path: one.path } : null;
+}
+
 /** The answer `said` is, for `commit`; null for anything else. */
 export function readAnswer(said: string | undefined, commit: string): Answer | null {
   let raw: unknown;
@@ -80,13 +96,14 @@ export function readAnswer(said: string | undefined, commit: string): Answer | n
     return null;
   }
   if (namesTwice(said ?? "")) return null;
-  const one = exactly(raw, ["commit", "verdict", "reason", "test"]);
+  const one = exactly(raw, ["commit", "verdict", "reason", "test", "request"]);
   if (!one || one.commit !== commit || !isSaid(one.reason)) return null;
   const why = one.reason.trim();
   const test = one.test === null ? null : asTest(one.test);
+  const request = asRequest(one.request);
   // A no needs its reason alone: it ships nothing.
-  if (one.verdict === "no") return { pass: false, why, test };
-  return one.verdict === "yes" && test ? { pass: true, why, test } : null;
+  if (one.verdict === "no") return { pass: false, why, test, request };
+  return one.verdict === "yes" && test ? { pass: true, why, test, request } : null;
 }
 
 const MAX_REASON = 300;

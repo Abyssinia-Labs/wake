@@ -35,6 +35,7 @@ import {
   pending,
   placeOf,
   prove,
+  type RequestProofHook,
   type RunReport,
   started,
   takesIncidents,
@@ -57,6 +58,8 @@ export type WakeOptions = {
   plan?: PlanHook;
   /** Takes the proof of a check (the spec's `prove`), to keep it; without it, none is taken. */
   onProof?: ProofHook;
+  /** Takes what a check's machine got from staging, to keep it; without it, none is taken. */
+  onRequestProof?: RequestProofHook;
   /** Rate limits on pair, watch and forget, route by route; `false` for none. */
   limits?: LimitsOption;
 };
@@ -89,6 +92,7 @@ export class Wake {
       ...(o.hooks ? { hooks: o.hooks } : {}),
       ...(o.plan ? { plan: o.plan } : {}),
       ...(o.onProof ? { onProof: o.onProof } : {}),
+      ...(o.onRequestProof ? { onRequestProof: o.onRequestProof } : {}),
     };
     this.watchCalls = new WatchCalls(this.context);
   }
@@ -274,7 +278,7 @@ export class Wake {
   waiting(key: string, id: string, waits: boolean): Promise<void> {
     return waiting(this.context, key, id, waits);
   }
-  /** What the machine saw of a check's test, for `onProof`; null when the app has none. */
+  /** What the machine saw of a check's fix, for `onProof` and `onRequestProof`; null when the app has neither. */
   prove(key: string, id: string, proof: unknown): Promise<ProofTaken | null> {
     return prove(this.context, key, id, proof);
   }

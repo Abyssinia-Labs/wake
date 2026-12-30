@@ -3,6 +3,7 @@
 // terminal sits behind `Io`, so a whole setup is tested with a script of
 // answers.
 import { createInterface } from "node:readline/promises";
+import { Writable } from "node:stream";
 import { say } from "./log";
 import { bold, cyan, dim } from "./ui";
 
@@ -80,4 +81,28 @@ export async function chooseMany<T extends string>(
 
 export async function text(io: Io, question: string): Promise<string> {
   return (await io.ask(`${bold(question)} `)).trim();
+}
+
+/**
+ * Lines for each of `questions` that must not be seen: typed unshown in a
+ * terminal, or read from a pipe, one a line. Never an argument, which `ps`
+ * and the shell's history would show.
+ */
+export async function hiddenLines(questions: readonly string[]): Promise<string[]> {
+  if (!process.stdin.isTTY) {
+    const lines = (await Bun.stdin.text()).split(/\r?\n/);
+    return questions.map((_, i) => (lines[i] ?? "").trim());
+  }
+  const nowhere = new Writable({ write: (_chunk, _encoding, done) => done() });
+  const rl = createInterface({ input: process.stdin, output: nowhere, terminal: true });
+  const answers: string[] = [];
+  try {
+    for (const question of questions) {
+      say(`${bold(question)} ${dim("(what you type isn't shown)")}`);
+      answers.push((await rl.question("")).trim());
+    }
+  } finally {
+    rl.close();
+  }
+  return answers;
 }

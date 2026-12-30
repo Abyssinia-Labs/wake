@@ -4,10 +4,11 @@
 // and the host keeps the first one.
 import { convexTest } from "convex-test";
 import { expect, test } from "vitest";
-import { proofCases } from "../../../proof-cases.js";
+import { proofCases, requestCases } from "../../../proof-cases.js";
 import { api, components } from "../../example/convex/_generated/api.js";
 import { hashSecret, newPairCode, newPlaceKey } from "../component/keys.js";
 import schema from "../component/schema.js";
+import { exposeProve } from "./prove.js";
 
 const app = import.meta.glob("../../example/convex/**/*.*s");
 const component = import.meta.glob(["../component/**/*.ts", "!../component/**/*.test.ts"]);
@@ -72,7 +73,7 @@ test("each proof gets the answer the spec has for it", async () => {
   const t = harness();
   const key = await paired(t);
   let n = 0;
-  for (const [proof, why] of proofCases(FIX, BASE)) {
+  for (const [proof, why] of [...proofCases(FIX, BASE), ...requestCases(FIX, BASE)]) {
     const id = await summon(t, { subject: `check-${n++}` });
     await claim(t, key, id);
     const answer = why ? { taken: false, why } : { taken: true };
@@ -108,6 +109,25 @@ test("one a run: the same again is taken, another isn't, and none once it is ove
     reason: `yes ${FIX} evidence=none: fine`,
   });
   expect(await prove(good)).toEqual({ taken: false, why: "over" });
+});
+
+test("one of each kind a run, and none of a kind the host doesn't take", async () => {
+  const t = harness();
+  const key = await paired(t);
+  const id = await summon(t);
+  await claim(t, key, id);
+  const [request] = requestCases(FIX, BASE)[0] ?? [];
+  const other = { ...(request as object), detail: "something else" };
+  const prove = (proof: unknown) => t.mutation(api.wake.prove, { key, id, proof });
+  expect(await prove(good)).toEqual({ taken: true });
+  expect(await prove(request)).toEqual({ taken: true });
+  expect(await prove(request)).toEqual({ taken: true });
+  expect(await prove(other)).toEqual({ taken: false, why: "other_proof" });
+  const testsOnly = exposeProve(components.wake, async () => true) as unknown as {
+    _handler: (ctx: unknown, args: unknown) => Promise<unknown>;
+  };
+  const answer = await t.run((ctx) => testsOnly._handler(ctx, { key, id, proof: request }));
+  expect(answer).toEqual({ taken: false, why: "shape" });
 });
 
 test("another machine's check, another kind and no summons get nothing", async () => {

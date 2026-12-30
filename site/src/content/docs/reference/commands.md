@@ -20,6 +20,7 @@ the output isn't a terminal.
 | `wake repos [allow\|remove <owner/name>] [--app <domain>]` | Which repositories each app may run in on this machine. `--app` when more than one app is paired. |
 | `wake incidents [allow\|remove <owner/name>] [--app <domain>]` | Where an app's incidents may start a run with nobody asking. Nowhere until you allow it. |
 | `wake proofs [allow\|remove <owner/name>] [--test bun\|vitest] [--in <folder>] [--app <domain>]` | Where Wake runs a fix's test itself, without the fix and with it, as evidence for the app. Nowhere until you allow it. |
+| `wake staging [allow\|remove <owner/name>] [--url <https://…>] [--commit-at <path>] [--access] [--app <domain>]` | Which staging Wake asks itself after a fix, with one `GET` or `HEAD` the check names. `--commit-at` answers the commit it runs; `--access` keeps a Cloudflare Access service token for it. Nowhere until you allow it. |
 | `wake install` | Start listening now and at every login (a LaunchAgent). |
 | `wake status` | What is paired, connected and running: each run by its name, with its resume line, and the question it waits on in herdr. |
 

@@ -86,6 +86,12 @@ export function statusLines({ config, state, paused, now }: StatusInput): string
         `  ${pad(bold(domain), wide)}${dim("Wake runs a fix's test in")} ${someOf(repos, "repositories")}`,
       );
     }
+    for (const [domain, list] of Object.entries(config.staging)) {
+      const origins = [...new Set(list.map((one) => one.origin))];
+      lines.push(
+        `  ${pad(bold(domain), wide)}${dim("Wake looks at a fix on")} ${someOf(origins, "stagings")}`,
+      );
+    }
   }
 
   const runs = state?.runs ?? [];

@@ -9,7 +9,7 @@ import { WakeError } from "./errors";
 import { isIncident, outcomeOf } from "./incidents";
 import { hashSecret, KEY_SHAPE } from "./keys";
 import type { Limits } from "./limits";
-import { type Proof, type ProofTaken, proofFor } from "./proof";
+import { type Proof, type ProofTaken, proofFor, type RequestProof } from "./proof";
 import { cleanReason, type Inclusion, isRunReport } from "./shape";
 import type { PlaceRow, SummonsRow, Tool, WakeStore } from "./store";
 import { end } from "./upkeep";
@@ -53,6 +53,11 @@ export type ProofKept = "kept" | "over" | "other_proof";
  * throws takes nothing, and Wake tries again.
  */
 export type ProofHook = (check: SummonsRow, proof: Proof) => ProofKept | Promise<ProofKept>;
+/** The same for what a check's machine got from staging: a run has one of each kind. */
+export type RequestProofHook = (
+  check: SummonsRow,
+  proof: RequestProof,
+) => ProofKept | Promise<ProofKept>;
 
 export type WakeContext = {
   app: string;
@@ -64,6 +69,7 @@ export type WakeContext = {
   hooks?: WakeHooks;
   plan?: PlanHook;
   onProof?: ProofHook;
+  onRequestProof?: RequestProofHook;
 };
 
 export async function tell(
@@ -258,18 +264,23 @@ export async function waiting(
   if (moved) c.changes.publish(place.agent);
 }
 
-/** What this place's machine saw of the test of a check it is running now; null where the host takes none. */
+/** What this place's machine saw of the fix a check it is running now is about; null where the host takes none. */
 export async function prove(
   c: WakeContext,
   key: string,
   id: string,
   sent: unknown,
 ): Promise<ProofTaken | null> {
-  if (!c.onProof) return null;
+  if (!c.onProof && !c.onRequestProof) return null;
   const place = await placeOf(c, key);
   const row = await c.store.summonsById(id);
   const read = proofFor(row, place.id, sent);
   if (!row || "why" in read) return { taken: false, why: "why" in read ? read.why : "not_yours" };
-  const kept = await c.onProof(row, read.proof);
+  const { proof } = read;
+  const keeping =
+    proof.what === "request" ? c.onRequestProof?.(row, proof) : c.onProof?.(row, proof);
+  // A kind this host doesn't take is one it doesn't know.
+  if (keeping === undefined) return { taken: false, why: "shape" };
+  const kept = await keeping;
   return kept === "kept" ? { taken: true } : { taken: false, why: kept };
 }

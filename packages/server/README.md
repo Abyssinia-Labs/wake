@@ -257,7 +257,13 @@ the fix that it changed or removed: show it beside the proof, since a fix can
 make a test ask for less. A proof can't rule out a test written to deceive:
 it is for a person who also has the diff and the check. All of it comes from
 the code under test: show it as text.
-Without `onProof` the route isn't served.
+
+Wake can also make one `GET` or `HEAD` on a staging its owner listed. Take
+that with `onRequestProof`, which works as `onProof` does, and keep it in a
+table of its own; without it such a proof is refused as `shape`. It has a
+`status` where the test's has a `result`, and `before` only when a staging
+still ran the version that broke. It says what came back and judges nothing,
+so never ship on it alone. With neither of the two the route isn't served.
 
 **Keep your own record in step: `hooks.ended`.** A summons ends in many
 ways, some of them on its own: a run's finish, your `settle`, the owner's

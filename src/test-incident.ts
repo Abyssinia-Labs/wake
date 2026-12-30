@@ -119,7 +119,13 @@ export function answered(verdict: string, sha = fixed): ClaudeResult {
   const test = { file: "live.test.ts", name: "saves twice" };
   return {
     ok: true,
-    said: JSON.stringify({ commit: sha, verdict, reason: "Saving works again.", test }),
+    said: JSON.stringify({
+      commit: sha,
+      verdict,
+      reason: "Saving works again.",
+      test,
+      request: null,
+    }),
   };
 }
 

@@ -284,20 +284,31 @@ without it.
 
 `{ key, id, proof }` → `{ "taken": true }` or
 `{ "taken": false, "why": "…" }`. What Wake itself saw of the test a check
-named ([What Wake proves](#incidents)). Only Wake makes this call: no agent
-holds the place key.
+named, or of a request it named on staging ([What Wake
+proves](#incidents)). Only Wake makes this call: no agent holds the place
+key.
 
 | Field | Rule |
 | --- | --- |
-| `proof.what` | `test`. Another kind of proof has another name, and is refused as `shape` by an app that doesn't know it. |
+| `proof.what` | `test`, with the fields below, or `request`, with its own. An app may take the one and not the other, and refuses a kind it doesn't take as `shape`. |
 | `proof.name` | The test's file and the one test in it, by its whole name (`src/save.test.ts > saving > saves twice`): one line, 1 to 200 characters. |
 | `proof.detail` | Optional: what ran and how often, one line, at most 120 characters. |
 | `proof.earlier` | `{ files, more }`: what the fix did to the tests that were there before it. `files` is at most 20 `{ path, how }`, `path` one line of 1 to 200 characters and `how` either `changed` or `removed`; `more`, a whole number from 0, is how many didn't fit. `{ "files": [], "more": 0 }` is none. |
 | `proof.before`, `proof.after` | `{ commit, result, output? }`: on the version that broke and on the fix. `commit` is a whole id, and `result` is `passed` or `failed`. `output`, at most 2,000 characters, is how what the test printed begins and ends, with lines and tabs and no other control or format character. |
 
+And of a `request`:
+
+| Field | Rule |
+| --- | --- |
+| `proof.name` | The method, `GET` or `HEAD`, and the path: `GET /api/orders?limit=1`. One line, at most 200 characters, and no address. |
+| `proof.detail` | Optional: how often it was asked and on which versions, as above. |
+| `proof.before` | Optional: the same as `after` on the version that broke. Absent when no staging runs that version any more. |
+| `proof.after` | `{ commit, status, output? }`: on the fix. `status` is a whole number from 100 to 599, as staging answered in the end. `output` is how what came back begins, where it is text, with the limits above. |
+
 The app takes it only while the place that sends it holds the claim on that
-`incident-check`, only with `before.commit` its `base` and `after.commit` its
-`commit`, and only one for each run. The same one again is `taken` and
+`incident-check`, only with `before.commit`, where there is one, its `base`
+and `after.commit` its `commit`, and only one of each kind for each run. The
+same one again is `taken` and
 changes nothing, so Wake can repeat a call whose answer got lost. Otherwise
 `why` is one of:
 
@@ -307,9 +318,9 @@ changes nothing, so Wake can repeat a call whose answer got lost. Otherwise
 | `over` | Its run has ended. |
 | `shape` | The proof breaks a rule above. |
 | `commit` | It is about other commits than the check. |
-| `other_proof` | This run has another proof already. |
+| `other_proof` | This run has another proof of that kind already. |
 
-`name`, `detail`, `earlier` and `output` come from the code under test: the app MUST
+`name`, `detail`, `earlier` and `output` come from the code under test and from staging: the app MUST
 show them as text and never follow them. Wake takes this machine's folders
 and what looks like a credential out of all of them first. An app SHOULD show
 them only to people who may read the repository.
@@ -712,7 +723,8 @@ update Wake. The packages throw `NO_INCIDENT_PLACE`.
   change committed. Otherwise it refuses: name another.
 - `tools` names all that a check needs: the ones that read the incident, and
   with `staging` the ones that replay it there. The check has no network, so
-  nothing else reaches staging.
+  the agent reaches staging in no other way. Wake may, by itself, where its
+  owner listed that address ([What Wake sees on staging](#incidents)).
 - `target` names the incident, the same `target.kind` and `target.ref` for
   each of its summonses: Wake counts fixes by them.
 - `askedBy` is the agent's owner. The app MUST have their standing consent
@@ -858,6 +870,42 @@ there before the fix it changed or removed. Wake knows them by their names
 and folders, so a helper with an ordinary name isn't among them. An app
 SHOULD show the list beside the proof. Whether the rest of the tests pass is
 the project's own CI's to say.
+
+**What Wake sees on staging.** Where the machine's owner listed a staging
+address for the repository (`wakectl staging`, off until they do), the
+checker may name one request beside its test, `GET` or `HEAD` and a path.
+Wake makes it, not the agent, and tells the app by `wake:prove` with
+`what: "request"`:
+
+- The address is one the owner listed, by its exact name over `https`.
+  Neither the app nor the agent can add one. A summons that names `staging`
+  only picks from those: one that isn't listed gets no such proof. Every
+  connection goes only to an address the public internet routes, looked up
+  and checked each time, and each redirect is checked before it is followed:
+  one that leaves the address ends it.
+- The request has no body, no cookie and no sign-in. The agent chooses the
+  method and the path and nothing else. Where the address stands behind a
+  service token, Wake adds the owner's own, for that address alone; neither
+  the agent nor the app ever sees it.
+- It counts only while that address says that it runs the fix. The owner says
+  where it answers its commit, as text that has the commit's id or at least
+  the first seven digits of it. Wake asks before the requests and after them.
+- It is made three times, and has to end with the same status each time. All
+  of it has five minutes of the check's time, and a staging that doesn't
+  answer never costs the check its answer.
+- `before` is there only when another listed address still runs `base`.
+  Wake deploys nothing, so on most projects there is `after` alone.
+
+Such a proof states what came back and judges nothing: a `200` can be the
+failure and a `404` the fix. It is an addition to the test's proof, and an
+app MUST NOT ship on it alone. Why there is none is in the machine's own log;
+the finish doesn't say it.
+
+A `GET` that changes something is the app's own fault, and Wake can't tell
+that it does; it is made up to six times. Any other method stays out: the
+request that failed for a person is somebody's own data, sent again it would
+be done again, and on staging it could reach payments or people. An app that
+wants such a failure replayed gives the check a tool of its own for that.
 
 An app MUST count a proof only together with a yes: the same run has to
 finish `done` with `yes <commit>` for the commit the proof is about.

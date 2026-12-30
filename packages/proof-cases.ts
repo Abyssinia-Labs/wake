@@ -59,3 +59,47 @@ export function proofCases(
     ["yes", "shape"],
   ];
 }
+
+/** The same for a request on staging, which an app takes on top of a test's, or answers `shape`. */
+export function requestCases(
+  commit: string,
+  base: string,
+): readonly (readonly [proof: unknown, why: "commit" | "shape" | null])[] {
+  const before = { commit: base, status: 500, output: "broken\n\tat save" };
+  const after = { commit, status: 200 };
+  const good = {
+    what: "request",
+    name: "GET /api/orders?limit=1",
+    detail: "asked 3 times on each version",
+    before,
+    after,
+  };
+  const { detail: _detail, before: _before, ...bare } = good;
+  return [
+    [good, null],
+    // No staging has the version that broke any more.
+    [bare, null],
+    [{ ...bare, name: "HEAD /" }, null],
+    // It states what came back, whatever that is.
+    [{ ...good, after: { ...after, status: 503 } }, null],
+    [{ ...bare, before: null }, "shape"],
+    [{ ...bare, name: "POST /api/orders" }, "shape"],
+    [{ ...bare, name: "GET https://staging.example/" }, "shape"],
+    [{ ...bare, name: `GET /${"x".repeat(196)}` }, "shape"],
+    [{ ...bare, name: "GET /a\nb" }, "shape"],
+    [{ ...bare, detail: "x".repeat(121) }, "shape"],
+    [{ ...bare, after: undefined }, "shape"],
+    [{ ...bare, after: { ...after, status: "200" } }, "shape"],
+    [{ ...bare, after: { ...after, status: 200.5 } }, "shape"],
+    [{ ...bare, after: { ...after, status: 99 } }, "shape"],
+    [{ ...bare, after: { ...after, status: 600 } }, "shape"],
+    [{ ...bare, after: { ...after, result: "passed" } }, "shape"],
+    [{ ...bare, after: { ...after, output: "x".repeat(2_001) } }, "shape"],
+    [{ ...bare, after: { ...after, output: "a\u001b[31m" } }, "shape"],
+    // Neither the address nor anything a test's proof has.
+    [{ ...bare, origin: "https://staging.example" }, "shape"],
+    [{ ...bare, earlier: { files: [], more: 0 } }, "shape"],
+    [{ ...bare, after: { ...after, commit: base } }, "commit"],
+    [{ ...good, before: after, after: before }, "commit"],
+  ];
+}

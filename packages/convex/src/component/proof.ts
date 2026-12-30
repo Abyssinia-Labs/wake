@@ -1,4 +1,4 @@
-// What a check's machine saw of its test (the spec's "What Wake proves"):
+// What a check's machine saw of the fix itself (the spec's "What Wake proves"):
 // what `wake:prove` may carry, and which proof goes with which check. The
 // same rules as `@abyssinia-labs/wake-server`'s.
 import { type IncidentInfo, isIncident } from "./incidents.js";
@@ -22,6 +22,24 @@ export type Proof = {
   before: ProofSide;
   after: ProofSide;
 };
+
+/** What staging answered on one commit, as it came. */
+export type RequestSide = { commit: string; status: number; output?: string };
+/**
+ * A GET or HEAD that Wake made on a staging the machine's owner listed. It
+ * says what came back and judges nothing: never ship on it alone.
+ */
+export type RequestProof = {
+  what: "request";
+  /** The method and the path: `GET /api/orders`. */
+  name: string;
+  /** How often, and on which versions. */
+  detail?: string;
+  /** Only where a staging still ran the version that broke. */
+  before?: RequestSide;
+  after: RequestSide;
+};
+export type AnyProof = Proof | RequestProof;
 
 /** Why a proof isn't taken: every one of them a value, never an error. */
 export type ProofRefusal = "not_yours" | "over" | "commit" | "shape" | "other_proof";
@@ -74,8 +92,41 @@ function earlierOf(v: unknown): Earlier | null {
   return { files, more };
 }
 
+function requestSideOf(v: unknown): RequestSide | null {
+  const one = fieldsOf(v, ["commit", "status", "output"]);
+  if (!one || typeof one.commit !== "string" || !COMMIT.test(one.commit)) return null;
+  const { commit, status, output } = one;
+  if (typeof status !== "number" || !Number.isInteger(status)) return null;
+  if (status < 100 || status > 599) return null;
+  if (output !== undefined && !isOutput(output)) return null;
+  return { commit, status, ...(output === undefined ? {} : { output }) };
+}
+
+function readRequest(v: unknown): RequestProof | null {
+  const one = fieldsOf(v, ["what", "name", "detail", "before", "after"]);
+  if (!one || !isLine(one.name, MAX_NAME) || !/^(?:GET|HEAD) \//.test(one.name)) return null;
+  if (one.detail !== undefined && !isLine(one.detail, MAX_DETAIL)) return null;
+  const after = requestSideOf(one.after);
+  const before = one.before === undefined ? undefined : requestSideOf(one.before);
+  if (!after || before === null) return null;
+  const { name, detail } = one;
+  return {
+    what: "request",
+    name,
+    ...(detail === undefined ? {} : { detail }),
+    ...(before ? { before } : {}),
+    after,
+  };
+}
+
 /** A proof as it was sent, once all of it is as the spec has it; null for anything else. */
-export function readProof(v: unknown): Proof | null {
+export function readProof(v: unknown): AnyProof | null {
+  return (v as { what?: unknown } | null | undefined)?.what === "request"
+    ? readRequest(v)
+    : readTest(v);
+}
+
+function readTest(v: unknown): Proof | null {
   const one = fieldsOf(v, ["what", "name", "detail", "earlier", "before", "after"]);
   if (one?.what !== "test" || !isLine(one.name, MAX_NAME)) return null;
   if (one.detail !== undefined && !isLine(one.detail, MAX_DETAIL)) return null;
@@ -99,7 +150,7 @@ export function proofFor(
   row: Row | null,
   place: string,
   sent: unknown,
-): { proof: Proof } | { why: Exclude<ProofRefusal, "other_proof"> } {
+): { proof: AnyProof } | { why: Exclude<ProofRefusal, "other_proof"> } {
   if (!row || row.place !== place || !isIncident(row.kind) || row.incident?.base === undefined) {
     return { why: "not_yours" };
   }
@@ -107,7 +158,7 @@ export function proofFor(
   const proof = readProof(sent);
   if (!proof) return { why: "shape" };
   const { base, commit } = row.incident;
-  return proof.before.commit === base && proof.after.commit === commit
+  return (proof.before?.commit ?? base) === base && proof.after.commit === commit
     ? { proof }
     : { why: "commit" };
 }
@@ -115,19 +166,23 @@ export function proofFor(
 const sameSide = (a: ProofSide, b: ProofSide): boolean =>
   a.commit === b.commit && a.result === b.result && a.output === b.output;
 
+const sameRequestSide = (a: RequestSide | undefined, b: RequestSide | undefined): boolean =>
+  a?.commit === b?.commit && a?.status === b?.status && a?.output === b?.output;
+
 const sameEarlier = (a: Earlier, b: Earlier): boolean =>
   a.more === b.more &&
   a.files.length === b.files.length &&
   a.files.every((one, i) => one.path === b.files[i]?.path && one.how === b.files[i]?.how);
 
 /** Whether two are the same, as when Wake sends one again after an answer that got lost. */
-export function sameProof(a: Proof, b: Proof): boolean {
+export function sameProof(a: AnyProof, b: AnyProof): boolean {
+  if (a.name !== b.name || a.detail !== b.detail) return false;
+  if (a.what === "request") {
+    if (b.what !== "request") return false;
+    return sameRequestSide(a.before, b.before) && sameRequestSide(a.after, b.after);
+  }
+  if (b.what === "request") return false;
   return (
-    a.what === b.what &&
-    a.name === b.name &&
-    a.detail === b.detail &&
-    sameEarlier(a.earlier, b.earlier) &&
-    sameSide(a.before, b.before) &&
-    sameSide(a.after, b.after)
+    sameEarlier(a.earlier, b.earlier) && sameSide(a.before, b.before) && sameSide(a.after, b.after)
   );
 }

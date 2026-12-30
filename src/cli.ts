@@ -23,6 +23,7 @@ import { roots } from "./commands/roots";
 import { fetch, gh, push } from "./commands/run-tools";
 import { install, logs, pause, resume, uninstall } from "./commands/service";
 import { allow, mode, permissions, trust } from "./commands/settings";
+import { staging } from "./commands/staging";
 import { status } from "./commands/status";
 import { stop } from "./commands/stop";
 import { update } from "./commands/update";
@@ -52,6 +53,9 @@ async function main(argv: string[]): Promise<void> {
       effort: { type: "string" },
       test: { type: "string" },
       in: { type: "string" },
+      url: { type: "string" },
+      "commit-at": { type: "string" },
+      access: { type: "boolean", default: false },
       days: { type: "string", default: "7" },
       json: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
@@ -132,6 +136,8 @@ async function main(argv: string[]): Promise<void> {
       return incidents(rest[0], rest[1], values.app);
     case "proofs":
       return proofs(rest[0], rest[1], values);
+    case "staging":
+      return staging(rest[0], rest[1], { ...values, commitAt: values["commit-at"] });
     case "roots":
       return roots(rest[0], rest[1]);
     case "limits":

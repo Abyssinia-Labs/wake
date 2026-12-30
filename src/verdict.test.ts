@@ -12,16 +12,35 @@ const yes = {
   verdict: "yes",
   reason: "Saving works.",
   test: { file, name: "saves twice" },
+  request: null,
 };
 const read = (answer: unknown): Answer | null =>
   readAnswer(typeof answer === "string" ? answer : JSON.stringify(answer), SHA);
 
 describe("a yes", () => {
+  test("may name a request to look at, and stands without one Wake wouldn't send", () => {
+    const request = { method: "GET", path: "/api/orders?limit=1" };
+    expect(read({ ...yes, request })?.request).toEqual(request as never);
+    for (const bad of [
+      { ...request, method: "POST" },
+      { ...request, path: "https://elsewhere.example/" },
+      { ...request, path: "//elsewhere.example/" },
+      { ...request, body: "x" },
+      "GET /",
+    ]) {
+      expect(read({ ...yes, request: bad })).toMatchObject({ pass: true, request: null });
+    }
+    // The field itself is part of the shape.
+    const { request: _request, ...without } = yes;
+    expect(read(without)).toBeNull();
+  });
+
   test("names its commit, its reason, and its test, a file and a name", () => {
     expect(read(yes)).toEqual({
       pass: true,
       why: "Saving works.",
       test: { file, name: "saves twice" },
+      request: null,
     });
     expect(read({ ...yes, test: { file: `./${file}`, name: " saves twice" } })?.test).toEqual({
       file,
@@ -85,7 +104,7 @@ describe("a yes", () => {
 });
 
 test("a no needs its commit and its reason, and no test", () => {
-  const no = { ...yes, verdict: "no", reason: "There is no test.", test: null };
+  const no = { ...yes, verdict: "no", reason: "There is no test.", test: null, request: null };
   expect(read(no)).toMatchObject({ pass: false });
   expect(read({ ...no, reason: "" })).toBeNull();
   expect(read({ ...no, commit: "f".repeat(40) })).toBeNull();
@@ -111,14 +130,19 @@ test("the app hears that it rests on no evidence, on one short line without this
   const long = { ...answer, pass: false, why: "x".repeat(400) };
   expect(answerReason(long, SHA, [])).toHaveLength(300);
   // An app refuses an answer with anything invisible in it.
-  const hidden: Answer = { pass: false, why: "it\u200b breaks\u2028login", test: null };
+  const hidden: Answer = {
+    pass: false,
+    why: "it\u200b breaks\u2028login",
+    test: null,
+    request: null,
+  };
   expect(answerReason(hidden, SHA, [])).toBe(`no ${SHA} evidence=none: it breaks login`);
   expect(answerReason(long, SHA, [])).toStartWith(`no ${SHA} evidence=none: x`);
   // Put together here, so that no scanner takes the test for a leak.
   const key = `gh${"p_"}${"a1B2".repeat(9)}`;
   for (const why of [`it sent ${key}`, `${"x ".repeat(105)}${key}`]) {
     for (const said of [
-      answerReason({ pass: false, why, test: null }, SHA, []),
+      answerReason({ pass: false, why, test: null, request: null }, SHA, []),
       answerReason(answer, SHA, [], why),
     ]) {
       expect(said).not.toContain("a1B2");
@@ -135,7 +159,7 @@ test("the shape Codex is held to has every field required and no other allowed",
     for (const inner of Object.values(one)) walk(inner);
   };
   walk(ANSWER_SCHEMA);
-  expect(objects).toHaveLength(2);
+  expect(objects).toHaveLength(3);
   for (const one of objects) {
     expect(one.additionalProperties).toBe(false);
     expect(one.required).toEqual(Object.keys(one.properties as object));

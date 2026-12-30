@@ -7,6 +7,7 @@ import { type Config, changeConfig, domainKey, loadConfig, paths } from "../conf
 import { isRepo } from "../contract";
 import { exec } from "../exec";
 import { say } from "../log";
+import { forgetUnlisted } from "../prove/access";
 import { bold, cyan, dim, mark } from "../ui";
 
 /** The domain a command means: the one given, or the only one paired. */
@@ -80,12 +81,13 @@ export async function repos(
   if (!isRepo(repo)) throw new Error(`${repo} isn't owner/name, as on GitHub.`);
   const domain = domainOf(config, app);
   const name = repo.toLowerCase();
-  changeConfig((now) => {
+  const after = changeConfig((now) => {
     const without = withoutRepo(now.repos, domain, name);
     // Taken back with it: approving the repository again doesn't bring incidents along (config.ts).
     if (action === "remove") return { ...now, repos: without };
     return { ...now, repos: { ...without, [domain]: [...(without[domain] ?? []), name] } };
   });
+  await forgetUnlisted(config, after);
   say(
     action === "allow"
       ? `${mark.ok()} ${bold(domain)} may run in ${bold(name)} on this machine`

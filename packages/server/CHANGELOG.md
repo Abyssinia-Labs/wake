@@ -24,6 +24,10 @@ that serves wake/v1 over HTTP. What changed in `wakectl` is in
   one statement with the check of the claim: `claimHeld`, from `/drizzle` and `/sqlite`, is that
   condition. Count it only with that
   check's yes. Without `onProof` nothing changes.
+- **`onRequestProof` takes what a fix answers on staging.** With it, a Wake whose owner listed your
+  staging sends one `GET` or `HEAD` the checker named, with the status and the beginning of the
+  answer. Keep it as you keep `onProof`'s, in a table of its own. It judges nothing: show it beside
+  the test's proof, and never ship on it alone. Without it nothing changes.
 
 ### Changed
 

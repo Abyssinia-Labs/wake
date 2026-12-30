@@ -15,6 +15,7 @@ import { exec } from "../exec";
 import { discover, forgetPlace, isUnpaired, pairPlace } from "../http";
 import { say } from "../log";
 import { mcpOwner } from "../mcp-owner";
+import { forgetUnlisted } from "../prove/access";
 import { keychain } from "../secrets";
 import { programOf, TOOL_NAMES, toolInstalled, toolOf } from "../tools";
 import { bold, cyan, dim, mark, spin } from "../ui";
@@ -176,13 +177,14 @@ export async function forget(domain: string): Promise<void> {
       });
       await keychain.delete(key);
     }
-    changeConfig((now) => {
+    const after = changeConfig((now) => {
       const { [key]: _gone, ...apps } = now.apps;
       if (Object.values(apps).some((one) => one.domain === app.domain)) return { ...now, apps };
       // The app is gone from here, and the consent to start runs by itself with it.
       const { [app.domain]: _consent, ...incidents } = now.incidents;
       return { ...now, apps, incidents };
     });
+    await forgetUnlisted(config, after);
     say(`${mark.ok()} Forgot ${bold(app.agent.name)} on ${bold(app.domain)}`);
   }
 }

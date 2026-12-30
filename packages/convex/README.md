@@ -263,6 +263,13 @@ make a test ask for less. A proof can't rule out a test written to deceive:
 it is for a person who also has the diff and the check. All of it comes from
 the code under test: show it as text.
 
+Wake can also make one `GET` or `HEAD` on a staging its owner listed. Take
+that with a third argument, `{ request }`, a function like the first that
+keeps it in a table of its own (`requestProofFields`); without it such a
+proof is refused as `shape`. It has a `status` where the test's has a
+`result`, and `before` only when a staging still ran the version that broke.
+It says what came back and judges nothing, so never ship on it alone.
+
 **The rest:**
 
 | Call | When |

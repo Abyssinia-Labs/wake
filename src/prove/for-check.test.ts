@@ -4,7 +4,7 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { join } from "node:path";
 import { defaults } from "../config";
-import type { Proof, Taken } from "../contract-prove";
+import type { AnyProof, Proof, Taken } from "../contract-prove";
 import { exec } from "../exec";
 import type { RunOptions } from "../run";
 import {
@@ -44,7 +44,7 @@ const shown = proof("failed", "passed");
 
 type Case = {
   work?: ProveWork;
-  sent?: Proof[];
+  sent?: AnyProof[];
   answers?: (Taken | null)[];
   over?: Partial<RunOptions>;
 };
@@ -162,9 +162,9 @@ test("a stop while it was made sends nothing", async () => {
 });
 
 test("a check's yes says why Wake has no proof of it, and a no needs none", async () => {
-  const sent: Proof[] = [];
+  const sent: AnyProof[] = [];
   const options = {
-    prove: async (one: Proof) => {
+    prove: async (one: AnyProof) => {
       sent.push(one);
       return { taken: true } as const;
     },

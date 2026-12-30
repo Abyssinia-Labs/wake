@@ -26,6 +26,9 @@ describe("saving", () => {
 });
 `;
 
+/** As bare as a proof's (sandbox.ts): on GitHub's runners Bun would print its annotations too. */
+const ENV = { PATH: process.env.PATH ?? "", CI: "1", NO_COLOR: "1" };
+
 test("Bun's: a failed assertion is told from any other end", async () => {
   const dir = await mkdtemp(join(tmpdir(), "wake-report-"));
   try {
@@ -33,7 +36,7 @@ test("Bun's: a failed assertion is told from any other end", async () => {
     const xml = join(dir, "r.xml");
     const proc = Bun.spawn(
       [process.execPath, "test", "./a.test.ts", "--reporter=junit", `--reporter-outfile=${xml}`],
-      { cwd: dir, stdout: "ignore", stderr: "pipe", env: { ...process.env, NO_COLOR: "1" } },
+      { cwd: dir, stdout: "ignore", stderr: "pipe", env: ENV },
     );
     const said = await new Response(proc.stderr).text();
     const ends = testEnds("bun", await Bun.file(xml).text(), said) ?? [];

@@ -2,6 +2,7 @@
 // (bun:sqlite through Drizzle's async proxy, as D1 is async), with a clock
 // the test moves. Every scenario runs on both (WAK-9).
 import { Database, type SQLQueryBindings } from "bun:sqlite";
+import { onTestFinished } from "bun:test";
 import { PGlite } from "@electric-sql/pglite";
 import type { SQL } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
@@ -26,6 +27,8 @@ type TestDatabase = {
 export async function databaseOf(kind: StoreKind): Promise<TestDatabase> {
   if (kind === "postgres") {
     const client = new PGlite();
+    // Each holds a Postgres in memory: left open, the suite's took 6 GB, and CI ran out.
+    onTestFinished(() => client.close());
     await client.exec(WAKE_TABLES_SQL);
     const db = drizzle(client);
     return {

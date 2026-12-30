@@ -7,9 +7,10 @@ import { messageOf } from "../log";
 import { soon } from "../proc-end";
 import { type AccessToken, type Account, accountOf } from "./access";
 import { type Chrome, ChromeError, findChrome, startChrome } from "./chrome";
-import { HIGH, type PageOptions, photograph, trySignIn, WIDE } from "./page";
+import { photograph, trySignIn } from "./page";
 import { type StagingSetting, targetOf } from "./staging";
 import { type Dial, openWay } from "./staging-proxy";
+import { HIGH, type PageOptions, WIDE } from "./tab";
 import { type At, found, inTime, stillRuns, unlisted, type WhereOptions } from "./which-staging";
 
 export type PictureSide = { commit: string; jpeg: Uint8Array };

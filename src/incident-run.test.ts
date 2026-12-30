@@ -216,7 +216,8 @@ describe("a fix", () => {
     });
 
     test("and moved since this machine's attempt is refused, here or on origin", async () => {
-      await once("inc-6c", (cwd) => commit(cwd, "fix.txt"));
+      // Its own text: made in the same second, it would be the very commit `fixed` is.
+      await once("inc-6c", (cwd) => commit(cwd, "fix.txt", "another fix"));
       const tip = await git(exec, ["rev-parse", "inc-6c"], clone);
       await commit(join(clone, ".claude", "worktrees", "inc-6c"), "more.txt");
       await refused("inc-6c", "isn't as this machine left it");

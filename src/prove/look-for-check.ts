@@ -79,12 +79,31 @@ async function sent(
   return { proof, there };
 }
 
+/** Whatever goes wrong in here, the check's answer goes out as it is: this only adds to it. */
 export async function lookAnswer(
   summons: Summons,
   app: PairedApp,
   named: Named,
   o: RunOptions,
   work: LookWork = REAL,
+): Promise<void> {
+  try {
+    await lookNow(summons, app, named, o, work);
+  } catch (error) {
+    try {
+      o.onEvent?.(`looking at staging stopped: ${messageOf(error)}`);
+    } catch {
+      // A log that can't be written is no reason either.
+    }
+  }
+}
+
+async function lookNow(
+  summons: Summons,
+  app: PairedApp,
+  named: Named,
+  o: RunOptions,
+  work: LookWork,
 ): Promise<void> {
   const { base = "", commit = "", staging } = summons;
   const { request, picture } = named;
@@ -97,14 +116,24 @@ export async function lookAnswer(
   const late: Ready = { none: "there was no time left for it" };
   if (left() <= 0) return say(`nothing from staging: ${late.none}`);
   const time = AbortSignal.timeout(left());
-  // The only word on whether any of it goes on: what is running hears it, and nothing begins after it.
+  // What is running hears it, and nothing begins after it.
   const signal = o.signal ? AbortSignal.any([time, o.signal]) : time;
   const now = async (): Promise<StagingSetting[]> =>
     stagingOf((await o.readConfig?.()) ?? o.config, app, summons);
   // Word for word: an address listed another way since is another consent.
   const listed = async (one: StagingSetting): Promise<boolean> =>
     (await now()).some((other) => Bun.deepEquals(other, one));
-  const over = (): boolean => signal.aborted;
+  // The clock too: whatever holds this machine up holds a timer up as well.
+  const over = (): boolean => signal.aborted || left() <= 0;
+  const read = async (settings: StagingSetting[]): Promise<boolean[]> => {
+    try {
+      return await soon(Promise.all(settings.map(listed)), left(), [false], signal);
+    } catch (error) {
+      // No word of the owner's is no yes.
+      say(`the settings on this machine can't be read: ${messageOf(error)}`);
+      return [false];
+    }
+  };
 
   /** One kind of proof, from the owner's setting to the app. */
   const one = async (
@@ -115,9 +144,7 @@ export async function lookAnswer(
     let settings: StagingSetting[] = [];
     // Which of them it was about isn't in a proof, so all of them have to be there still.
     const still = async (): Promise<boolean> =>
-      !over() &&
-      (await soon(Promise.all(settings.map(listed)), left(), [false], signal)).every(Boolean) &&
-      !over();
+      !over() && (await read(settings)).every(Boolean) && !over();
     const looking = async (): Promise<Ready | null> => {
       settings = (await now()).filter(may);
       if (settings.length === 0) return null;
@@ -144,7 +171,7 @@ export async function lookAnswer(
       say(`${what}: ${none}${there ? `; ${there}, without a proof` : ""}`);
     if ("none" in ready) return no(ready.none);
     if (!(await still())) return no(TAKEN_BACK);
-    await deliver(ready.proof, ready.saw, summons, app, o, { over, may: still, there });
+    await deliver(ready.proof, ready.saw, summons, app, o, { left, signal, may: still, there });
   };
 
   if (request) {

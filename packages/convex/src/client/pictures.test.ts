@@ -6,6 +6,7 @@ import { httpRouter, type RoutableMethod } from "convex/server";
 import { expect, test, vi } from "vitest";
 import { NOT_PICTURES, pictureBytes, pictureCases } from "../../../proof-cases.js";
 import { api, components, internal } from "../../example/convex/_generated/api.js";
+import { pictures as example } from "../../example/convex/pictures.js";
 import {
   BASE,
   claim,
@@ -147,4 +148,23 @@ test("a picture no proof names goes a while after, and one that is named stays",
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("the example leaves no file behind whose row was never written", async () => {
+  const there = new Set<string>();
+  const ctx = {
+    storage: {
+      store: async () => {
+        there.add("file");
+        return "file";
+      },
+      delete: async (id: string) => void there.delete(id),
+    },
+    runMutation: async () => {
+      throw new Error("the write failed");
+    },
+  } as unknown as Parameters<PictureHooks["store"]>[0];
+  const check = { id: "a", subject: "b", agent: "c" };
+  await expect(example.store(ctx, check, new Blob())).rejects.toThrow("the write failed");
+  expect([...there]).toEqual([]);
 });

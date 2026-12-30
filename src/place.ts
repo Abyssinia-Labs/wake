@@ -25,8 +25,11 @@ import {
 import { asTaken, proveRef } from "./contract-prove";
 import { connectHttpPlace } from "./http-place";
 import { messageOf } from "./log";
+import { soon } from "./proc-end";
 import { sendPicture } from "./prove/send-picture";
 import type { Place } from "./scheduler";
+
+const PROVE_MS = 30_000;
 
 export type LivePlace = {
   place: Place;
@@ -119,9 +122,11 @@ export function connectPlace(
       }
     },
     // Optional too, and failing the same way.
-    prove: async (id, proof) => {
+    prove: async (id, proof, signal) => {
       try {
-        return asTaken(await client.mutation(proveRef, { key, id, proof }));
+        // Convex's client has no way to take a call back: it is only not waited for.
+        const sent = client.mutation(proveRef, { key, id, proof }).then(asTaken);
+        return await soon(sent, PROVE_MS, null, signal);
       } catch (error) {
         refused(error);
         return null;

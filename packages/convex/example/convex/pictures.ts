@@ -10,9 +10,14 @@ import { internal } from "./_generated/api.js";
 export const pictures: PictureHooks = {
   store: async (ctx, { id }, jpeg) => {
     const file = await ctx.storage.store(jpeg);
-    if (await ctx.runMutation(internal.pictures.remember, { check: id, file })) return file;
-    await ctx.storage.delete(file);
-    return null;
+    let kept = false;
+    try {
+      kept = await ctx.runMutation(internal.pictures.remember, { check: id, file });
+      return kept ? file : null;
+    } finally {
+      // Also when that failed: no sweep finds a file without its row.
+      if (!kept) await ctx.storage.delete(file);
+    }
   },
   keep: async (ctx, { id, proof }) => {
     const sent = await ctx.db
@@ -61,7 +66,9 @@ export const sweep = internalMutationGeneric({
       .filter((q) => q.eq(q.field("named"), false))
       .take(50);
     for (const one of old) {
-      await ctx.storage.delete(one.file as string);
+      // One that is gone already would stop it here each time.
+      if (await ctx.storage.getUrl(one.file as string))
+        await ctx.storage.delete(one.file as string);
       await ctx.db.delete(one._id);
     }
     return old.length;

@@ -5,7 +5,7 @@
 // is what the picture shows.
 import { isRecord } from "../contract";
 import { type AccessToken, accessHeaders } from "./access";
-import type { Chrome, Said } from "./chrome";
+import { type Chrome, NoAnswer, type Said } from "./chrome";
 import { empty, type Frames, read, shows } from "./page-text";
 import { hides } from "./scrub";
 
@@ -34,10 +34,18 @@ export type PageOptions = {
   asked?: (origin: string) => void;
   /** Hears of each request that would have changed something, and wasn't sent. */
   unsent?: () => void;
+  /** Hears which step went wrong that the picture can do without. */
+  note?: (line: string) => void;
 };
 
 type Shot = { jpeg: Uint8Array } | { none: string };
-type Page = { frames: Frames; loaded: Promise<void>; crashed: () => boolean };
+type Page = {
+  frames: Frames;
+  loaded: Promise<void>;
+  crashed: () => boolean;
+  /** A step that failed in a part of the page that is still there, and that Wake's word depends on. */
+  unready: () => string | null;
+};
 
 const word = (v: unknown): string => (typeof v === "string" ? v : "");
 
@@ -51,24 +59,42 @@ async function openPage(chrome: Chrome, o: PageOptions): Promise<Page> {
   const apart = new Map<string, string>();
   const loaded = Promise.withResolvers<void>();
   let crashed = false;
+  const failed = new Map<string, string>();
   const hearOf = (url: unknown): void => {
     const to = URL.parse(word(url));
     if (to && /^(?:https|wss):$/.test(to.protocol)) o.asked?.(`https://${to.host}`);
   };
-  // What fails here belongs to a frame that is gone by now.
+  // What is refused here belongs to a frame that is gone by now.
   const tell = (method: string, params: Record<string, unknown>, session: string): Promise<void> =>
     chrome.send(method, params, session).then(
       () => undefined,
-      () => undefined,
+      (error: unknown) => {
+        if (error instanceof NoAnswer) o.note?.(error.message);
+      },
     );
-  const ready = async (session: string, document: boolean): Promise<void> => {
-    await tell("Fetch.enable", { handleAuthRequests: true, patterns: [{}] }, session);
+  /** The same for what a picture can't do without, unless its part of the page goes meanwhile. */
+  const must = (method: string, params: Record<string, unknown>, session: string): Promise<void> =>
+    chrome.send(method, params, session).then(
+      () => undefined,
+      (error: unknown) => {
+        const why = error instanceof NoAnswer ? error.message : `Chrome refused ${method}`;
+        if (mine.has(session)) failed.set(session, why);
+      },
+    );
+  const ready = async (session: string, type: string): Promise<void> => {
+    const document = type === "page" || type === "iframe";
+    // A page's own worker has no such hook: what it asks for comes through whatever started it.
+    if (type !== "worker") {
+      await must("Fetch.enable", { handleAuthRequests: true, patterns: [{}] }, session);
+    }
+    // Without Wake's hand on what it asks for, it never runs.
+    if (failed.has(session)) return;
     // All at once: a worker answers the rest only once it runs, which is the last of them.
     const rest: Promise<void>[] = [];
-    if (document) rest.push(tell("Page.enable", {}, session), tell("DOM.enable", {}, session));
-    // For its sockets, which come through nothing else here.
+    if (document) rest.push(must("Page.enable", {}, session), must("DOM.enable", {}, session));
+    // For its sockets, which come through nothing else here: only the log needs them.
     rest.push(tell("Network.enable", {}, session));
-    rest.push(tell("Target.setAutoAttach", ATTACH, session));
+    rest.push(must("Target.setAutoAttach", ATTACH, session));
     rest.push(tell("Runtime.runIfWaitingForDebugger", {}, session));
     await Promise.all(rest);
   };
@@ -97,14 +123,18 @@ async function openPage(chrome: Chrome, o: PageOptions): Promise<Page> {
     const its = word(params.sessionId);
     mine.add(its);
     if (info.type === "iframe") apart.set(word(info.targetId), its);
-    await ready(its, info.type === "iframe");
+    await ready(its, word(info.type));
+  };
+  const detached = (its: string): void => {
+    mine.delete(its);
+    failed.delete(its);
+    for (const [frame, one] of apart) if (one === its) apart.delete(frame);
   };
   const hear = async ({ method, params, session }: Said): Promise<void> => {
     if (method === "Target.attachedToTarget") return await attached(params, session);
+    if (method === "Target.detachedFromTarget") return detached(word(params.sessionId));
     if (session === undefined || !mine.has(session)) return;
-    if (method === "Target.detachedFromTarget") {
-      for (const [frame, its] of apart) if (its === params.sessionId) apart.delete(frame);
-    } else if (method === "Fetch.authRequired") {
+    if (method === "Fetch.authRequired") {
       const { requestId, authChallenge } = params;
       // The proxy's word alone. A site that asks for a sign-in gets none.
       const proxy = isRecord(authChallenge) && authChallenge.source === "Proxy";
@@ -117,18 +147,23 @@ async function openPage(chrome: Chrome, o: PageOptions): Promise<Page> {
     else if (method === "Page.javascriptDialogOpening") {
       await tell("Page.handleJavaScriptDialog", { accept: false }, session);
     } else if (method === "Page.loadEventFired" && session === page) loaded.resolve();
-    else if (method === "Inspector.targetCrashed") crashed = true;
+    else if (method === "Inspector.targetCrashed") {
+      // A shared worker that ends, as one without its file does, says the same.
+      crashed ||= session === page || [...apart.values()].includes(session);
+    }
   };
   chrome.on((said) => void hear(said));
   await chrome.send("Browser.setDownloadBehavior", { behavior: "deny" });
   // No page's own, so Chrome tells of it here alone. One Chrome is for one page.
   const workers = { ...ATTACH, filter: [{ type: "shared_worker" }] };
   await chrome.send("Target.setAutoAttach", workers);
-  await ready(page, true);
-  await tell("Inspector.enable", {}, page);
+  await ready(page, "page");
+  // Tells of a crash.
+  await must("Inspector.enable", {}, page);
   const size = { width: WIDE, height: HIGH, deviceScaleFactor: 1, mobile: false };
   await chrome.send("Emulation.setDeviceMetricsOverride", size, page);
-  return { frames: { page, apart }, loaded: loaded.promise, crashed: () => crashed };
+  const unready = (): string | null => failed.values().next().value ?? null;
+  return { frames: { page, apart }, loaded: loaded.promise, crashed: () => crashed, unready };
 }
 
 /** Waits until its text stays the same for a moment; a clock on it only costs the most. */
@@ -146,6 +181,8 @@ async function settle(chrome: Chrome, { frames }: Page, left: () => number): Pro
 
 /** Why what is on the page now may not be photographed, or null. */
 async function against(chrome: Chrome, page: Page, o: PageOptions): Promise<string | null> {
+  const unready = page.unready();
+  if (unready) return unready;
   const { frameTree } = await chrome.send("Page.getFrameTree", {}, page.frames.page);
   const frame = isRecord(frameTree) && isRecord(frameTree.frame) ? frameTree.frame : {};
   if (URL.parse(word(frame.url))?.origin !== o.origin) return "the page went on to another address";
@@ -175,6 +212,9 @@ async function shoot(chrome: Chrome, session: string, o: PageOptions): Promise<S
 export async function photograph(chrome: Chrome, o: PageOptions): Promise<Shot> {
   const page = await openPage(chrome, o);
   const { frames } = page;
+  // Nothing is asked for without them.
+  const unready = page.unready();
+  if (unready) return { none: unready };
   if (!(await o.may())) return { none: "it was stopped" };
   const url = new URL(o.path, o.origin).href;
   // Answered once the address has: a staging that never does is no trouble of Chrome's.

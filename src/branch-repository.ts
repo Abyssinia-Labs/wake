@@ -6,14 +6,19 @@
 //
 // Kept in the clone's git config, on the branch: git moves it when the
 // branch is renamed or the clone moves, and drops it with the branch.
+import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { cleanGit, type GitAt } from "./clean-git";
 import type { AgentTool } from "./contract";
 import { Shareable } from "./errors";
+import type { Exec } from "./exec";
 import { githubRepo } from "./repos";
 import type { FenceRecord } from "./run-fence";
+import { checkedOutAt } from "./worktree";
+import { gitDirsOf } from "./worktree-pointers";
+import { gitAt, hasChanges } from "./worktree-remove";
 
-type Branch = GitAt & Pick<FenceRecord, "repo" | "branch">;
+type Branch = GitAt & Pick<FenceRecord, "branch">;
 
 const REPOSITORY = "wakeRepository";
 /** The last commit of the branch Wake pushed itself: GitHub had it, also once it is merged and deleted. */
@@ -60,21 +65,50 @@ const shown = (kept: string): string =>
     ? kept
     : kept.replace(/, pushed to .*/, ", pushed outside GitHub");
 
+const cant = (r: Branch, what: string): Shareable =>
+  new Shareable(
+    `Wake can't ${what} which repository ${r.branch} belongs to in the clone's git settings, so it runs nothing there.`,
+  );
+const noteOf = (r: Branch): Promise<string | null> =>
+  read(r, REPOSITORY, KEPT).catch(() => {
+    throw cant(r, "read");
+  });
+
+/**
+ * Before the worktree of a Codex run is prepared, since Wake publishes what
+ * is in it. Of several addresses git fetches from the first and pushes to
+ * all. And uncommitted files on a branch without a note can be another
+ * repository's: a rename can lose the note, a new branch has none.
+ */
+export async function readyForCodex(run: Exec, clone: string, branch: string): Promise<void> {
+  const commonDir = await realpath(join(clone, ".git"));
+  const r = { ...gitAt({ gitDir: commonDir, commonDir }), branch };
+  for (const which of [[], ["--push"]]) {
+    const all = await cleanGit(r, ["remote", "get-url", ...which, "--all", "origin"]);
+    if (all?.includes("\n")) {
+      throw new Shareable(
+        "The clone's origin has more than one address, so Codex can't run in it.",
+      );
+    }
+  }
+  const there = await checkedOutAt(run, clone, branch);
+  if (!there || (await noteOf(r)) !== null) return;
+  if (await hasChanges(await gitDirsOf(clone, there), there)) {
+    throw new Shareable(
+      `${branch} has uncommitted files, and Wake can't tell which repository they are for. Commit or remove them, then ask again.`,
+    );
+  }
+}
+
 /**
  * Before any run, whatever its tool: the branch is this run's repository's,
  * noted now when it was nobody's; Shareable otherwise. Codex's work is
  * delivered by Wake, so its clone also has to fetch from and push to that
  * repository itself.
  */
-export async function claimBranch(r: Branch, tool: AgentTool): Promise<void> {
+export async function claimBranch(r: Branch & { repo: string }, tool: AgentTool): Promise<void> {
   const repo = r.repo.toLowerCase();
-  const cant = (what: string): Shareable =>
-    new Shareable(
-      `Wake can't ${what} which repository ${r.branch} belongs to in the clone's git settings, so it runs nothing there.`,
-    );
-  const known = await read(r, REPOSITORY, KEPT).catch(() => {
-    throw cant("read");
-  });
+  const known = await noteOf(r);
   const [from, to] = [await address(r), await address(r, "--push")];
   const now = to === repo ? repo : `${repo}, pushed to ${to}`;
   if (known !== null && known !== now) {
@@ -89,7 +123,7 @@ export async function claimBranch(r: Branch, tool: AgentTool): Promise<void> {
   }
   if (known === null) {
     await write(r, REPOSITORY, now).catch(() => {
-      throw cant("note");
+      throw cant(r, "note");
     });
   }
 }

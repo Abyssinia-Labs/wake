@@ -8,7 +8,7 @@ import { cleanGit, type GitAt } from "./clean-git";
 import type { GitDirs } from "./worktree-pointers";
 
 /** Git for those folders as the listener has it. */
-function gitAt(dirs: GitDirs): GitAt {
+export function gitAt(dirs: GitDirs): GitAt {
   const xdg = process.env.XDG_CONFIG_HOME;
   return {
     gitDir: dirs.gitDir,

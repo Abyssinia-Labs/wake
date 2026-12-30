@@ -325,12 +325,14 @@ with where the clone pushes when that is elsewhere. When either has changed,
 such as after you point `origin` at a fork, no run of any tool starts on
 that branch, whether or not it has work left: point `origin` back, or delete
 the branch. When the repository only got a new name, take the note off with
-`git config --unset branch.<name>.wakeRepository`. Files you carry to a new
-branch yourself (`git switch -c`) go without a note.
+`git config --unset branch.<name>.wakeRepository`. A Codex run
+is also refused when its branch has no note yet and its worktree already
+holds uncommitted files, since Wake can't tell which repository they are
+for.
 
 A clone that fetches from one repository and pushes to another isn't
 supported for Codex: its run is refused before it starts, as Wake couldn't
-deliver the work.
+deliver the work. The same goes for an `origin` with more than one address.
 
 **What an app can claim.** An app names itself when it pairs, and a run
 may use the MCP server of that name. So Wake pairs one domain per name,

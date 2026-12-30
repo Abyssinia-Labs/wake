@@ -2,6 +2,7 @@
 // worktree (or a room, when there is no repository), start Claude Code.
 import { mkdir, realpath } from "node:fs/promises";
 import { join, relative } from "node:path";
+import { readyForCodex } from "./branch-repository";
 import { type ClaudeResult, type ClaudeRun, runClaude } from "./claude";
 import { checkClone } from "./clone-guard";
 import { codexSettingsIn } from "./codex-trust";
@@ -203,9 +204,9 @@ async function runOne(
         reason: `This machine hasn't approved ${summons.repo.toLowerCase()} for ${app.domain}. To let runs work there: ${approveLine(app.domain, summons.repo)}`,
       };
     }
-    const found = await findClone(o.deps.exec, summons.repo, o.config.roots);
+    clone = (await findClone(o.deps.exec, summons.repo, o.config.roots)) ?? "";
     // Looked for again: its origin may have changed while the run waited its turn.
-    if (!found || found !== held) {
+    if (!clone || clone !== held) {
       return {
         id: summons.id,
         outcome: "failed",
@@ -213,8 +214,8 @@ async function runOne(
         reason: `No clone of ${summons.repo} in the folders Wake looks in (wakectl status).`,
       };
     }
-    clone = found;
     await checkClone(o.deps.exec, clone, o.paths.clones);
+    if (tool === "codex") await readyForCodex(o.deps.exec, clone, summons.branch);
     const prepared = await prepareWorktree(o.deps.exec, {
       clone,
       branch: summons.branch,
@@ -225,11 +226,10 @@ async function runOne(
           `${clone}#${branch}`,
         ),
     });
-    cwd = prepared.cwd;
+    ({ cwd, defaultBranch } = prepared);
     await rememberWorktree(o.paths.made, cwd);
     if (prepared.created) await rememberBranch(o.paths.branches, clone, summons.branch);
     await installDependencies(o.deps.exec, cwd, (line) => o.onEvent?.(line));
-    defaultBranch = prepared.defaultBranch;
   } else {
     // No repository: an empty folder per app, with the app's tools only.
     cwd = roomOf(o.paths.rooms, roomName(app));

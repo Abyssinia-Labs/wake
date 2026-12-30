@@ -87,7 +87,8 @@ export async function configHash(
     hash.update(`${file}\n${text ?? "\0absent"}\n`);
   }
   const all = (listed ?? (await settings(o))).split("\0");
-  const own = (i: number): boolean => /^branch\..+\.wake[a-z]+\n/s.test(all[i | 1] ?? "");
+  const own = (i: number): boolean =>
+    /^branch\.[^\n]+\.(wakerepository|wakepushed)\n/.test(all[i | 1] ?? "");
   hash.update(all.filter((_, i) => !own(i)).join("\0"));
   return hash.digest("hex");
 }

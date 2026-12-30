@@ -58,6 +58,20 @@ describe("whose settings git obeys (item 3)", () => {
     await refused(s, "git settings include a file of the worktree");
   });
 
+  test.concurrent("a setting that only looks like Wake's own counts too", async () => {
+    const s = await changed(await scene());
+    for (const [key, value] of [
+      ["branch.other.wakeOther", "x"],
+      ["branch.other.description", "one\nor.wakepushed\ntwo"],
+    ] as const) {
+      await git(exec, ["config", key, value], s.clone);
+      await refused(s, "git settings changed");
+      await git(exec, ["config", "--unset", key], s.clone);
+    }
+    await git(exec, ["config", "branch.other.wakePushed", "x"], s.clone);
+    expect((await s.finish()).failed).toBeUndefined();
+  });
+
   test("nothing the listener was started with reaches Wake's git", async () => {
     const s = await changed(await scene());
     const trace = join(s.dir, "trace");
@@ -206,11 +220,13 @@ describe("what can't be read isn't empty (the third review, item 4)", () => {
     await refused(s, "the clone's .git/info/exclude can't be read");
     await rm(exclude);
     // Nor a list that names itself, which git would only warn of.
-    const own = join(s.cwd, "notes", ".gitignore");
-    await Bun.write(own, "*\n");
-    await chmod(own, 0o000);
-    await refused(s, "notes/.gitignore can't be read");
-    await rm(join(s.cwd, "notes"), { recursive: true });
+    for (const name of [".gitignore", ".GITIGNORE"]) {
+      const own = join(s.cwd, "notes", name);
+      await Bun.write(own, "*\n");
+      await chmod(own, 0o000);
+      await refused(s, `notes/${name} can't be read`);
+      await rm(join(s.cwd, "notes"), { recursive: true });
+    }
     // Not there is empty, and then the file is one like any other.
     await rm(join(s.cwd, "personal.txt"));
     const gitDir = await git(exec, ["rev-parse", "--absolute-git-dir"], s.cwd);

@@ -1,5 +1,5 @@
 // A branch is one repository's (branch-repository.ts). The first part plays
-// the fifth PR 80 review's findings through runSummons as the listener
+// the fifth and sixth PR 80 reviews' findings through runSummons as the listener
 // calls it, with two repositories, A (acme/widgets) and B (acme/other): B
 // may never get what was made for A.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
@@ -214,6 +214,41 @@ describe("what was made for one repository never reaches another", () => {
     await codex();
     await git(exec, ["update-ref", hand, BRANCH], s.clone);
     await codex();
+  });
+
+  test.concurrent("7: on a branch that lost its note, or never had one", async () => {
+    const [renamed, fresh] = await Promise.all([forked(), forked()]);
+    for (const s of [renamed, fresh]) expect(await summon(s, "claude", A, leave(s))).toEqual(DONE);
+    // Another git has the settings just then: the branch gets its new name, the note doesn't.
+    const lock = join(renamed.clone, ".git", "config.lock");
+    await writeFile(lock, "");
+    await exec(["git", "branch", "-m", BRANCH, "gat-10-y"], { cwd: renamed.clone });
+    await rm(lock);
+    await git(exec, ["switch", "-q", "-c", "gat-10-y"], fresh.cwd);
+    for (const s of [renamed, fresh]) {
+      await point(s, B);
+      await keptFromB(s, "gat-10-y has uncommitted files", "gat-10-y");
+    }
+  });
+
+  test.concurrent("8: with an origin of two addresses, one of them B's", async () => {
+    const s = await forked();
+    await git(exec, ["branch", "theirs", "main"], s.other);
+    await config(s, "--replace-all", "remote.origin.url", url(B));
+    await config(s, "--add", "remote.origin.url", url(A));
+    await config(s, "remote.origin.pushurl", url(A));
+    const refusal = "origin has more than one address";
+    const codex = await summon(s, "codex", A);
+    // Before git fetched a thing.
+    expect(await refs(s.clone)).not.toContain("theirs");
+    expect(codex.reason).toContain(refusal);
+    expect(await summon(s, "claude", A, () => commit(s, "-m", "private"))).toEqual(DONE);
+    expect(await why(s.push())).toContain("leads somewhere other than acme/widgets");
+    // Nor two to push to.
+    await config(s, "--replace-all", "remote.origin.url", url(A));
+    await config(s, "--add", "remote.origin.pushurl", url(B));
+    expect((await summon(s, "codex", A)).reason).toContain(refusal);
+    expect(await s.pushed()).toBe("");
   });
 });
 

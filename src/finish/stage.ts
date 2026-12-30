@@ -36,7 +36,8 @@ async function noNestedGit(cwd: string, ignored: ReadonlySet<string>): Promise<v
       const path = folder ? `${folder}/${entry.name}` : entry.name;
       if (path === ".git") continue;
       // One that ignores itself is in no list of changes, and git only warns.
-      if (entry.name === ".gitignore" && entry.isFile()) {
+      // A Mac's git finds it by any spelling.
+      if (entry.name.toLowerCase() === ".gitignore" && entry.isFile()) {
         await readFile(join(cwd, path)).catch(() => {
           throw new Refused(`${shown(path)} can't be read`);
         });

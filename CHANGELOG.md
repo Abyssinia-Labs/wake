@@ -32,8 +32,8 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
   was deleted or changed on GitHub during the run, and when `origin` is an https address with a name
   or token in it. A failed Codex run no longer pushes commits that were already on its branch.
 - **Codex needs a clone that fetches from and pushes to the same repository.** In one that fetches
-  from upstream and pushes to your fork, a Codex run is refused before it starts, since Wake
-  couldn't deliver its work.
+  from upstream and pushes to your fork, or whose `origin` has several addresses, a Codex run is
+  refused before it starts, since Wake couldn't deliver its work.
 
 ### Fixed
 

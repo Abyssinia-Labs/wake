@@ -3,12 +3,14 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, readdir, rmdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { push } from "./commands/run-tools";
 import { writeJson } from "./config";
 import { exec, git } from "./exec";
+import { finishCodexRun } from "./finish/finish";
 import { madeWorktrees, rememberDesk, rememberWorktree } from "./made";
 import { findFence } from "./run-fence";
-import { pushAfterRun, realGuard } from "./run-guard";
-import { fetchArgs, ghCall, pushArgs, Refused, sameRepo } from "./run-tools";
+import { realGuard } from "./run-guard";
+import { fetchArgs, ghCall, Refused, sameRepo } from "./run-tools";
 import {
   answered,
   app,
@@ -16,6 +18,7 @@ import {
   clone,
   commit,
   dir,
+  fix,
   fixed,
   live,
   never,
@@ -38,7 +41,7 @@ beforeEach(newHome);
 describe("a check", () => {
   test("works detached at the commit, in a new session, and its folder goes after", async () => {
     let desk = "";
-    let pushed = false;
+    let finished = false;
     const outcome = await start(
       check(fixed),
       "codex",
@@ -57,9 +60,9 @@ describe("a check", () => {
       },
       {
         deps: {
-          pushAfter: async () => {
-            pushed = true;
-            return null;
+          finish: async () => {
+            finished = true;
+            return { lines: [] };
           },
         },
       },
@@ -69,9 +72,21 @@ describe("a check", () => {
       outcome: "done",
       reason: `yes ${fixed} evidence=none: The test is "saves twice" (bun test live.test.ts). Saving works again.`,
     });
-    expect(pushed).toBe(false);
+    expect(finished).toBe(false);
     expect(await there(desk)).toBe(false);
     expect(await madeWorktrees(paths.made)).toEqual([]);
+  });
+
+  test("is all Codex does for an incident: it writes no fix, and nothing is made for one", async () => {
+    const state = async (): Promise<string[]> => [
+      await git(exec, ["for-each-ref"], clone),
+      await git(exec, ["worktree", "list"], clone),
+      await git(exec, ["config", "--local", "--list"], clone),
+    ];
+    const before = await state();
+    const outcome = await start(fix("by-codex", live), "codex", never);
+    expect(outcome.reason).toContain("Claude Code writes an incident's fix");
+    expect(await state()).toEqual(before);
   });
 
   // The PR 81 review, point 2.
@@ -219,7 +234,7 @@ describe("a check", () => {
     expect((await start(check("d".repeat(40)), "codex", never)).reason).toContain("isn't on");
   });
 
-  test("can't push, fetch, use gh or read GitHub through Wake's tools; Wake doesn't push for it", async () => {
+  test("can't push, fetch, use gh or read GitHub through Wake's tools, and Wake finishes nothing for it", async () => {
     const before = await git(exec, ["for-each-ref"], origin);
     await start(
       check(fixed),
@@ -230,21 +245,29 @@ describe("a check", () => {
         if (!record) throw new Error("no fence record");
         expect(record.check).toBe(fixed);
         for (const tool of [
-          () => pushArgs(record),
           () => fetchArgs(record),
           () => ghCall(record, ["pr", "create", "--title", "x", "--body", "y"]),
           () => sameRepo(record, `https://github.com/${REPO}/pull/1#issuecomment-1`),
         ]) {
           expect(tool).toThrow(Refused);
         }
-        // Even a commit it somehow made stays here.
-        await commit(candidate, "sneaked.txt");
-        expect(await pushAfterRun(exec, paths.fences, candidate)).toBeNull();
+        await expect(push(paths.fences, candidate)).rejects.toThrow("it can't push");
+        // Even a commit it somehow made stays here, and what it leaves is never made one.
+        const sneaked = await commit(candidate, "sneaked.txt");
+        await writeFile(join(candidate, "live.txt"), "changed");
+        await writeFile(join(candidate, "wake-commit.md"), "Take this");
+        const o = { ok: true, name: "amber-heron" };
+        expect(await finishCodexRun(paths.fences, candidate, o)).toEqual({ lines: [] });
+        expect(await git(exec, ["rev-parse", "HEAD"], candidate)).toBe(sneaked);
+        expect(await there(join(candidate, "wake-commit.md"))).toBe(true);
         return answered("yes");
       },
       { deps: { guard: realGuard(paths.fences, paths.home) } },
     );
     expect(await git(exec, ["for-each-ref"], origin)).toBe(before);
+    // Nor is any branch noted as Wake's, which a later Codex run would go by.
+    const settings = await git(exec, ["config", "--list", "--name-only"], clone);
+    expect(settings).not.toMatch(/\.wake(repository|pushed)$/im);
   });
 
   describe("a folder left by a Wake that stopped mid-check", () => {

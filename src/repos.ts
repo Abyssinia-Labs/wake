@@ -7,14 +7,28 @@ import { type Exec, git } from "./exec";
 
 // GitHub's own host and nothing around it: `evil-github.com/…` and
 // `elsewhere.example/github.com/…` name the same owner/name, and aren't it.
+// Its SSH over port 443 is `ssh://git@ssh.github.com:443/owner/name`.
 const GITHUB =
-  /^(?:(?:https?|ssh|git):\/\/(?:[^/@\s]+@)?github\.com(?::\d+)?\/+|(?:[^/@:\s]+@)?github\.com:\/*)([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/i;
+  /^(?:(?:https?|ssh|git):\/\/(?:[^/@\s]+@)?(?:ssh\.)?github\.com(?::\d+)?\/+|(?:[^/@:\s]+@)?github\.com:\/*)([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/i;
 
 /** `owner/name`, lower-cased, from any GitHub remote URL, or null. */
 export function repoFromRemote(url: string): string | null {
   const match = url.trim().match(GITHUB);
   if (!match?.[1] || !match[2]) return null;
   return `${match[1]}/${match[2]}`.toLowerCase();
+}
+
+/**
+ * `owner/name` of an address on GitHub itself, in the forms git sends there
+ * and no other. `git@github.com/owner/name`, with no colon, is a folder on
+ * this machine to git, and what is before an `@` in an https address can
+ * itself end the host's name (`https://elsewhere?@github.com/…`).
+ */
+export function githubRepo(url: string): string | null {
+  const match = url.match(
+    /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com(?::22)?\/|ssh:\/\/git@ssh\.github\.com:443\/)([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/i,
+  );
+  return match ? `${match[1]}/${match[2]}`.toLowerCase() : null;
 }
 
 async function isDirectory(path: string): Promise<boolean> {

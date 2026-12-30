@@ -1,11 +1,11 @@
 // A run in Codex (`codex exec`), for an agent Codex paired (GAT-68). Codex
 // has no command deny-list, so its fence is its sandbox, set as a permission
-// profile (`codexFence`): it writes only in the worktree and its clone's git
-// folder, reads nothing in the home but those and the toolchains, and has no
+// profile (`codexFence`): it writes only in the worktree, reads nothing in
+// the home but that, its clone's git folder and the toolchains, and has no
 // network (the 2026-12-03 review, C2: with network on and the whole disk
-// readable, a prompt could send ~/.ssh anywhere). Codex can't run one
-// command outside its sandbox as Claude Code and Cursor can, so Wake pushes
-// the branch after the run (run.ts). The rules ride at the head of the
+// readable, a prompt could send ~/.ssh anywhere). A command Codex's rules
+// allow outside its sandbox runs there with its hooks and all (WAK-13), so
+// Wake commits, pushes and opens the pull request after the run (finish/). The rules ride at the head of the
 // prompt, read from stdin: Codex takes no appended system prompt.
 import { join } from "node:path";
 import { type ClaudeResult, type ClaudeRun, rules, type Spawn, spawnClaude } from "../claude";

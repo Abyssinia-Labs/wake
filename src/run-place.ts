@@ -1,13 +1,14 @@
 // Where a summons's run works (run.ts): the clone the person approved and a
 // worktree of it, a check's own folder, or a room when there is no
 // repository. Each refusal is in words the app shows.
-import { mkdir } from "node:fs/promises";
+import { mkdir, realpath } from "node:fs/promises";
 import { join, relative } from "node:path";
+import { mayNote } from "./branch-repository";
 import { prepareCheck } from "./check-worktree";
 import { checkClone } from "./clone-guard";
 import { approveLine } from "./commands/repos";
 import { plainGit } from "./commit";
-import { type Config, type PairedApp, type Paths, repoApproved } from "./config";
+import { type PairedApp, type Paths, repoApproved } from "./config";
 import type { AgentTool, Summons } from "./contract";
 import type { Exec } from "./exec";
 import { prepareFix, tipOf } from "./fix-worktree";
@@ -16,7 +17,7 @@ import { installDependencies } from "./install";
 import { messageOf } from "./log";
 import { madeBranches, madeWorktrees, rememberBranch, rememberWorktree } from "./made";
 import { findClone } from "./repos";
-import type { RunDeps } from "./run";
+import type { RunDeps, RunOptions } from "./run";
 import { isMade, type Prepared, prepareWorktree, worktreeRoot } from "./worktree";
 
 export type RunPlace = {
@@ -26,6 +27,8 @@ export type RunPlace = {
   defaultBranch?: string;
   /** Where a check's agent starts: the folder its worktree is in (check-worktree.ts). */
   desk?: string;
+  /** Whether its branch may be noted as its repository's (branch-repository.ts). */
+  note?: boolean;
 };
 
 /**
@@ -46,11 +49,25 @@ export function roomOf(rooms: string, app: string): string {
   return room;
 }
 
+/**
+ * Whose turn on a branch a run waits for, and the clone it was found in. By
+ * clone, not repository: its origin may change, and its worktree is the same one.
+ */
+export async function branchTurn(
+  o: Pick<RunOptions, "config" | "deps">,
+  repo: string,
+  branch: string,
+): Promise<{ key: string; held: string | null }> {
+  const held = await findClone(o.deps.exec, repo, o.config.roots);
+  const where = held ? await realpath(join(held, ".git")) : repo.toLowerCase();
+  return { key: `${where}#${branch}`, held };
+}
+
 export async function settlePlace(
   summons: Summons,
   app: PairedApp,
   tool: AgentTool,
-  o: { config: Config; paths: Paths; deps: RunDeps; onEvent?: (line: string) => void },
+  o: Pick<RunOptions, "config" | "paths" | "deps" | "onEvent" | "held">,
 ): Promise<RunPlace | { refused: string }> {
   const { exec } = o.deps;
   const check = incidentRole(summons) === "check" ? summons.commit : undefined;
@@ -66,7 +83,8 @@ export async function settlePlace(
     };
   }
   const clone = await findClone(exec, summons.repo, o.config.roots);
-  if (!clone) {
+  // Looked for again: its origin may have changed while the run waited its turn.
+  if (!clone || (o.held !== undefined && clone !== o.held)) {
     // The folders searched stay on this machine; the reason goes to the app.
     return {
       refused: `No clone of ${summons.repo} in the folders Wake looks in (wakectl status).`,
@@ -91,6 +109,7 @@ export async function settlePlace(
     return { cwd, desk, clone, defaultBranch };
   }
   const branch = summons.branch ?? "";
+  const note = await mayNote(exec, clone, branch, tool);
   const prepared =
     incidentRole(summons) === "fix"
       ? await fixPlace(git, summons, app, { clone, branch, root }, o)
@@ -107,7 +126,7 @@ export async function settlePlace(
   await rememberWorktree(o.paths.made, prepared.cwd);
   if (prepared.created) await rememberBranch(o.paths.branches, clone, branch);
   await install(prepared.cwd, o);
-  return { cwd: prepared.cwd, clone, defaultBranch: prepared.defaultBranch };
+  return { cwd: prepared.cwd, clone, defaultBranch: prepared.defaultBranch, note };
 }
 
 /** An install that can't even start, an incident's out of time, leaves a place that is cleaned up like any other. */

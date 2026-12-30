@@ -2,22 +2,22 @@
 // 2026-12-03 review, C1, C3 and C4): whether the MCP server it is told to
 // use is its app's, what its shell may not read, and the record Wake's run
 // tools read to push, fetch and use gh for its repository alone.
-import { readdir, realpath } from "node:fs/promises";
+import { readdir, readlink, realpath } from "node:fs/promises";
 import { userInfo } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
+import { claimBranch, publishedTip } from "./branch-repository";
 import { readSignIn } from "./claude-user";
+import { cleanGit } from "./clean-git";
 import type { HookCommand } from "./commands/hook";
 import type { PairedApp } from "./config";
 import type { AgentTool } from "./contract";
-import type { Exec } from "./exec";
+import { messageStamp } from "./finish/message";
 import { writeLaunchers } from "./launchers";
-import { messageOf } from "./log";
 import { mcpOwner } from "./mcp-owner";
 import { readDenials, TOOLCHAINS } from "./read-fence";
-import { configHash, findFence, writeFence } from "./run-fence";
-import { pushArgs } from "./run-tools";
+import { configHash, type FenceRecord, writeFence } from "./run-fence";
 import { type CheckServers, checkServers } from "./runners/codex-check";
-import { gitDirsOf, pointersHold } from "./worktree-pointers";
+import { gitDirsOf } from "./worktree-pointers";
 
 export type Guarded = {
   readDenials: string[];
@@ -50,6 +50,8 @@ export type GuardInput = {
     clone: string;
     /** The commit it checks, when it is a check. */
     check?: string;
+    /** False when the branch may not be noted as the repository's: it has files nobody can place. */
+    note?: boolean | undefined;
   };
 };
 
@@ -61,6 +63,26 @@ async function real(path: string): Promise<string> {
   } catch {
     return path;
   }
+}
+
+/**
+ * The links in the home a path passes through. Codex's installer links its
+ * command to `…/standalone/current/bin/codex`, where `current` is a link
+ * too: denied, it stopped every Codex run before it began (WAK-35). Reading
+ * a link says nothing of what it leads to, which is kept or denied by its
+ * own path.
+ */
+async function linksOn(path: string, home: string, depth = 0): Promise<string[]> {
+  if (!path.startsWith(`${home}/`) || depth > 8) return [];
+  const parts = relative(home, path).split("/");
+  for (let i = 1; i <= parts.length; i++) {
+    const at = join(home, ...parts.slice(0, i));
+    const to = await readlink(at).catch(() => null);
+    if (to === null) continue;
+    const next = resolve(dirname(at), to, ...parts.slice(i));
+    return [at, ...(await linksOn(next, home, depth + 1))];
+  }
+  return [];
 }
 
 /**
@@ -85,6 +107,7 @@ async function linkedTools(home: string): Promise<string[]> {
     // right under the home, which would keep all of ~/.something.
     const install = dirname(dirname(target));
     const depth = relative(home, install).split("/").length;
+    found.push(...(await linksOn(join(bin, name), home)));
     found.push(install.startsWith(`${home}/`) && depth >= 2 ? install : dirname(target));
   }
   return found;
@@ -133,18 +156,38 @@ export function realGuard(
         ...others,
       );
       const where = { cwd, gitDir, commonDir };
-      await writeFence(fences, {
+      const git = Bun.which("git") ?? "/usr/bin/git";
+      const path = process.env.PATH ?? "/usr/bin:/bin";
+      const xdg = process.env.XDG_CONFIG_HOME;
+      // An earlier run's message, or a person's draft, never commits this run's changes.
+      const codex = o.tool === "codex" && !o.repo.check;
+      const message = codex ? await messageStamp(cwd) : "";
+      const at = { ...where, git, path, ...(xdg ? { xdg } : {}) };
+      const branch = { ...at, repo: o.repo.name, branch: o.repo.branch };
+      // A check has no branch, so it leaves no note and Wake finishes nothing for it.
+      const by = o.repo.check ? undefined : await claimBranch(branch, o.tool, o.repo.note);
+      const github = by ? await publishedTip(branch, by.from) : undefined;
+      const tracking = `refs/remotes/origin/${o.repo.branch}`;
+      const record: FenceRecord = {
         ...where,
         repo: o.repo.name,
         branch: o.repo.branch,
         defaultBranch: o.repo.defaultBranch,
         ...(o.repo.check ? { check: o.repo.check } : {}),
         domain: o.app.domain,
-        git: Bun.which("git") ?? "/usr/bin/git",
+        git,
         gh: Bun.which("gh"),
-        path: process.env.PATH ?? "/usr/bin:/bin",
-        configHash: await configHash(where),
-      });
+        path,
+        ...(xdg ? { xdg } : {}),
+        ...(message ? { message } : {}),
+        ...(by ? { address: by.to } : {}),
+        ...(github?.tip ? { published: github.tip } : {}),
+        // Fetched just now (worktree.ts, commit.ts); any later fetch, another run's too, may move it.
+        remote:
+          github?.remote ?? (await cleanGit(at, ["rev-parse", "-q", "--verify", tracking])) ?? "",
+        configHash: await configHash(at),
+      };
+      await writeFence(fences, record);
     }
     return {
       readDenials: await readDenials({ home: await real(home), keep }),
@@ -164,38 +207,4 @@ export function realGuard(
       bin: await writeLaunchers(join(dirname(fences), "bin"), self),
     };
   };
-}
-
-/**
- * After a Codex run, its branch pushed, as `wakectl push` would push it: the
- * fixed command, hooks off, and only when the git settings a push obeys are
- * as they were before the run and the branch has commits of its own.
- */
-export async function pushAfterRun(run: Exec, fences: string, cwd: string): Promise<string | null> {
-  const record = await findFence(fences, cwd);
-  if (!record || record.check) return null;
-  try {
-    await pointersHold(record);
-  } catch (error) {
-    return messageOf(error);
-  }
-  if ((await configHash(record)) !== record.configHash) {
-    return "the repository's git settings changed during the run, so Wake didn't push it";
-  }
-  const ahead = await run(
-    [
-      record.git,
-      "--git-dir",
-      record.gitDir,
-      "rev-list",
-      "--count",
-      `origin/${record.defaultBranch}..refs/heads/${record.branch}`,
-    ],
-    { cwd: record.cwd },
-  );
-  if (ahead.code !== 0 || ahead.stdout.trim() === "0") return null;
-  const pushed = await run(pushArgs(record), { cwd: record.cwd });
-  if (pushed.code === 0) return `pushed ${record.branch}`;
-  const why = pushed.stderr.trim().split("\n").at(-1) ?? "";
-  return `could not push ${record.branch}${why ? `: ${why}` : ""}`;
 }

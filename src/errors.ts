@@ -13,7 +13,10 @@ export class Shareable extends Error {
 
 export const PRIVATE_FAILURE = "Wake hit an error on this machine; `wakectl logs` there says what.";
 
+/** The spec's limit on an outcome's reason. */
+export const MAX_REASON = 300;
+
 /** The reason to send the app for an error a run threw. */
 export function reasonFor(error: unknown): string {
-  return error instanceof Shareable ? error.message : PRIVATE_FAILURE;
+  return error instanceof Shareable ? error.message.slice(0, MAX_REASON) : PRIVATE_FAILURE;
 }

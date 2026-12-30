@@ -15,6 +15,7 @@ import { forgetWorktree, madeWorktrees, onDesk, removeDesk } from "./made";
 import { findFence } from "./run-fence";
 import { SAFE } from "./worktree";
 import { cloneOf, type GitDirs, gitDirsOf, pointersHold } from "./worktree-pointers";
+import { hasChanges, removeWorktree } from "./worktree-remove";
 
 /** A merged branch's worktree goes a day after its last run; a pushed one, a week. */
 export const MERGED_HOURS = 24;
@@ -127,7 +128,7 @@ async function judge(
   why: string;
   branch?: string;
   repo?: string;
-  commonDir?: string;
+  dirs?: GitDirs;
   force?: boolean;
   /** Its uncommitted changes go with it: only ever a check's. */
   dirty?: boolean;
@@ -147,7 +148,7 @@ async function judge(
       remove: true,
       why: "its check is over",
       repo: cloneOf(dirs.commonDir),
-      commonDir: dirs.commonDir,
+      dirs,
       dirty: true,
     };
   }
@@ -161,7 +162,7 @@ async function judge(
     path,
     ...args,
   ];
-  if ((await git(run, inTree(["status", "--porcelain"]), path)) !== "") {
+  if (await hasChanges(dirs, path)) {
     return { remove: false, why: "it has uncommitted changes" };
   }
   const branch = await git(run, inTree(["rev-parse", "--abbrev-ref", "HEAD"]), path);
@@ -204,7 +205,7 @@ async function judge(
       why: "its branch is merged",
       branch,
       repo,
-      commonDir: dirs.commonDir,
+      dirs,
       force: landed === "pull",
     };
   }
@@ -219,7 +220,7 @@ async function judge(
     why: `pushed, and untouched for ${o.idleDays} days`,
     branch,
     repo,
-    commonDir: dirs.commonDir,
+    dirs,
   };
 }
 
@@ -247,18 +248,14 @@ export async function tidyWorktrees(
         idleDays: o.idleDays ?? IDLE_DAYS,
         desks: o.paths.desks,
       });
-      if (!verdict.remove || !verdict.repo || !verdict.commonDir) {
+      if (!verdict.remove || !verdict.repo || !verdict.dirs) {
         if (!/^(a run is in it|used in the last week|merged, and)/.test(verdict.why)) {
           tidied.kept.push({ path, why: verdict.why });
         }
         continue;
       }
-      const inClone = [...SAFE, "--git-dir", verdict.commonDir];
-      await git(
-        deps.exec,
-        [...inClone, "worktree", "remove", ...(verdict.dirty ? ["--force"] : []), path],
-        verdict.repo,
-      );
+      const inClone = [...SAFE, "--git-dir", verdict.dirs.commonDir];
+      await removeWorktree(verdict.dirs, path, verdict.dirty);
       await forgetWorktree(o.paths.made, path);
       await removeDesk(o.paths.desks, path);
       await untrustCodexFolder(path);

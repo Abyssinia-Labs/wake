@@ -1,6 +1,6 @@
 {
   "name": "@abyssinia-labs/wake",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "description": "Starts your coding agent when an app hands it work",
   "keywords": [
     "agents",

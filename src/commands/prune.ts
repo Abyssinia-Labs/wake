@@ -14,6 +14,8 @@ import { messageOf, say } from "../log";
 import { foldersOf, isAlive, readState } from "../state";
 import { tidyWorktrees } from "../tidy";
 import { dim, mark, tildify } from "../ui";
+import { gitDirsOf } from "../worktree-pointers";
+import { removeWorktree } from "../worktree-remove";
 
 async function dirs(path: string): Promise<string[]> {
   try {
@@ -41,7 +43,7 @@ async function pruneLegacy(
           ["rev-parse", "--path-format=absolute", "--git-common-dir"],
           worktree,
         );
-        await git(exec, ["worktree", "remove", worktree], dirname(common));
+        await removeWorktree(await gitDirsOf(dirname(common), worktree), worktree);
         await untrustCodexFolder(worktree);
         removed += 1;
       } catch (error) {

@@ -4,12 +4,12 @@
 // Wake fenced, and refuse when the run changed the git settings a push obeys.
 import { constants, fstatSync } from "node:fs";
 import { open } from "node:fs/promises";
-import { userInfo } from "node:os";
-import { join } from "node:path";
-import { messageOf } from "../log";
-import { configHash, type FenceRecord, fenceDir, findFence } from "../run-fence";
-import { fetchArgs, ghCall, pushArgs, Refused } from "../run-tools";
-import { pointersHold } from "../worktree-pointers";
+import { dirname, join } from "node:path";
+import { cleanEnv, cleanGit } from "../clean-git";
+import { openDestination } from "../destination";
+import { say } from "../log";
+import { type FenceRecord, fenceDir, findFence, settingsHeld, writeFence } from "../run-fence";
+import { fetchArgs, ghCall, noCheck, Refused } from "../run-tools";
 
 const MAX_BODY = 64 * 1024;
 
@@ -25,41 +25,6 @@ export async function fenceHere(
     );
   }
   return record;
-}
-
-/** The environment a run tool's git or gh gets: none of the run's GIT_* or GH_* choices. */
-const UNCLEAN = /^(GIT_|GH_|GITHUB_|XDG_|BUN_|DYLD_|LD_|SSH_ASKPASS$|BROWSER$|PAGER$|HOME$)/;
-
-export function cleanEnv(
-  r: FenceRecord,
-  env: NodeJS.ProcessEnv = process.env,
-): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [key, value] of Object.entries(env)) {
-    // HOME and XDG_* choose which git and gh config is read, and a branch's
-    // .env could once set them (the PR 68 review); DYLD_/LD_ what is loaded.
-    if (value === undefined || UNCLEAN.test(key)) continue;
-    out[key] = value;
-  }
-  out.HOME = userInfo().homedir;
-  out.PATH = r.path;
-  out.GIT_TERMINAL_PROMPT = "0";
-  out.GH_PROMPT_DISABLED = "1";
-  out.GH_NO_UPDATE_NOTIFIER = "1";
-  return out;
-}
-
-async function unchanged(r: FenceRecord): Promise<void> {
-  try {
-    await pointersHold(r);
-  } catch (error) {
-    throw new Refused(messageOf(error));
-  }
-  if ((await configHash(r)) !== r.configHash) {
-    throw new Refused(
-      "The repository's git settings changed during the run, so Wake won't push or fetch with your sign-in. Look at .git/config in the clone.",
-    );
-  }
 }
 
 async function readCapped(handle: {
@@ -90,12 +55,18 @@ export async function bodyFromFile(r: FenceRecord, path: string): Promise<string
   }
   let handle: Awaited<ReturnType<typeof open>>;
   try {
-    handle = await open(join(r.cwd, name), constants.O_RDONLY | constants.O_NOFOLLOW);
+    // O_NONBLOCK: opening a named pipe would otherwise wait for ever.
+    handle = await open(
+      join(r.cwd, name),
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
   } catch {
     throw new Refused(`There is no file ${name} in the run's worktree, or it is a link.`);
   }
   try {
-    if (!(await handle.stat()).isFile()) throw new Refused(`${name} isn't a file.`);
+    const found = await handle.stat();
+    if (!found.isFile()) throw new Refused(`${name} isn't a file.`);
+    if (found.nlink > 1) throw new Refused(`${name} is a hard link to another file.`);
     return await readCapped(handle);
   } finally {
     await handle.close();
@@ -141,10 +112,26 @@ async function run(
   if (code !== 0) process.exit(code);
 }
 
-export async function push(): Promise<void> {
-  const r = await fenceHere();
+async function unchanged(r: FenceRecord): Promise<void> {
+  const held = await settingsHeld(r);
+  if (held) throw new Refused(`Wake won't push or fetch with your sign-in: ${held}`);
+}
+
+export async function push(dir: string = fenceDir(), from?: string): Promise<void> {
+  const r = await fenceHere(dir, from);
+  noCheck(r);
   await unchanged(r);
-  await run(pushArgs(r), r, { cwd: r.cwd });
+  const commit = await cleanGit(r, ["rev-parse", "-q", "--verify", `refs/heads/${r.branch}`]);
+  if (!commit) throw new Refused(`${r.branch} has no commit to push.`);
+  const to = await openDestination(r, dirname(dir));
+  try {
+    await to.push(commit);
+    // What the run's next push has to find there.
+    await writeFence(dir, { ...r, remote: commit });
+  } finally {
+    await to.remove();
+  }
+  say(`Pushed ${r.branch} to ${r.repo}.`);
 }
 
 export async function fetch(): Promise<void> {

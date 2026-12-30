@@ -144,6 +144,7 @@ describe("a test's output", () => {
       `API_KEY=${"hunter2"}`,
       `-----BEGIN PRIVATE KEY-----\n${"hunter2"}\n-----END PRIVATE KEY-----`,
       `x ${"Zz9".repeat(14)} y`,
+      `https://hooks.slack${".com/services/"}T0/B0/${"abc123".repeat(5)}`,
     ]) {
       expect(out(text)).toContain("[hidden]");
       expect(out(text)).not.toMatch(/hunter2|a1B2|abc123|Zz9/);

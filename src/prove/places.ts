@@ -10,6 +10,7 @@ import { forgetDesk, forgetWorktree, madeDesks, rememberDesk, rememberWorktree }
 import { configHash, writeFence } from "../run-fence";
 import { SAFE } from "../worktree";
 import { gitDirsOf } from "../worktree-pointers";
+import { gitAt } from "../worktree-remove";
 
 const SCRATCH = "proof-";
 /** The scratch folders of the proofs going on now. */
@@ -46,20 +47,18 @@ export async function checkout(
   const cwd = await realpath(added.cwd);
   made(cwd);
   o.onFolder?.(cwd);
-  const dirs = await gitDirsOf(clone, cwd);
+  const at = gitAt(await gitDirsOf(clone, cwd));
   // The record a tidy goes by, and by which no run tool works in here.
   await writeFence(records.fences, {
     cwd,
-    ...dirs,
+    ...at,
     repo: o.repo,
     branch: `wake-check-${commit.slice(0, 12)}`,
     defaultBranch: o.defaultBranch,
     check: commit,
     domain: o.domain,
-    git: Bun.which("git") ?? "/usr/bin/git",
     gh: null,
-    path: process.env.PATH ?? "/usr/bin:/bin",
-    configHash: await configHash({ cwd, ...dirs }),
+    configHash: await configHash({ cwd, ...at }),
   });
   await rememberWorktree(records.made, cwd);
   return cwd;

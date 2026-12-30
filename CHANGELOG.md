@@ -29,7 +29,21 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
   nothing, and the answer says why. Nothing changes until you allow it; it uses no tokens and at
   most 15 of the check's 45 minutes.
 - **`wakectl status --json` says where incidents may start runs, and where Wake runs tests
-  itself.** `incidents` and `proofs` list them by app, and `settings.incidentTimeoutMinutes` is their limit.
+  itself.** `incidents` and `proofs` list them by app, and
+  `settings.incidentTimeoutMinutes` is the limit of an incident's run.
+- **A Codex run that changes code ends with a pull request.** Codex can't commit in its sandbox,
+  so it leaves a message in `wake-commit.md`, and Wake commits the changes with it, pushes the
+  branch and opens the pull request. Hooks, filters and commit signing stay off. Without a message
+  nothing is committed, and a failed run's changes stay in its worktree.
+- **Wake refuses a Codex change it shouldn't commit, and says why.** Workflow files,
+  `.gitattributes`, submodules, git folders, links that leave the worktree, files that need a git
+  filter (Git LFS), and anything that looks like a secret. The app shows the reason, and the
+  changes stay in the worktree.
+- **Work Wake couldn't deliver isn't lost.** When a push or pull request fails, the run fails and
+  names the commit, its branch and why. The commit stays there for you to push. Wake doesn't try
+  again by itself, and commits no later Codex run on top of it until you push it or take it off.
+- **A Codex run you stop publishes nothing more.** `wakectl stop` also ends the commit, push or
+  pull request Wake is at, and the app hears what had already gone out.
 
 ### Changed
 
@@ -39,6 +53,14 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
   process listens already, and stops. Two would each start as many runs as you allow one.
 - **A run in the background ends when the listener stops.** `wakectl uninstall`, an update or a
   restart used to leave its agent going with nobody watching it. A run in herdr stays in its tab.
+- **A run pushes only to the repository it was summoned for.** `wakectl push` now refuses when
+  your clone's git settings send a push elsewhere, such as a `pushurl` to your fork, and asks
+  GitHub which branch is the default at the time of the push. It also refuses when the run's branch
+  was deleted or changed on GitHub during the run, and when `origin` is an https address with a name
+  or token in it. A failed Codex run no longer pushes commits that were already on its branch.
+- **Codex needs a clone that fetches from and pushes to the same repository.** In one that fetches
+  from upstream and pushes to your fork, or whose `origin` has several addresses, a Codex run is
+  refused before it starts, since Wake couldn't deliver its work.
 
 ### Fixed
 
@@ -48,6 +70,14 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
 - **Two `wakectl` commands at once no longer undo each other's change.** Each now changes its own
   entry in the settings as they are at that moment, `wakectl setup` too, which asks for minutes.
   Before, an approval you took away in one terminal could come back from another.
+- **Codex runs start again with Codex's own installer.** It links its command through a second
+  link that a run wasn't allowed to read, so Codex's sandbox stopped before the run began.
+- **Clones that reach GitHub's SSH over port 443 are found.** A summons now matches an origin such
+  as `ssh://git@ssh.github.com:443/owner/name.git`.
+- **`$XDG_CONFIG_HOME` counts for a run's push and `wakectl gh`.** With your git or gh settings kept
+  there, Wake's own git and gh didn't find them.
+- **Tidying keeps new files that git was told not to show.** With `status.showUntrackedFiles` set to
+  `no`, a worktree with files not yet added looked clean, and could be removed with them.
 
 ### Security
 
@@ -55,6 +85,19 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
   merely contains the name, such as `evil-github.com`, matched an approved repository too.
 - **A Claude Code run can no longer write git's replacement refs.** They could show one commit's
   content in place of another's in your clone.
+- **A push or fetch by a run no longer goes into submodules.** Git would have run there, outside
+  the sandbox, with the settings of whatever repository the run had put in that folder.
+- **A branch stays with the repository its first run was for.** When a clone's `origin` becomes
+  another repository, such as a fork, no run of any tool starts on a branch Wake already worked on,
+  so nothing left there reaches the new one. Point `origin` back, or delete the branch. The note is
+  in the clone's git config, as `branch.<name>.wakeRepository`. A branch whose worktree already
+  holds uncommitted files gets none, and Codex doesn't run there until they are gone.
+- **Two runs never share a worktree.** Runs on one branch of a clone now wait for each other even
+  when the clone's `origin` changed between them.
+- **Settings in files your git config includes count too.** Wake refuses to push or fetch when one
+  of them changed during the run, and a push never takes tags along.
+- **Tidying a worktree no longer runs git filters.** A run could name one of your filters in
+  `.gitattributes`, and `git status` ran it, outside the sandbox, when Wake checked for changes.
 
 ## 0.7.2 — 2026-12-14
 

@@ -15,6 +15,7 @@ import {
 } from "./contract";
 import type { Proof, Taken } from "./contract-prove";
 import type { Exec } from "./exec";
+import { type Finished, finishCodexRun } from "./finish/finish";
 import { herdrRunning, runInHerdr } from "./herdr";
 import type { Waiting } from "./herdr-waiting";
 import { lastRunOn, readHistory } from "./history";
@@ -30,9 +31,9 @@ import { attemptKey, incidentRole, MOST_ATTEMPTS, minutesFor, outOfAttempts } fr
 import { describeModel } from "./models";
 import { soon } from "./proc-end";
 import { CannotList } from "./processes";
-import { type Guard, type Guarded, pushAfterRun, realGuard } from "./run-guard";
+import { type Guard, type Guarded, realGuard } from "./run-guard";
 import { runName, runTitle } from "./run-name";
-import { type RunPlace, settlePlace } from "./run-place";
+import { branchTurn, type RunPlace, settlePlace } from "./run-place";
 import { runCodex } from "./runners/codex";
 import { runCursor } from "./runners/cursor";
 import { STOPPED } from "./stop";
@@ -64,8 +65,11 @@ export type RunDeps = {
   guard?: Guard;
   /** The local branches Wake made, as `<clone>#<branch>` (made.ts). */
   madeBranches?: () => Promise<string[]>;
-  /** Pushes a Codex run's branch after it ends, saying what it did (run-tools.ts). */
-  pushAfter?: (cwd: string) => Promise<string | null>;
+  /** Commits, pushes and opens the pull request for a Codex run after it ends (finish/finish.ts). */
+  finish?: (
+    cwd: string,
+    o: { ok: boolean; name: string; signal?: AbortSignal | undefined },
+  ) => Promise<Finished>;
   /** Whether the tool is signed in; null when it doesn't say (tool-signin.ts). */
   signedIn?: (tool: AgentTool) => Promise<boolean | null>;
 };
@@ -73,7 +77,7 @@ export type RunDeps = {
 export const realDeps = (exec: Exec, fences: string = paths().fences): RunDeps => ({
   exec,
   guard: realGuard(fences),
-  pushAfter: (cwd) => pushAfterRun(exec, fences, cwd),
+  finish: (cwd, o) => finishCodexRun(fences, cwd, o),
   herdrUp: () => herdrRunning(exec),
   signedIn: (tool) => toolSignedIn(exec, tool),
   claude: async (run, how) => {
@@ -135,6 +139,8 @@ export type RunOptions = {
   /** Sends what Wake saw of a check's test (`wake:prove`), and hears of the folders it works in for that. */
   prove?: (proof: Proof) => Promise<Taken | null>;
   onFolders?: (folders: string[]) => void;
+  /** The clone whose branch this run has to itself; null when there was none. */
+  held?: string | null;
 };
 
 /** How long an incident's run waits for the app to say it heard of it. */
@@ -149,9 +155,8 @@ export async function runSummons(
   return await inOneStretch(summons, o, async (inner) => {
     // A check has a folder of its own, so it waits for no run on the branch.
     if (!summons.repo || !summons.branch) return await runOne(summons, run, app, inner);
-    return await oneAtATime(`${summons.repo.toLowerCase()}#${summons.branch}`, () =>
-      runOne(summons, run, app, inner),
-    );
+    const { key, held } = await branchTurn(inner, summons.repo, summons.branch);
+    return await oneAtATime(key, () => runOne(summons, run, app, { ...inner, held }));
   });
 }
 
@@ -185,7 +190,7 @@ async function runAt(
   app: PairedApp,
   o: RunOptions,
 ): Promise<Outcome> {
-  const { cwd, clone, defaultBranch } = place;
+  const { cwd, clone, defaultBranch, note } = place;
   const role = incidentRole(summons);
   const check = role === "check" ? summons.commit : undefined;
   if (tool === "codex" && defaultBranch && (await codexSettingsIn(cwd))) {
@@ -201,7 +206,7 @@ async function runAt(
     app,
     cwd,
     ...(summons.repo && summons.branch && defaultBranch
-      ? { repo: { name: summons.repo, branch: summons.branch, defaultBranch, clone } }
+      ? { repo: { name: summons.repo, branch: summons.branch, defaultBranch, clone, note } }
       : {}),
     // No branch: the record names one that doesn't exist, and that this is a check.
     ...(summons.repo && check && defaultBranch
@@ -324,15 +329,20 @@ async function runAt(
   } finally {
     clearInterval(beat);
   }
-  // Codex has no network in its sandbox, so Wake pushes what it committed (runners/codex.ts).
-  // Never a check: it has no branch, and nothing of its own to push.
+  // Codex can neither commit nor reach the network in its sandbox, so Wake does (finish/finish.ts).
+  // Never for a check: it has no branch, and nothing of its own to keep.
+  let finished: Finished | undefined;
   if (tool === "codex" && defaultBranch && !check && !o.signal?.aborted) {
-    const pushed = await o.deps.pushAfter?.(cwd);
-    if (pushed) o.onEvent?.(pushed);
+    finished = await o.deps.finish?.(cwd, { ok: result.ok, name, signal: o.signal });
+    for (const line of finished?.lines ?? []) o.onEvent?.(line);
+    if (result.ok && finished?.failed) result = { ok: false, reason: finished.failed };
   }
   if (check && result.ok) return await outcomeOfCheck(summons, result, app, place, o);
-  if (result.ok) return { id: summons.id, outcome: "done" };
-  // A tool ended by `wakectl stop` exits like a failure; the app hears why.
-  const reason = o.signal?.aborted ? STOPPED : result.reason;
+  if (result.ok && !o.signal?.aborted) return { id: summons.id, outcome: "done" };
+  // A tool ended by `wakectl stop` exits like a failure; the app hears why,
+  // and what Wake had already committed or sent.
+  const reason = o.signal?.aborted
+    ? [STOPPED, finished?.reached].filter(Boolean).join(" ")
+    : result.reason;
   return { id: summons.id, outcome: "failed", ...(reason ? { reason } : {}) };
 }

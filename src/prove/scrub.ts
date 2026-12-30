@@ -6,6 +6,7 @@
 // a secret would no longer look like one.
 import { homedir, hostname, userInfo } from "node:os";
 import { basename } from "node:path";
+import { secretsIn } from "../finish/secrets";
 
 /** More than this is cut before any rule reads it. */
 const MOST_READ = 100_000;
@@ -75,6 +76,8 @@ export function scrub(text: string, folders: readonly string[], most: number): s
     if (folder.length > 1) out = out.replaceAll(`${folder}/`, "").replaceAll(folder, ".");
   }
   for (const [rule, by] of RULES) out = out.replace(rule, by);
+  // And the shapes a run's commit is refused for.
+  for (const { value } of secretsIn(out)) out = out.replaceAll(value, HIDDEN);
   for (const [name, by] of [
     [homedir(), "~"],
     [hostname(), "this-machine"],

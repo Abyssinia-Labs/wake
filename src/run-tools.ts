@@ -16,13 +16,16 @@ export class Refused extends Error {
 }
 
 /** Settings no repository may change for a command that runs with the person's sign-in. */
-const SAFE_GIT = [
+export const SAFE_GIT = [
   "-c",
   "core.hooksPath=/dev/null",
   "-c",
   "core.fsmonitor=false",
   "-c",
   "protocol.ext.allow=never",
+  // A cache of the history, in a folder a run can write: only the commits themselves count.
+  "-c",
+  "core.commitGraph=false",
 ];
 
 function gitBase(r: FenceRecord): string[] {
@@ -30,26 +33,16 @@ function gitBase(r: FenceRecord): string[] {
 }
 
 /** A check reads a change and answers; it has no branch, and may say nothing with the person's sign-in. */
-function noCheck(r: FenceRecord): void {
+export function noCheck(r: FenceRecord): void {
   if (r.check) {
     throw new Refused("This run checks a commit: it can't push, fetch or use gh.");
   }
 }
 
-export function pushArgs(r: FenceRecord): string[] {
-  noCheck(r);
-  if (r.branch.toLowerCase() === r.defaultBranch.toLowerCase()) {
-    throw new Refused(`${r.branch} is the default branch; a run never pushes it.`);
-  }
-  const ref = `refs/heads/${r.branch}`;
-  // No --set-upstream: it writes the clone's config, which the next push
-  // would then find changed and refuse (run-fence.ts, configHash).
-  return [...gitBase(r), "push", "origin", `${ref}:${ref}`];
-}
-
+/** Not into submodules: git would run there with the settings of whatever the run put in the folder. */
 export function fetchArgs(r: FenceRecord): string[] {
   noCheck(r);
-  return [...gitBase(r), "fetch", "origin", "--prune", "--quiet"];
+  return [...gitBase(r), "fetch", "--no-recurse-submodules", "origin", "--prune", "--quiet"];
 }
 
 type Verb = {

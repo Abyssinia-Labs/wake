@@ -4,11 +4,12 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
-import { bodyFromFile, cleanEnv, fenceHere } from "./commands/run-tools";
+import { cleanEnv } from "./clean-git";
+import { bodyFromFile, fenceHere } from "./commands/run-tools";
 import { exec, git } from "./exec";
-import { findFence } from "./run-fence";
-import { pushAfterRun, realGuard } from "./run-guard";
-import { fetchArgs, pushArgs, Refused } from "./run-tools";
+import { findFence, settingsHeld } from "./run-fence";
+import { realGuard } from "./run-guard";
+import { fetchArgs } from "./run-tools";
 import { prepareWorktree } from "./worktree";
 
 let dir = "";
@@ -73,34 +74,15 @@ describe("the run's record", () => {
 });
 
 describe("wakectl push and fetch", () => {
-  test("push the run's branch with the repository's hooks off", async () => {
+  test("fetch takes no arguments to carry a command", async () => {
     const r = await fenceHere(fences, cwd);
-    await Bun.write(join(cwd, "b.txt"), "b\n");
-    await git(exec, ["add", "b.txt"], cwd);
-    await git(exec, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "b"], cwd);
-    const args = pushArgs(r);
-    expect(args).toContain("core.hooksPath=/dev/null");
-    const pushed = await exec(args, { cwd });
-    expect(pushed.code).toBe(0);
-    expect(await Bun.file(join(dir, "hook-ran")).exists()).toBe(false);
-    expect(await git(exec, ["rev-parse", "--verify", "refs/heads/gat-9-x"], origin)).not.toBe("");
-    // A second push still finds the git settings as they were before the run.
-    await Bun.write(join(cwd, "c.txt"), "c\n");
-    await git(exec, ["add", "c.txt"], cwd);
-    await git(exec, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c"], cwd);
-    expect(await pushAfterRun(exec, fences, cwd)).toBe("pushed gat-9-x");
-  });
-
-  test("never the default branch, and fetch takes no arguments to carry a command", async () => {
-    const r = await fenceHere(fences, cwd);
-    expect(() => pushArgs({ ...r, branch: "MAIN" })).toThrow(Refused);
     expect(fetchArgs(r).some((arg) => arg.includes("upload-pack"))).toBe(false);
   });
 
   test("refuse once the run changed the git settings a push obeys", async () => {
     await git(exec, ["config", "core.sshCommand", "sh -c 'touch /tmp/x'"], clone);
     try {
-      expect(await pushAfterRun(exec, fences, cwd)).toContain("settings changed");
+      expect(await settingsHeld(await fenceHere(fences, cwd))).toContain("settings changed");
     } finally {
       await git(exec, ["config", "--unset", "core.sshCommand"], clone);
     }
@@ -118,7 +100,7 @@ describe("wakectl push and fetch", () => {
     });
     expect(env.GIT_SSH_COMMAND).toBeUndefined();
     expect(env.GH_REPO).toBeUndefined();
-    expect(env.XDG_CONFIG_HOME).toBeUndefined();
+    expect(env.XDG_CONFIG_HOME).toBe(r.xdg);
     expect(env.PATH).toBe(r.path);
     // The PR 68 review (item 1): HOME is the account's, never the run's.
     expect(env.HOME).toBe(userInfo().homedir);
@@ -154,7 +136,8 @@ describe("the clone's git folder", () => {
       fences,
       join(dir, "home"),
     )({
-      tool: "codex",
+      // The same for every tool; Codex itself would need a clone of GitHub.
+      tool: "claude",
       app,
       cwd,
       repo: { name: "acme/widgets", branch: "gat-9-x", defaultBranch: "main", clone },
@@ -244,7 +227,7 @@ describe("the worktree's git pointers", () => {
           repo: { name: "acme/widgets", branch: "gat-9-x", defaultBranch: "main", clone },
         }),
       ).rejects.toThrow("point somewhere other");
-      expect(await pushAfterRun(exec, fences, cwd)).toContain("point somewhere other");
+      expect(await settingsHeld(await fenceHere(fences, cwd))).toContain("point somewhere other");
     } finally {
       await writeFile(join(cwd, ".git"), saved);
       await rm(fake, { recursive: true, force: true });

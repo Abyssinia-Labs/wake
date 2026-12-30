@@ -48,6 +48,8 @@ async function run(
     left?: number;
     signal?: AbortSignal;
     taken?: Taken;
+    /** Its log, once this has gone wrong. */
+    hears?: (line: string) => void;
   } = {},
 ) {
   const said: string[] = [];
@@ -67,7 +69,10 @@ async function run(
     onStart: () => {},
     left: () => o.left ?? 45 * 60_000,
     ...(o.signal ? { signal: o.signal } : {}),
-    onEvent: (line: string) => said.push(line),
+    onEvent: (line: string) => {
+      o.hears?.(line);
+      said.push(line);
+    },
     picture: async (bytes: Uint8Array) => {
       events.push(`picture ${bytes[2]}`);
       return takes(bytes[2] ?? 0);
@@ -209,6 +214,46 @@ describe("a picture of a fix", () => {
       expect(sent).toEqual([]);
       expect(said).toContain("one picture is with the app, without a proof");
     }
+  });
+
+  test("looks at the clock too, since what holds this machine up holds a timer up", async () => {
+    let slow = false;
+    const { events, sent } = await run(async () => ({ seen: seen() }), {
+      left: 2 * 60_000 + 400,
+      now: () => {
+        // A disk that hangs, before the timer had its turn.
+        if (slow) Bun.sleepSync(600);
+        return allowed;
+      },
+      takes: () => {
+        slow = true;
+        return "id";
+      },
+    });
+    expect(events).toEqual(["picture 2"]);
+    expect(sent).toEqual([]);
+  });
+
+  test("costs the check nothing, whatever goes wrong on the way", async () => {
+    let broken = false;
+    const unread = await run(async () => ({ seen: seen() }), {
+      now: () => {
+        if (broken) throw new Error("the config is no JSON");
+        return allowed;
+      },
+      takes: (n) => {
+        broken = n === 1;
+        return `id-${n}`;
+      },
+    });
+    // It answers, and the log still knows where the pictures are.
+    expect(unread.sent).toEqual([]);
+    expect(unread.said).toContain("can't be read: the config is no JSON");
+    expect(unread.said).toContain("both pictures are with the app, without a proof");
+    const hears = (): void => {
+      throw new Error("the disk is full");
+    };
+    expect((await run(async () => ({ seen: seen() }), { hears })).sent).toHaveLength(1);
   });
 
   test("whoever looks hears of a stop at once, and of the end of its time", async () => {

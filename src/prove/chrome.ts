@@ -26,6 +26,8 @@ export type Chrome = {
 
 /** What stopped it, in Wake's own words alone: Chrome's can hold the page's. */
 export class ChromeError extends Error {}
+/** An answer that never came. */
+export class NoAnswer extends ChromeError {}
 
 /** None of its answers is waited for without an end, and none until the whole look's. */
 const ANSWER_MS = 15_000;
@@ -96,6 +98,22 @@ async function endAll(group: number): Promise<void> {
   }
 }
 
+const remove = (folder: string): Promise<void> =>
+  rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+
+/** A folder of its own to run in, which isn't left behind half made. */
+async function newProfile(): Promise<string> {
+  const profile = await mkdtemp(join(tmpdir(), "wake-chrome-"));
+  try {
+    await mkdir(join(profile, "Default"));
+    await Bun.write(join(profile, "Default", "Preferences"), JSON.stringify(PREFERENCES));
+    return profile;
+  } catch (error) {
+    await remove(profile).catch(() => undefined);
+    throw error;
+  }
+}
+
 export async function startChrome(
   program: string,
   o: {
@@ -108,9 +126,7 @@ export async function startChrome(
   },
 ): Promise<Chrome> {
   const { host } = new URL(o.proxy);
-  const profile = await mkdtemp(join(tmpdir(), "wake-chrome-"));
-  await mkdir(join(profile, "Default"));
-  await Bun.write(join(profile, "Default", "Preferences"), JSON.stringify(PREFERENCES));
+  const profile = await newProfile();
   const proc = Bun.spawn(
     [
       ...["/bin/sh", "-c", PIPED, "sh", program, ...FLAGS],
@@ -189,7 +205,7 @@ export async function startChrome(
       const timer = setTimeout(() => {
         waiting.delete(id);
         const after = `within ${ms / 1000} seconds`;
-        one.reject(new ChromeError(`Chrome didn't answer ${method} ${after}`));
+        one.reject(new NoAnswer(`Chrome didn't answer ${method} ${after}`));
       }, ms);
       waiting.set(id, {
         resolve: (v) => {
@@ -214,7 +230,7 @@ export async function startChrome(
       await end();
       await proc.exited;
       await reading;
-      await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await remove(profile);
     },
   };
   try {
@@ -222,7 +238,7 @@ export async function startChrome(
     await chrome.send("Browser.getVersion");
   } catch (error) {
     const why = o.signal?.aborted ? "was stopped" : gone ? "ended" : "never said a word";
-    await chrome.close();
+    await chrome.close().catch(() => undefined);
     throw new ChromeError(`Chrome was started and ${why}`, { cause: error });
   }
   return chrome;

@@ -3,6 +3,7 @@
 // its owner made for this, and photographs it, with the fix and where one still runs what broke, without it. As with a request
 // (request.ts), it judges nothing, and it counts only while staging says
 // which version it runs, before the picture and after it.
+import { messageOf } from "../log";
 import { soon } from "../proc-end";
 import { type AccessToken, type Account, accountOf } from "./access";
 import { type Chrome, ChromeError, findChrome, startChrome } from "./chrome";
@@ -79,6 +80,7 @@ async function pictureOf(
         left: o.left,
         asked: (url) => asked.add(targetOf(url)),
         unsent,
+        note: (line) => o.say(`${origin}: ${line}`),
         ...(at.ask.access ? { access: at.ask.access } : {}),
         ...(account ? { account } : {}),
       }),
@@ -95,9 +97,14 @@ async function pictureOf(
     // Others' words can hold the page's, and one side's trouble is none of the other's.
     return { none: error instanceof ChromeError ? error.message : "Chrome couldn't open it" };
   } finally {
-    sayRefused(o, at, asked, way.refused);
-    if (chrome) await soon(chrome.close(), CLOSE_MS, undefined);
+    // Each goes, whatever became of the one before it.
     way.close();
+    if (chrome) {
+      await soon(chrome.close(), CLOSE_MS, undefined).catch((error: unknown) =>
+        o.say(`Chrome's folder is left behind: ${messageOf(error)}`),
+      );
+    }
+    sayRefused(o, at, asked, way.refused);
   }
 }
 
@@ -178,7 +185,8 @@ export async function signInNow(
   } catch (error) {
     return error instanceof ChromeError ? error.message : "Chrome couldn't open it";
   } finally {
-    if (chrome) await soon(chrome.close(), CLOSE_MS, undefined);
     way.close();
+    // It has its answer by now, whatever becomes of the folder.
+    if (chrome) await soon(chrome.close(), CLOSE_MS, undefined).catch(() => undefined);
   }
 }

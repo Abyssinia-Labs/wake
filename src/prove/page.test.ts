@@ -1,6 +1,6 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { isRecord } from "../contract";
-import { type Chrome, findChrome, startChrome } from "./chrome";
+import { type Chrome, findChrome, NoAnswer, startChrome } from "./chrome";
 import { type PageOptions, photograph } from "./page";
 import { openWay, type Way } from "./staging-proxy";
 import { chromeFlags, fakeStaging, PUBLIC } from "./test-staging";
@@ -178,7 +178,9 @@ describe.skipIf(program === null)("a page of staging", () => {
       </script>`;
     staging.answer(({ path }) => {
       const its = /^\/(\w+)\.js$/.exec(path)?.[1];
-      if (its) return new Response(`${post(`/from-${its}`)}fetch("/got-${its}")`, script);
+      // And one that a worker starts in turn, which a shared one can't.
+      const next = its === "worker" ? 'new Worker("/workers.js")' : "";
+      if (its) return new Response(`${post(`/from-${its}`)}fetch("/got-${its}");${next}`, script);
       return new Response(page, { headers: { "content-type": "text/html" } });
     });
     const { chrome: its, way: through } = await begin();
@@ -200,11 +202,12 @@ describe.skipIf(program === null)("a page of staging", () => {
       "GET /got-worker",
       "GET /got-shared",
       "GET /got-service",
+      "GET /got-workers",
     ];
     for (const one of got) expect(sent).toContain(one);
     // Chrome's own, for a page nobody opened: past Wake's hand, so never.
     expect(sent.filter((one) => one.includes("ahead"))).toEqual([]);
-    expect(unsent).toBe(8);
+    expect(unsent).toBe(9);
   }, 60_000);
 
   test("lets Chrome ask another host before a GET, and no script ask or prepare more", async () => {
@@ -268,6 +271,37 @@ describe.skipIf(program === null)("a page of staging", () => {
     expect(shot).toEqual({ none: "it was stopped" });
     expect(asked).toContain("Page.navigate");
     expect(asked).not.toContain("Page.captureScreenshot");
+  }, 60_000);
+
+  test("is none when a step fails that Wake's word depends on, and else the log says it", async () => {
+    const pages = { "/orders": `<p>words</p><script>new SharedWorker("/shared.js")</script>` };
+    /** What comes of it, and what was asked for, when `method` fails the `nth` time. */
+    const without = async (method: string, nth: number) => {
+      serve(pages);
+      const { chrome: its, way: through } = await begin();
+      const notes: string[] = [];
+      let calls = 0;
+      const send: Chrome["send"] = async (asked, ...more) => {
+        if (asked === method) calls += 1;
+        if (asked === method && calls === nth) throw new NoAnswer(`Chrome didn't answer ${asked}`);
+        return await its.send(asked, ...more);
+      };
+      const o = { origin: ORIGIN, path: "/orders", proxy: through.proxy, may: async () => true };
+      const note = (line: string): void => void notes.push(line);
+      const shot = await photograph({ ...its, send }, { ...o, left: () => 40_000, note });
+      const seen = staging.seen.map((one) => one.path);
+      await end();
+      staging.reset();
+      return { shot: "none" in shot ? shot.none : "a picture", notes, seen };
+    };
+    const document = await without("DOM.enable", 1);
+    expect(document).toEqual({ shot: "Chrome didn't answer DOM.enable", notes: [], seen: [] });
+    const worker = await without("Fetch.enable", 2);
+    expect(worker.shot).toBe("Chrome didn't answer Fetch.enable");
+    expect(worker.seen).toContain("/orders");
+    const sockets = await without("Network.enable", 1);
+    expect(sockets.shot).toBe("a picture");
+    expect(sockets.notes).toEqual(["Chrome didn't answer Network.enable"]);
   }, 60_000);
 
   test("keeps what is set, and none of what is typed", async () => {

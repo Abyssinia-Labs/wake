@@ -280,10 +280,15 @@ the proof that names them by the ids you gave:
 export const pictures: PictureHooks<DataModel> = {
   store: async (ctx, { id }, jpeg) => {
     const file = await ctx.storage.store(jpeg);
-    // Your own mutation: a row { check, file, named: false }, and false once the check has two.
-    if (await ctx.runMutation(internal.pictures.remember, { check: id, file })) return file;
-    await ctx.storage.delete(file);
-    return null;
+    let kept = false;
+    try {
+      // Your own mutation: a row { check, file, named: false }, and false once the check has two.
+      kept = await ctx.runMutation(internal.pictures.remember, { check: id, file });
+      return kept ? file : null;
+    } finally {
+      // Also when that failed: no sweep finds a file without its row.
+      if (!kept) await ctx.storage.delete(file);
+    }
   },
   keep: async (ctx, { id, proof }) => {
     const sent = await ctx.db.query("pictures").withIndex("by_check", (q) => q.eq("check", id)).collect();
@@ -319,7 +324,8 @@ export const sweep = internalMutation({
       .withIndex("by_named", (q) => q.eq("named", false).lt("_creationTime", old))
       .take(50);
     for (const one of left) {
-      await ctx.storage.delete(one.file);
+      // One that is gone already would stop it here each time.
+      if (await ctx.storage.getUrl(one.file)) await ctx.storage.delete(one.file);
       await ctx.db.delete(one._id);
     }
   },

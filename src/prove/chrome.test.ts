@@ -1,8 +1,8 @@
 // How Chrome is started, waited for and ended, with a program in its place:
 // what it says is this test's, and what never comes is waited for no longer
 // than its time.
-import { afterAll, beforeAll, expect, test } from "bun:test";
-import { chmod, mkdtemp, rm } from "node:fs/promises";
+import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
+import { chmod, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startChrome } from "./chrome";
@@ -74,4 +74,19 @@ test("a stop ends it at once, with all it started", async () => {
   await chrome.close();
   const late = startChrome("/bin/sleep", { proxy, signal: stop.signal });
   await expect(late).rejects.toThrow("Chrome was started and was stopped");
+});
+
+test("a folder that can't be made ready isn't left behind", async () => {
+  const [before, own] = [process.env.TMPDIR, join(dir, "own")];
+  await mkdir(own);
+  process.env.TMPDIR = own;
+  const write = spyOn(Bun, "write").mockRejectedValueOnce(new Error("the disk is full"));
+  try {
+    await expect(startChrome("/usr/bin/false", { proxy })).rejects.toThrow("the disk is full");
+    expect(await readdir(own)).toEqual([]);
+  } finally {
+    write.mockRestore();
+    if (before === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = before;
+  }
 });

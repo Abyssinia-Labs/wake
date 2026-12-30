@@ -170,7 +170,7 @@ export async function listen(): Promise<void> {
             void save();
           },
           report: (run) => place.started(summons.id, run),
-          prove: (proof) => place.prove(summons.id, proof),
+          prove: (proof, signal) => place.prove(summons.id, proof, signal),
           picture: (jpeg, signal) => place.picture(summons.id, jpeg, signal),
           // What it asks stays here, in the state file and the log; the app hears only that it waits.
           onWaiting: (waiting) => {

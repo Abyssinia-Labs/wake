@@ -1,6 +1,10 @@
 // A page of staging photographed in this machine's own Chrome (picture.ts):
 // on which address, for which version, and what its owner hears.
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { chmod, mkdtemp, rm } from "node:fs/promises";
+import { connect } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { findChrome } from "./chrome";
 import { lookAtPage, type PictureOptions } from "./picture";
 import type { StagingSetting } from "./staging";
@@ -165,3 +169,32 @@ test("nothing is opened without a Chrome, a listed staging or the fix on it", as
   });
   expect(pages()).toEqual([]);
 });
+
+test("a folder of Chrome's that can't be removed keeps nothing else open", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "wake-stuck-"));
+  const program = join(dir, "chrome");
+  const lines = [
+    "#!/bin/sh",
+    `echo "$HOME" > ${dir}/home`,
+    `for one in "$@"; do case "$one" in --proxy-server=*) echo "\${one#*=}" > ${dir}/proxy;; esac; done`,
+    'mkdir "$HOME/stuck"; touch "$HOME/stuck/a"; chmod 500 "$HOME/stuck"',
+  ];
+  await Bun.write(program, lines.join("\n"));
+  await chmod(program, 0o755);
+  try {
+    expect(await look({ settings: [fixed], chrome: { program, flags: [] } })).toEqual({
+      none: "https://staging.example: Chrome was started and ended",
+    });
+    const { hostname, port } = new URL((await Bun.file(join(dir, "proxy")).text()).trim());
+    const open = await new Promise((resolve) => {
+      const socket = connect({ host: hostname, port: Number(port) });
+      socket.on("connect", () => resolve(true)).on("error", () => resolve(false));
+    });
+    expect(open).toBe(false);
+  } finally {
+    const home = (await Bun.file(join(dir, "home")).text()).trim();
+    await chmod(join(home, "stuck"), 0o700).catch(() => undefined);
+    await rm(home, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 20_000);

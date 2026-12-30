@@ -11,6 +11,7 @@ import type { Summons } from "../contract";
 import type { Proof } from "../contract-prove";
 import type { Exec } from "../exec";
 import { EXACT_GIT } from "../launchers";
+import { messageOf } from "../log";
 import type { RunOptions } from "../run";
 import type { RunPlace } from "../run-place";
 import { deliver } from "./deliver";
@@ -32,6 +33,27 @@ export async function proveAnswer(
   place: RunPlace,
   o: RunOptions,
   work: ProveWork = proveTest,
+): Promise<string | undefined> {
+  try {
+    return await proveNow(summons, app, test, place, o, work);
+  } catch (error) {
+    // The check has its answer by now, and this only adds to it.
+    try {
+      o.onEvent?.(`making a proof stopped: ${messageOf(error)}`);
+    } catch {
+      // A log that can't be written is no reason either.
+    }
+    return "Wake hit an error on its machine";
+  }
+}
+
+async function proveNow(
+  summons: Summons,
+  app: PairedApp,
+  test: NamedTest,
+  place: RunPlace,
+  o: RunOptions,
+  work: ProveWork,
 ): Promise<string | undefined> {
   const { repo = "", commit = "", base = "" } = summons;
   const { clone, desk } = place;
@@ -82,7 +104,7 @@ export async function proveAnswer(
   }
   const { proof } = proved;
   const saw = `${titleOf(test)}: ${proof.before.result} without the fix, ${proof.after.result} with it`;
-  const taken = await deliver(proof, saw, summons, app, o, { over });
+  const taken = await deliver(proof, saw, summons, app, o, { left, signal });
   if (!shows(proof)) return against(proof);
   if (taken?.taken) return undefined;
   return taken

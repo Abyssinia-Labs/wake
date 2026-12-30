@@ -8,7 +8,7 @@
 // missed (the spec's "What Wake does", a known limit).
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { messageOf, note } from "./log";
-import { LIST_MS, type Listed, processes } from "./processes";
+import { LIST_MS, type Look, processes } from "./processes";
 
 /** How long a run's processes have to end by themselves once asked. */
 export const GRACE_MS = 10_000;
@@ -53,39 +53,53 @@ const going = new Set<Started>();
 let stuck: Saved[] = [];
 let file: string | undefined;
 let written = "";
+/** Said once until it works again. */
+let unsaved = false;
+/** The listener stops: nothing starts any more. */
+let closed = false;
 let timer: ReturnType<typeof setInterval> | undefined;
 
 const savedOf = (run: Started): Saved => ({ leader: run.leader, own: [...run.own] });
 
-function save(): void {
-  if (!file) return;
+/** Brings the file up to date; false when it couldn't be, and stays as it was. */
+function save(): boolean {
+  if (!file) return true;
   const agents = [...going].filter((run) => run.agent && run.own.size > 0).map(savedOf);
   const text = `${JSON.stringify([...stuck, ...agents])}\n`;
-  if (text === written) return;
+  if (text === written) return true;
   try {
     const part = `${file}.${process.pid}.part`;
     writeFileSync(part, text, { mode: 0o600 });
     renameSync(part, file);
     written = text;
+    unsaved = false;
   } catch (error) {
-    note(`Could not keep which runs are going: ${messageOf(error)}`);
+    if (!unsaved) {
+      note(
+        `Could not keep which runs are going, so what an earlier listener left stays: ${messageOf(error)}`,
+      );
+    }
+    unsaved = true;
   }
+  return !unsaved;
 }
 
 const isRunning = (child: Child | undefined): boolean =>
   child !== undefined && child.exitCode === null && child.signalCode === null;
 
 /**
- * Brings a run's processes up to date with `rows`: those written down that
+ * Brings a run's processes up to date with a listing: those written down that
  * are still the same, their children, and whatever is in a group that one
- * of them leads. Says how many numbers are another program's by now.
+ * of them leads. It counts for when it was taken: `led` is whether the run's
+ * own program was running as it was asked for, gone since or not. Says how
+ * many numbers are another program's by now.
  */
-function follow(run: Started, rows: readonly Listed[]): number {
+function follow(run: Started, { at, rows }: Look, led: boolean): number {
   const ours = new Map<number, string>();
   let strangers = 0;
   for (const row of rows) {
     const began = run.own.get(row.pid);
-    if (began === row.started || (row.pid === run.leader && isRunning(run.child))) {
+    if (began === row.started || (led && row.pid === run.leader)) {
       ours.set(row.pid, row.started);
     } else if (began !== undefined) strangers += 1;
   }
@@ -96,7 +110,7 @@ function follow(run: Started, rows: readonly Listed[]): number {
     }
   }
   run.own = ours;
-  run.sureAt = Date.now();
+  run.sureAt = at;
   return strangers;
 }
 
@@ -106,11 +120,11 @@ function follow(run: Started, rows: readonly Listed[]): number {
  */
 export async function lookNow(): Promise<boolean> {
   // Only those there now: a listing says nothing of one that starts after it began.
-  const runs = [...going];
+  const runs = [...going].map((run) => ({ run, led: isRunning(run.child) }));
   if (runs.length === 0) return true;
-  const rows = await processes();
-  if (!rows) return false;
-  for (const run of runs) follow(run, rows);
+  const look = await processes();
+  if (!look) return false;
+  for (const { run, led } of runs) follow(run, look, led);
   save();
   return true;
 }
@@ -154,35 +168,42 @@ function sayLeft(strangers: number): void {
 /**
  * Signals what is the run's at this moment; the whole group only while its
  * leader is. Waits for a listing no longer than processes.ts does, and
- * without one goes by what is written down, while that is sure.
+ * without one goes by what is written down, while that is sure. False when
+ * nothing may be signalled.
  */
-async function send(run: Started, name: NodeJS.Signals): Promise<void> {
-  const rows = await processes();
-  if (rows) {
-    sayLeft(follow(run, rows));
+async function send(run: Started, name: NodeJS.Signals): Promise<boolean> {
+  const led = isRunning(run.child);
+  const look = await processes();
+  if (look) {
+    sayLeft(follow(run, look, led));
     // Before anything is signalled: a listener that dies here leaves the next one all of it.
-    save();
+    // What an earlier one left is known nowhere else; a run of this one's own is, and ends all the same.
+    if (!save() && !run.child) return false;
   }
   isThere(run);
   const sure = Date.now() - run.sureAt < SURE_MS;
   const whole = isRunning(run.child) || (sure && run.own.has(run.leader));
   if (whole) signal(-run.leader, name);
-  if (!sure) return;
-  const group = new Set(rows?.filter((row) => row.group === run.leader).map((row) => row.pid));
+  if (!sure) return true;
+  const group = new Set(look?.rows.filter((row) => row.group === run.leader).map((row) => row.pid));
   for (const pid of run.own.keys()) {
     if (pid !== run.leader && !(whole && group.has(pid))) signal(pid, name);
   }
+  return true;
 }
 
 async function end(run: Started): Promise<void> {
   const gone = async (until: () => number): Promise<void> => {
     while (isThere(run) && Date.now() < until()) await Bun.sleep(LOOK_MS);
   };
-  await send(run, "SIGTERM");
+  if (!(await send(run, "SIGTERM"))) {
+    stuck.push(savedOf(run));
+    return;
+  }
   await gone(() => run.killAt);
   // Twice: one may have started another just before it was killed.
   for (let i = 0; i < 2 && isThere(run); i += 1) {
-    await send(run, "SIGKILL");
+    if (!(await send(run, "SIGKILL"))) break;
     const last = Date.now() + LAST_MS / 2;
     await gone(() => last);
   }
@@ -223,8 +244,12 @@ function begin(leader: number, agent: boolean, own: Started["own"], child?: Chil
 export const goingOn = (child: Child, agent: boolean): Started =>
   begin(child.pid, agent, new Map(), child);
 
-/** Ends every run that is going, one that starts meanwhile too: the listener stops, and its runs with it. */
+/** Asked right before anything is started, with nothing awaited in between. */
+export const isClosed = (): boolean => closed;
+
+/** Ends every run that is going, and lets none start from here on: the listener stops, and its runs with it. */
 export async function endAll(graceMs: number): Promise<void> {
+  closed = true;
   // Each of the two times it kills may wait for a listing.
   const last = Date.now() + graceMs + LAST_MS + 2 * LIST_MS;
   while (going.size > 0 && Date.now() < last) {
@@ -256,21 +281,21 @@ function readSaved(path: string): Saved[] {
  */
 export async function endLeftovers(path: string): Promise<number> {
   file = path;
+  closed = false;
   written = "";
   stuck = [];
   const saved = readSaved(path);
   if (saved.length === 0) return 0;
-  const rows = await processes();
-  if (!rows) {
+  const look = await processes();
+  if (!look) {
     stuck = saved;
     note("Runs an earlier listener left can't be told apart, so Wake leaves them alone.");
     return 0;
   }
   // Each stays in the file until all of it is gone, or is others' by now.
   const runs = saved.map(({ leader, own }) => begin(leader, true, new Map(own)));
-  sayLeft(runs.reduce((sum, run) => sum + follow(run, rows), 0));
+  sayLeft(runs.reduce((sum, run) => sum + follow(run, look, false), 0));
   const left = runs.filter((run) => run.own.size > 0);
-  save();
   await Promise.all(runs.map((run) => (left.includes(run) ? endRun(run) : forget(run))));
-  return left.length;
+  return left.length - stuck.length;
 }

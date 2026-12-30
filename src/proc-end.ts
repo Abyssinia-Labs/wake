@@ -66,13 +66,19 @@ export async function finishWithin<T>(
   o.signal?.addEventListener("abort", end, { once: true });
   try {
     if (o.signal?.aborted) end();
+    let atExit: Promise<unknown> | undefined;
     if (o.agent) {
       const seen = lookNow();
-      // Its children are nobody's once it is gone: those it had are written down by then.
-      proc.exited.then(lookNow, () => undefined);
+      atExit = proc.exited.then(lookNow);
+      atExit.catch(() => undefined);
       if (o.leaveNothing && !(await seen) && !ending) throw new CannotList();
     }
-    const value = await Promise.race([finished, left]);
+    // A listing taken while it ran may still be on its way, with children that are nobody's by now.
+    const closed = finished.then(async (value) => {
+      await atExit;
+      return value;
+    });
+    const value = await Promise.race([closed, left]);
     if (o.leaveNothing) end();
     // The program itself may be gone long before the last thing it started.
     await ending;

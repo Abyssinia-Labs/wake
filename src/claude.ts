@@ -11,6 +11,7 @@ import { runEnv, runGit } from "./launchers";
 import { modelArgs, type ToolModel } from "./models";
 import { finishWithin } from "./proc-end";
 import { CannotList, processes } from "./processes";
+import { isClosed } from "./run-groups";
 import type { CheckServers } from "./runners/codex-check";
 import { TOOL_NAMES } from "./tools";
 
@@ -219,7 +220,10 @@ async function eachLine(
 }
 
 export const spawnClaude: Spawn = async (args, o) => {
-  if (o.leaveNothing && !(await processes())) throw new CannotList();
+  const listed = !o.leaveNothing || (await processes()) !== null;
+  // Stopped while anything before this was waited for. Nothing may be awaited from here to the start.
+  if (o.signal?.aborted || isClosed()) return { code: 143, timedOut: false };
+  if (!listed) throw new CannotList();
   const proc = Bun.spawn(args, {
     cwd: o.cwd,
     // A process group of its own, which Wake can end whole (run-groups.ts).

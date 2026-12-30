@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exec } from "./exec";
 import { finishWithin } from "./proc-end";
-import { endAll } from "./run-groups";
+import { endAll, endLeftovers } from "./run-groups";
 import { alive, pidIn } from "./test-processes";
 
 const dir = await mkdtemp(join(tmpdir(), "wake-ends-"));
@@ -91,6 +91,10 @@ test("when the listener stops, everything that is going stops", async () => {
   expect(Date.now() - began).toBeLessThan(5_000);
   expect(alive(child)).toBe(false);
   expect((await run).timedOut).toBe(false);
+  // Nothing starts any more, until a listener does.
+  expect((await exec(["true"])).code).toBe(143);
+  await endLeftovers(join(dir, "groups.json"));
+  expect((await exec(["true"])).code).toBe(0);
 });
 
 test("a command with a time limit fails once it is over", async () => {

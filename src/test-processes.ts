@@ -1,4 +1,4 @@
-// What the tests of ending processes share (proc-end.test.ts, run-groups.test.ts).
+// What the tests of ending processes share (proc-end.test.ts, run-groups*.test.ts).
 /** Whether a process has this number now. */
 export const alive = (pid: number): boolean => {
   try {

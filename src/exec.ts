@@ -2,6 +2,7 @@
 // never a shell string, so nothing an app sends is ever parsed by a shell.
 
 import { finishWithin } from "./proc-end";
+import { isClosed } from "./run-groups";
 
 export type Result = { code: number; stdout: string; stderr: string };
 export type ExecOptions = {
@@ -16,7 +17,11 @@ export type Exec = (cmd: string[], options?: ExecOptions) => Promise<Result>;
 /** What `timeout` exits with for a command it ended. */
 const TIMED_OUT: Result = { code: 124, stdout: "", stderr: "It took too long, so Wake ended it." };
 
+/** For one asked for once the listener is stopping (run-groups.ts). */
+const CLOSED: Result = { code: 143, stdout: "", stderr: "Wake is stopping, so it starts nothing." };
+
 export const exec: Exec = async (cmd, options) => {
+  if (isClosed()) return CLOSED;
   const proc = Bun.spawn(cmd, {
     cwd: options?.cwd,
     // One with a time limit is ended with all it started (proc-end.ts).

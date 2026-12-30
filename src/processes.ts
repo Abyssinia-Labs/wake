@@ -15,7 +15,9 @@ export type Listed = {
 /** The longest anything waits for a listing. */
 export const LIST_MS = 2_000;
 
-type Listing = Promise<Listed[] | null>;
+/** What there was at `at`, whenever the answer came. */
+export type Look = { at: number; rows: Listed[] };
+type Listing = Promise<Look | null>;
 
 /** The last `ps`: one that even SIGKILL hasn't ended yet leaves no room for another. */
 let last: { readonly exitCode: number | null; readonly signalCode: string | null } | undefined;
@@ -41,6 +43,7 @@ async function inTime<T>(work: Promise<T>, late: () => void = () => {}): Promise
 }
 
 async function list(): Listing {
+  const at = Date.now();
   let rows: Listed[] = [];
   try {
     if (last && last.exitCode === null && last.signalCode === null) return null;
@@ -69,7 +72,7 @@ async function list(): Listing {
   // A list without this very process isn't one.
   if (rows.some((row) => row.pid === process.pid)) {
     warned = false;
-    return rows;
+    return { at, rows };
   }
   if (!warned) {
     note(

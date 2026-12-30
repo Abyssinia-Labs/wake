@@ -136,7 +136,8 @@ describe("the clone's git folder", () => {
       fences,
       join(dir, "home"),
     )({
-      tool: "codex",
+      // The same for every tool; Codex itself would need a clone of GitHub.
+      tool: "claude",
       app,
       cwd,
       repo: { name: "acme/widgets", branch: "gat-9-x", defaultBranch: "main", clone },

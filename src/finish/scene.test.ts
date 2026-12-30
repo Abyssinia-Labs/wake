@@ -81,9 +81,10 @@ export async function scene(
   const gh = join(dir, "gh");
   /** Changes the run's record: its gh and git are the test's. */
   const record = async (change: Record<string, string>): Promise<void> => {
-    const [name] = await readdir(fences);
-    const file = join(fences, name ?? "");
-    await writeFile(file, JSON.stringify({ ...(await Bun.file(file).json()), ...change }));
+    for (const name of await readdir(fences)) {
+      const file = join(fences, name);
+      await writeFile(file, JSON.stringify({ ...(await Bun.file(file).json()), ...change }));
+    }
   };
   const guard = async (tool: AgentTool = "codex", repo = "acme/widgets", at = cwd) => {
     await realGuard(

@@ -19,8 +19,8 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
   filter (Git LFS), and anything that looks like a secret. The app shows the reason, and the
   changes stay in the worktree.
 - **Work Wake couldn't deliver isn't lost.** When a push or pull request fails, the run fails and
-  names the commit, its branch and why. The commit stays there for you to push; no run of any tool
-  starts on that branch until you do, or take it off.
+  names the commit, its branch and why. The commit stays there for you to push. Wake doesn't try
+  again by itself, and commits no later Codex run on top of it until you push it or take it off.
 - **A Codex run you stop publishes nothing more.** `wakectl stop` also ends the commit, push or
   pull request Wake is at, and the app hears what had already gone out.
 
@@ -31,6 +31,9 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
   GitHub which branch is the default at the time of the push. It also refuses when the run's branch
   was deleted or changed on GitHub during the run, and when `origin` is an https address with a name
   or token in it. A failed Codex run no longer pushes commits that were already on its branch.
+- **Codex needs a clone that fetches from and pushes to the same repository.** In one that fetches
+  from upstream and pushes to your fork, a Codex run is refused before it starts, since Wake
+  couldn't deliver its work.
 
 ### Fixed
 
@@ -40,14 +43,19 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
   as `ssh://git@ssh.github.com:443/owner/name.git`.
 - **`$XDG_CONFIG_HOME` counts for a run's push and `wakectl gh`.** With your git or gh settings kept
   there, Wake's own git and gh didn't find them.
+- **Tidying keeps new files that git was told not to show.** With `status.showUntrackedFiles` set to
+  `no`, a worktree with files not yet added looked clean, and could be removed with them.
 
 ### Security
 
 - **A push or fetch by a run no longer goes into submodules.** Git would have run there, outside
   the sandbox, with the settings of whatever repository the run had put in that folder.
-- **Unfinished work stays with its repository.** When a clone's `origin` becomes another repository,
-  such as a fork, no run starts on a branch that still has uncommitted files or commits the new one
-  lacks. Wake now remembers which repository each branch's runs were for.
+- **A branch stays with the repository its first run was for.** When a clone's `origin` becomes
+  another repository, such as a fork, no run of any tool starts on a branch Wake already worked on,
+  so nothing left there reaches the new one. Point `origin` back, or delete the branch. The note is
+  in the clone's git config, as `branch.<name>.wakeRepository`.
+- **Two runs never share a worktree.** Runs on one branch of a clone now wait for each other even
+  when the clone's `origin` changed between them.
 - **Settings in files your git config includes count too.** Wake refuses to push or fetch when one
   of them changed during the run, and a push never takes tags along.
 - **Tidying a worktree no longer runs git filters.** A run could name one of your filters in

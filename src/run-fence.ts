@@ -41,6 +41,8 @@ export type FenceRecord = {
   message?: string;
   /** The run's branch on GitHub when the run began, or its own last push; "" when it wasn't there. */
   remote?: string;
+  /** The commit a Codex run's branch began at, when GitHub has or had it (branch-repository.ts). */
+  published?: string;
   /** The git config a push reads, as it was before the agent started. */
   configHash: string;
 };
@@ -72,7 +74,8 @@ async function settings(o: GitAt): Promise<string> {
  * are. A run that changed one (core.sshCommand, a remote's URL, an
  * insteadOf) would steer the person's credentials, so a tool refuses when
  * any differs from before the run. As git reads them, not file by file: a
- * file the config includes counts too (the PR 80 review, item 3).
+ * file the config includes counts too (the PR 80 review, item 3). Not what
+ * Wake itself keeps there of a branch: another run may begin meanwhile.
  */
 export async function configHash(
   o: GitAt & Pick<FenceRecord, "cwd">,
@@ -83,7 +86,9 @@ export async function configHash(
     const text = await fileIfAny(file);
     hash.update(`${file}\n${text ?? "\0absent"}\n`);
   }
-  hash.update(listed ?? (await settings(o)));
+  const all = (listed ?? (await settings(o))).split("\0");
+  const own = (i: number): boolean => /^branch\..+\.wake[a-z]+\n/s.test(all[i | 1] ?? "");
+  hash.update(all.filter((_, i) => !own(i)).join("\0"));
   return hash.digest("hex");
 }
 
@@ -147,7 +152,7 @@ function asRecord(v: unknown): FenceRecord | null {
   if (!strings.every((key) => typeof r[key] === "string")) return null;
   if (!isRepo(r.repo) || !isBranch(r.branch) || !isBranch(r.defaultBranch)) return null;
   if (r.gh !== null && typeof r.gh !== "string") return null;
-  for (const key of ["xdg", "message", "remote"]) {
+  for (const key of ["xdg", "message", "remote", "published"]) {
     if (r[key] !== undefined && typeof r[key] !== "string") return null;
   }
   return r as FenceRecord;

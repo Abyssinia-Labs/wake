@@ -3,7 +3,6 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { githubRepo } from "./destination";
 import { exec, git } from "./exec";
 import {
   as,
@@ -16,7 +15,7 @@ import {
   undelivered,
   why,
 } from "./finish/scene.test";
-import { repoFromRemote } from "./repos";
+import { githubRepo, repoFromRemote } from "./repos";
 
 // Dozens of git processes each, side by side.
 setDefaultTimeout(30_000);
@@ -44,9 +43,16 @@ describe("where a push goes", () => {
       const s = await scene();
       await git(exec, ["clone", "--quiet", "--bare", s.origin, s.other]);
       await git(exec, ["config", key, value], s.clone);
-      // There before the run, so it is no change of the run's.
-      await s.guard();
-      await undelivered(await changed(s), "somewhere other than acme/widgets");
+      const elsewhere = "this clone is now for acme/widgets, pushed to evil/widgets";
+      for (const tool of ["codex", "claude"] as const) {
+        expect(await why(s.guard(tool))).toContain(elsewhere);
+      }
+      // A branch no run was on yet: Codex's work couldn't be delivered; another tool's push is refused.
+      await git(exec, ["config", "--unset", `branch.${BRANCH}.wakeRepository`], s.clone);
+      expect(await why(s.guard())).toContain("both fetches from and pushes to acme/widgets");
+      expect(await why(s.guard("claude"))).toBe("done");
+      await commit(s, "-m", "private");
+      expect(await why(s.push())).toContain("somewhere other than acme/widgets");
       expect(await refs(s.other)).toBe("refs/heads/main");
     });
   }
@@ -67,6 +73,7 @@ describe("where a push goes", () => {
     for (const url of [
       "https://github.com/Acme/widgets.git",
       "https://github.com/acme/widgets",
+      "https://GitHub.com/acme/widgets.GIT",
       "git@github.com:acme/widgets.git",
       "ssh://git@github.com/acme/widgets.git",
       "ssh://git@github.com:22/acme/widgets.git",
@@ -141,20 +148,21 @@ describe("a destination that changes after Wake looked (the second review, item 
     expect(done.failed).not.toContain("no route to host");
     await script(ssh, works);
 
-    // Not by the run that is there, nor by a later one of any tool, to the
-    // same repository or another (the third review, item 1).
     await git(exec, ["init", "--quiet", "--bare", s.other]);
-    expect(await why(s.push())).toContain("has a commit of an earlier run that Wake couldn't push");
     for (const tool of ["codex", "claude", "cursor"] as const) {
-      expect(await why(s.next(tool))).toContain("that Wake couldn't push");
-      const said = await why(s.next(tool, "acme/other"));
-      expect(said).toContain("unfinished work for acme/widgets");
-      expect(said).toContain("now pushes to acme/other");
+      expect(await why(s.next(tool, "acme/other"))).toContain("belongs to acme/widgets");
     }
+    // In its own, Wake doesn't try it again by itself; a run that can push takes it along.
+    await s.next("codex");
+    await s.say();
+    expect((await s.finish()).failed).toContain("has commits GitHub lacked");
     expect(await s.pushed()).toBe("");
+    await s.next("claude");
+    await s.push();
+    expect(await s.pushed()).toContain("Add a thing");
     expect(await refs(s.other)).toBe("");
     expect(await s.opened()).toBe(false);
-    expect((await readdir(s.wake)).sort()).toEqual(["bin", "fences", "work"]);
+    expect((await readdir(s.wake)).sort()).toEqual(["bin", "fences"]);
   });
 });
 

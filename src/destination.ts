@@ -6,25 +6,14 @@
 // pushed to as an address, with no remote and no rewrite left that could
 // lead it elsewhere (the PR 80 reviews).
 import { join } from "node:path";
+import { notePushed } from "./branch-repository";
 import { cleanEnv, cleanGit, type GitAt, type Spawned, spawn } from "./clean-git";
 import { isBranch } from "./contract";
 import { bareGit } from "./finish/private-git";
 import { fileIfAny } from "./read-file";
+import { githubRepo } from "./repos";
 import { type FenceRecord, heldSettings, type Setting } from "./run-fence";
 import { Refused, SAFE_GIT } from "./run-tools";
-
-/**
- * `owner/name` of an address on GitHub itself, in the forms git sends there
- * and no other. `git@github.com/owner/name`, with no colon, is a folder on
- * this machine to git, and what is before an `@` in an https address can
- * itself end the host's name (`https://elsewhere?@github.com/…`).
- */
-export function githubRepo(url: string): string | null {
-  const match = url.match(
-    /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com(?::22)?\/|ssh:\/\/git@ssh\.github\.com:443\/)([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/,
-  );
-  return match ? `${match[1]}/${match[2]}`.toLowerCase() : null;
-}
 
 /** Settings as a git config file. */
 function configText(settings: readonly Setting[]): string {
@@ -153,6 +142,8 @@ async function open(
       `refs/remotes/origin/${r.branch}`,
       commit,
     ]).catch(() => {});
+    // Should this fail, a merge that leaves the commit nowhere on GitHub makes it look unpushed.
+    await notePushed(r, commit).catch(() => {});
   };
   return { defaultBranch, push, remove };
 }

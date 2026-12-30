@@ -32,21 +32,14 @@ async function tip(r: Run): Promise<string> {
 }
 
 /**
- * Refuses to build on what Wake didn't check: a commit that is on no branch
- * of origin and wasn't when Wake last saw it there, and anything staged.
- * Codex can do neither, so both are somebody's work (the PR 80 reviews).
+ * Refuses to build on what Wake didn't check: a commit GitHub didn't have
+ * when the run began, and anything staged. Codex can do neither, so both are
+ * somebody's work (the PR 80 reviews).
  */
-async function onlyTheRuns(
-  r: Run,
-  p: PrivateGit,
-  head: string,
-  onGitHub: string | undefined,
-): Promise<void> {
-  const known = ["--not", "--remotes=origin", ...(onGitHub ? [onGitHub] : [])];
-  const own = await cleanGit(r, ["rev-list", "--count", "--ignore-missing", head, ...known]);
-  if (own !== "0") {
+async function onlyTheRuns(r: Run, p: PrivateGit, head: string): Promise<void> {
+  if (head !== r.published) {
     throw new Refused(
-      `${r.branch} has commits GitHub lacks, which Wake won't publish by itself; push them or take them off the branch first`,
+      `${r.branch} has commits GitHub lacked when the run began, which Wake won't publish by itself; push them or take them off the branch, then ask again`,
     );
   }
   const staged = await p.git(["diff-index", "--cached", "--ita-visible-in-index", "--raw", head]);
@@ -70,10 +63,9 @@ export async function commitRun(
   r: Run,
   p: PrivateGit,
   m: Message,
-  onGitHub: string | undefined,
 ): Promise<{ commit: string; files: number } | null> {
   const head = await tip(r);
-  await onlyTheRuns(r, p, head, onGitHub);
+  await onlyTheRuns(r, p, head);
   const tree = await stage(r, p);
   const changes = await changesBetween(p, head, tree);
   if (changes.length === 0) return null;

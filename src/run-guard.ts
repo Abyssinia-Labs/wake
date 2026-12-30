@@ -5,7 +5,7 @@
 import { readdir, readlink, realpath } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
-import { startWork } from "./branch-work";
+import { claimBranch, publishedTip } from "./branch-repository";
 import { readSignIn } from "./claude-user";
 import { cleanGit } from "./clean-git";
 import type { HookCommand } from "./commands/hook";
@@ -146,7 +146,9 @@ export function realGuard(
       // An earlier run's message, or a person's draft, never commits this run's changes.
       const message = o.tool === "codex" ? await messageStamp(cwd) : "";
       const at = { ...where, git, path, ...(xdg ? { xdg } : {}) };
-      await startWork(dirname(fences), { ...at, branch: o.repo.branch }, cwd);
+      const branch = { ...at, repo: o.repo.name, branch: o.repo.branch };
+      await claimBranch(branch, o.tool);
+      const published = o.tool === "codex" ? await publishedTip(branch) : undefined;
       const tracking = `refs/remotes/origin/${o.repo.branch}`;
       const record: FenceRecord = {
         ...where,
@@ -159,6 +161,7 @@ export function realGuard(
         path,
         ...(xdg ? { xdg } : {}),
         ...(message ? { message } : {}),
+        ...(published ? { published } : {}),
         // Fetched just now (worktree.ts); any later fetch, another run's too, may move it.
         remote: (await cleanGit(at, ["rev-parse", "-q", "--verify", tracking])) ?? "",
         configHash: await configHash(at),

@@ -62,10 +62,12 @@ Codex.
 - A push to the branch that is GitHub's default at that moment, to any
   repository but the one the run was summoned for, or to a branch that was
   deleted or changed on GitHub during the run. A commit it couldn't push
-  stays on its branch for you, and no run starts there until you push it
-  or take it off.
-- A run on a branch with unfinished work for another repository, after you
-  point the clone's `origin` elsewhere.
+  stays on its branch for you to push.
+- A run of any tool on a branch that belongs to another repository, after
+  you point the clone's `origin` elsewhere. Point it back, or delete the
+  branch.
+- A Codex run in a clone that fetches from one repository and pushes to
+  another, since Wake couldn't deliver its work.
 - Your clone's git hooks, when it makes a worktree, and your repository's
   install scripts, when it installs dependencies.
 - MCP servers a branch lists for Cursor.

@@ -45,7 +45,8 @@ export async function hasChanges(dirs: GitDirs, path: string): Promise<boolean> 
   const at = gitAt(dirs);
   // Not into submodules, where git runs with that repository's settings; git
   // refuses to remove a worktree that has any.
-  const status = ["status", "--porcelain", "--ignore-submodules=all"];
+  // New files too, whatever `status.showUntrackedFiles` says.
+  const status = ["status", "--porcelain", "--ignore-submodules=all", "--untracked-files=normal"];
   return (await cleanGit(at, ["--work-tree", path, ...(await noFilters(at)), ...status])) !== "";
 }
 

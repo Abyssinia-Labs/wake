@@ -29,7 +29,7 @@ describe("which commit is pushed (item 2)", () => {
     const s = await changed(await scene());
     await git(exec, [...as, "commit", "-q", "--allow-empty", "-m", "theirs"], s.cwd);
     const done = await s.finish();
-    expect(done.failed).toContain("has commits GitHub lacks");
+    expect(done.failed).toContain("has commits GitHub lacked");
     expect(await s.pushed()).toBe("");
     // Pushed by whoever made it, it is no longer Wake's to refuse.
     await git(exec, ["push", "--quiet", "origin", BRANCH], s.cwd);
@@ -256,7 +256,7 @@ test.concurrent("a message written while Wake commits with another stays", async
 test.concurrent("an error from git is one, never nothing to push", async () => {
   const s = await changed(await scene());
   const broken = join(s.dir, "git");
-  await script(broken, `#!/bin/sh\ncase "$*" in *rev-list*) exit 128;; esac\nexec git "$@"\n`);
+  await script(broken, `#!/bin/sh\ncase "$*" in *symbolic-ref*) exit 128;; esac\nexec git "$@"\n`);
   await s.record({ git: broken });
   expect((await s.finish()).failed).toContain("git or GitHub failed");
   expect(await Bun.file(join(s.cwd, MESSAGE_FILE)).exists()).toBe(true);

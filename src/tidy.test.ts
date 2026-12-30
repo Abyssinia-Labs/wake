@@ -73,6 +73,8 @@ beforeAll(async () => {
   await commit(clone, "README.md");
   await git(exec, ["push", "-q", "origin", "main"], clone);
   await git(exec, ["remote", "set-head", "origin", "main"], clone);
+  // A person's own way to look at status hides no work from Wake.
+  await git(exec, ["config", "status.showUntrackedFiles", "no"], clone);
 
   // Merged into main and pushed, two days ago; and one merged an hour ago.
   for (const [branch, ago] of [

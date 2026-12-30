@@ -145,6 +145,7 @@ describe("nothing the run or the repository plants is run", () => {
     expect(await own.ran()).toBe(false);
     // The PR 80 review, item 8: or one the clone keeps to itself.
     await writeFile(join(own.clone, ".git", "info", "attributes"), "*.dat filter=evil\n");
+    await own.guard();
     await own.write("a.dat", "a\n");
     await own.say();
     expect((await own.finish()).failed).toContain("a.dat goes through a git filter");

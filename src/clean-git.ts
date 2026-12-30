@@ -89,11 +89,12 @@ export function lastLine(text: string): string {
 }
 
 /** Git in the worktree's real git folder, hooks off, started away from the worktree. */
-export async function cleanGit(r: GitAt, args: string[]): Promise<string | null> {
+export async function cleanGit(r: GitAt, args: string[], stdin?: string): Promise<string | null> {
   const done = await spawn([r.git, ...SAFE_GIT, "--git-dir", r.gitDir, ...args], {
     cwd: r.commonDir,
     env: cleanEnv(r),
     signal: r.signal,
+    ...(stdin === undefined ? {} : { stdin }),
   });
   if (done.code === 1) return null;
   if (done.code !== 0) throw new Error(`git ${args[0]} failed: ${complaint(done.stderr)}`);

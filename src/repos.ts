@@ -11,10 +11,23 @@ export function repoFromRemote(url: string): string | null {
     .trim()
     // GitHub's SSH over port 443 is `ssh://git@ssh.github.com:443/owner/name`.
     .match(
-      /github\.com(?::(?:22|443)(?=\/))?[:/]+([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/,
+      /github\.com(?::(?:22|443)(?=\/))?[:/]+([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/i,
     );
   if (!match?.[1] || !match[2]) return null;
   return `${match[1]}/${match[2]}`.toLowerCase();
+}
+
+/**
+ * `owner/name` of an address on GitHub itself, in the forms git sends there
+ * and no other. `git@github.com/owner/name`, with no colon, is a folder on
+ * this machine to git, and what is before an `@` in an https address can
+ * itself end the host's name (`https://elsewhere?@github.com/…`).
+ */
+export function githubRepo(url: string): string | null {
+  const match = url.match(
+    /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com(?::22)?\/|ssh:\/\/git@ssh\.github\.com:443\/)([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/i,
+  );
+  return match ? `${match[1]}/${match[2]}`.toLowerCase() : null;
 }
 
 async function isDirectory(path: string): Promise<boolean> {

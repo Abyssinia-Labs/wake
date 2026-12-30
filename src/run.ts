@@ -1,6 +1,6 @@
 // One summons, from a won claim to an outcome: find the clone, prepare the
 // worktree (or a room, when there is no repository), start Claude Code.
-import { mkdir } from "node:fs/promises";
+import { mkdir, realpath } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { type ClaudeResult, type ClaudeRun, runClaude } from "./claude";
 import { checkClone } from "./clone-guard";
@@ -153,10 +153,11 @@ export async function runSummons(
   app: PairedApp,
   o: Parameters<typeof runOne>[3],
 ): Promise<Outcome> {
-  if (!summons.repo || !summons.branch) return await runOne(summons, run, app, o);
-  return await oneAtATime(`${summons.repo.toLowerCase()}#${summons.branch}`, () =>
-    runOne(summons, run, app, o),
-  );
+  if (!summons.repo || !summons.branch) return await runOne(summons, run, app, o, null);
+  // By clone, not repository: its origin may change, and its worktree is the same one.
+  const clone = await findClone(o.deps.exec, summons.repo, o.config.roots);
+  const key = clone ? await realpath(join(clone, ".git")) : summons.repo.toLowerCase();
+  return await oneAtATime(`${key}#${summons.branch}`, () => runOne(summons, run, app, o, clone));
 }
 
 async function runOne(
@@ -179,6 +180,8 @@ async function runOne(
     /** When a run in herdr stops on a question for its owner, and when it goes on. */
     onWaiting?: (waiting: Waiting | null) => void;
   },
+  /** The clone whose branch this run has to itself. */
+  held: string | null,
 ): Promise<Outcome> {
   // Stopped while it waited its turn on the branch: nothing starts.
   if (o.signal?.aborted) return { id: summons.id, outcome: "failed", reason: STOPPED };
@@ -201,7 +204,8 @@ async function runOne(
       };
     }
     const found = await findClone(o.deps.exec, summons.repo, o.config.roots);
-    if (!found) {
+    // Looked for again: its origin may have changed while the run waited its turn.
+    if (!found || found !== held) {
       return {
         id: summons.id,
         outcome: "failed",

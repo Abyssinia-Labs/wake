@@ -292,7 +292,7 @@ it in the worktree when the change:
 
 It also refuses when the clone's git settings changed during the run or
 include a file of the worktree, when something is staged there, when the
-branch has commits that never were on GitHub, when the worktree is on
+branch had commits GitHub lacked when the run began, when the worktree is on
 another branch or in the middle of a merge, when the repository has a
 `wake-commit.md` of its own (in any case), or when your git's ignore list
 (`core.excludesFile`, `.git/info/exclude`) can't be read. The check for
@@ -302,11 +302,10 @@ Wake pushes that one commit, and nothing else. When the push fails, or the
 pull request can't be opened, the run fails and names the commit and why;
 `wakectl logs` has the worktree's folder and git's own words. The commit
 stays on its branch there, and delivering it is up to you: Wake doesn't try
-again, and starts no run of any tool on that branch until you push the
-commit or take it off. Nor does it start one when the clone's `origin` has
-become another repository and the branch still has uncommitted files or
-commits the new one lacks. When you stop the run while Wake is at this, it
-goes no further, and the app hears what had already gone out.
+again, and commits no later Codex run on top of it until you push it or take
+it off. A Claude Code or Cursor run on that branch pushes it along with its
+own commits. When you stop the run while Wake is at this, it goes no
+further, and the app hears what had already gone out.
 
 **Where a run may push.** Before any run's push, `wakectl push` included,
 Wake asks GitHub for the default branch and refuses to push that one. It
@@ -319,6 +318,19 @@ run. The clone's `origin` has to be a plain GitHub address:
 give the clone its new address (`git remote set-url origin …`): Wake
 compares names, and doesn't follow GitHub's redirects to tell that two are
 the same.
+
+**A branch belongs to one repository.** The first run on a branch notes the
+repository in the clone's git config, as `branch.<name>.wakeRepository`,
+with where the clone pushes when that is elsewhere. When either has changed,
+such as after you point `origin` at a fork, no run of any tool starts on
+that branch, whether or not it has work left: point `origin` back, or delete
+the branch. When the repository only got a new name, take the note off with
+`git config --unset branch.<name>.wakeRepository`. Files you carry to a new
+branch yourself (`git switch -c`) go without a note.
+
+A clone that fetches from one repository and pushes to another isn't
+supported for Codex: its run is refused before it starts, as Wake couldn't
+deliver the work.
 
 **What an app can claim.** An app names itself when it pairs, and a run
 may use the MCP server of that name. So Wake pairs one domain per name,

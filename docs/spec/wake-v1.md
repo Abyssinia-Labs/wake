@@ -960,9 +960,9 @@ owner's setting read again, the one end. Beside that:
   else is refused, the question a browser asks another address first
   (`OPTIONS`) included, and `detail` says how many were. That alone is no
   reason for no picture, and what a page loads that way is missing on it.
-  **A WebSocket to a listed address stays open**, since
-  some pages show nothing without one, and Wake can't tell what goes over it:
-  a page that changes something that way by itself does so here too.
+  **A WebSocket to a listed address stays open**, since some pages show
+  nothing without one, and Wake can't tell what goes over it: a page that
+  changes something that way by itself does so here too.
 - No script of the page runs any more when the picture is made. Wake empties
   what is typed first: text, numbers, dates, searches, passwords, file names
   and anything else that can be written in. What is only set stays, since it

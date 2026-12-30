@@ -323,9 +323,8 @@ wakectl staging allow acme/widgets --url https://staging.example.com \
 - Looking changes nothing: only `GET` and `HEAD` go out. Whatever else the
   page tries is refused, and the picture says how many times. A page that
   loads its content with `POST`, as GraphQL often does, shows without it. A
-  WebSocket to
-  an address you list stays open, since some pages show nothing without one:
-  what your page changes over it by itself, it changes here too.
+  WebSocket to an address you list stays open, since some pages show nothing
+  without one: what your page changes over it by itself, it changes here too.
 - What is typed into a field is emptied first, file names included. What is
   only set stays, since a fix is often about it: checkboxes, radio buttons,
   sliders and the choice of a list.

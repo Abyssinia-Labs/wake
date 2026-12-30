@@ -1,8 +1,8 @@
 // One page of a staging, opened in this machine's Chrome and photographed,
 // or the reason why there is no picture. Everything it loads goes through
 // Wake's proxy, and each request asks first whether its owner still allows
-// it: a GET or HEAD, since looking at a page is to change nothing, and what
-// signs in alone may be a POST. The page is stopped before anything is
+// it: a GET or HEAD, since looking at a page is to change nothing, with the
+// question Chrome asks before one, and what signs in alone may be a POST. The page is stopped before anything is
 // blanked, so that what was read is what the picture shows.
 import { isRecord } from "../contract";
 import { type AccessToken, type Account, accessHeaders } from "./access";
@@ -51,6 +51,23 @@ type Page = {
 
 const word = (v: unknown): string => (typeof v === "string" ? v : "");
 
+const READS = /^(?:GET|HEAD)$/;
+
+/**
+ * Whether it only reads, or is the question Chrome asks another host before
+ * that. Chrome doesn't call it a preflight here, but no script can set the
+ * header it asks with: one that sends an OPTIONS itself has none on it, or
+ * Chrome's own, which then asks for OPTIONS.
+ */
+function reads({ method, headers }: Record<string, unknown>): boolean {
+  if (READS.test(word(method))) return true;
+  if (method !== "OPTIONS" || !isRecord(headers)) return false;
+  const asks = Object.entries(headers).filter(([name]) =>
+    /^access-control-request-method$/i.test(name),
+  );
+  return asks.length === 1 && asks.every(([, what]) => READS.test(word(what)));
+}
+
 /** Whether a URL carries `secret`, in any of the ways one is written there. */
 function inAddress(url: string, secret: string): boolean {
   const query = new URLSearchParams({ a: secret }).toString().slice(2);
@@ -98,8 +115,7 @@ async function openPage(chrome: Chrome, o: PageOptions): Promise<Page> {
     if (!(await o.may().catch(() => false))) return await fail(requestId, session);
     const asked = isRecord(request) ? request : {};
     const its = URL.parse(word(asked.url))?.origin === o.origin;
-    const reads = /^(?:GET|HEAD)$/.test(word(asked.method));
-    if (!reads && !(signingIn && its && asked.method === "POST")) {
+    if (!reads(asked) && !(signingIn && its && asked.method === "POST")) {
       o.unsent?.();
       return await fail(requestId, session);
     }

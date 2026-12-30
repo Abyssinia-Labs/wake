@@ -207,6 +207,48 @@ describe.skipIf(program === null)("a page of staging", () => {
     expect(unsent).toBe(8);
   }, 60_000);
 
+  test("lets Chrome ask another host before a GET, and no script ask or prepare more", async () => {
+    const calls = (by: string): string => `
+      const other = (path, more) => fetch("${OTHER}/${by}-" + path, more).catch(() => {});
+      const asks = { "access-control-request-method": "GET" };
+      other("get", { headers: { authorization: "a" } });
+      other("post", { method: "POST", headers: { "x-a": "1" } });
+      other("options", { method: "OPTIONS" }); other("forged", { method: "OPTIONS", headers: asks });
+      fetch("/${by}-own", { method: "OPTIONS", headers: asks }).catch(() => {});
+      fetch("https://unlisted.example/a", { headers: { authorization: "a" } }).catch(() => {});`;
+    const cors = {
+      "access-control-allow-origin": ORIGIN,
+      "access-control-allow-headers": "authorization, x-a",
+      "access-control-allow-methods": "*",
+    };
+    staging.answer(({ host, path }) => {
+      if (host === "b.staging.example") return new Response("ok", { headers: cors });
+      if (path === "/worker.js") {
+        return new Response(calls("worker"), { headers: { "content-type": "text/javascript" } });
+      }
+      const page = `<!doctype html><p>words</p><script>${calls("page")}new Worker("/worker.js")</script>`;
+      return new Response(page, { headers: { "content-type": "text/html" } });
+    });
+    const { chrome: its, way: through } = await begin();
+    let unsent = 0;
+    const shot = await photograph(its, {
+      ...{ origin: ORIGIN, path: "/orders", proxy: through.proxy },
+      may: async () => true,
+      left: () => 40_000,
+      unsent: () => {
+        unsent += 1;
+      },
+    });
+    expect(shot).toHaveProperty("jpeg");
+    const sent = staging.seen
+      .filter((one) => one.host === "b.staging.example" || one.method !== "GET")
+      .map((one) => `${one.method} ${one.path}`);
+    const read = (by: string): string[] => [`OPTIONS /${by}-get`, `GET /${by}-get`];
+    expect(sent.sort()).toEqual([...read("page"), ...read("worker")].sort());
+    expect(unsent).toBe(8);
+    expect(through.refused).toContain("unlisted.example:443 isn't listed");
+  }, 60_000);
+
   test("isn't photographed once its owner took it back while it settled", async () => {
     serve({ "/orders": "<p>Orders</p>" });
     const { chrome: its, way: through } = await begin();

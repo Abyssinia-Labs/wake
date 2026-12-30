@@ -959,15 +959,16 @@ owner's setting read again, the one end. Beside that:
   one password field and one e-mail or text field in the same form, which it
   fills and sends with Enter. It presses nothing, and a page that wants more
   has no such picture. Neither the agent nor the app ever sees the account.
-- Its page can load only from the address and from
-  the others the owner listed for it (`--also`), all over `https` and at
-  public addresses. The page itself has to end at the address.
+- Its page can load only from the address and from the others the owner
+  listed for it (`--also`), all over `https` and at public addresses. The
+  page itself has to end at the address.
 - Only `GET` and `HEAD` go out, whichever part of the page asks. Everything
-  else is refused, the question a browser asks another address first
-  (`OPTIONS`) included, and `detail` says how many were. The one exception is
-  a `POST` to the address itself while Wake signs in: from sending the form
-  until it is gone. That alone is no
-  reason for no picture, and what a page loads that way is missing on it.
+  else is refused, and `detail` says how many were. That alone is no reason
+  for no picture, and what a page loads that way is missing on it. Two things
+  go out beside them: the question a browser itself asks another listed
+  address before a `GET` or `HEAD` (an `OPTIONS` preflight, never one for
+  another method, nor an `OPTIONS` that a script sends), and a `POST` to the
+  address itself while Wake signs in, from sending the form until it is gone.
   **A WebSocket to a listed address stays open**, since some pages show
   nothing without one, and Wake can't tell what goes over it: a page that
   changes something that way by itself does so here too.
@@ -979,8 +980,9 @@ owner's setting read again, the one end. Beside that:
   its frames and shadow roots too, the choices and the words beside such a
   control included. The account's e-mail or name is blanked wherever it
   shows. Where the text holds the account's password, or anything Wake would
-  take out of an output, there is no picture, and none where a part of the page can't be
-  read, such as a PDF. The machine's log says which kind of thing it was.
+  take out of an output, there is no picture, and none where a part of the
+  page can't be read, such as a PDF. The machine's log says which kind of
+  thing it was.
 - The owner's setting is read once more right before the picture is taken.
 - **What it can't see** is what is drawn: text in an image, a video or a
   canvas goes with the picture as it is, and so does a secret whose pieces

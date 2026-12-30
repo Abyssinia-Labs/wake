@@ -306,7 +306,8 @@ Cursor run's MCP servers only when the branch lists none of its own.
 
 **A check changes nothing.** The Codex run that checks an incident's fix
 has less than any other: no branch, git's folder read-only, no network,
-Wake's run tools refusing, never `--approve-for-me`, and every MCP server,
+Wake's run tools refusing, never `--approve-for-me`, none of the rules
+that let Codex run a command outside its sandbox, and every MCP server,
 connector, plugin and browser of your Codex off but the app's own. Wake
 pushes nothing for it, and counts its answer only when it is a clear yes or
 no for the commit it was given. If Wake can't read which servers your Codex

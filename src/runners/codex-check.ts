@@ -62,10 +62,17 @@ function unreadable(): Shareable {
   );
 }
 
-/** The settings that switch the rest off, for a check's `codex exec`. */
+/**
+ * What switches the rest off, for a check's `codex exec`. A command that the
+ * person's or the branch's own rules allow runs outside the sandbox, so with
+ * one for `git push` a check could push: it has no rules at all.
+ */
 export function checkFence(others: readonly string[]): string[] {
   return [
-    ...FEATURES.map((name) => `features.${name}=false`),
-    ...others.map((name) => `mcp_servers.${name}.enabled=false`),
-  ].flatMap((setting) => ["-c", setting]);
+    "--ignore-rules",
+    ...[
+      ...FEATURES.map((name) => `features.${name}=false`),
+      ...others.map((name) => `mcp_servers.${name}.enabled=false`),
+    ].flatMap((setting) => ["-c", setting]),
+  ];
 }

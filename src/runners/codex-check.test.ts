@@ -75,6 +75,9 @@ test("a check's Codex has them off, with its other ways out; an ordinary run's i
     expect(args[args.indexOf(setting) - 1]).toBe("-c");
   }
   expect(args).not.toContain("--approve-for-me");
+  // A rule of the person's that allows `git push` runs it outside the sandbox.
+  expect(args).toContain("--ignore-rules");
+  expect(codexArgs(base)).not.toContain("--ignore-rules");
   expect(codexArgs(base).join(" ")).not.toMatch(/features\.|enabled=false/);
 });
 

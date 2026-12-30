@@ -112,9 +112,9 @@ beforeAll(async () => {
   await writeFile(join(repointed, ".git"), "gitdir: ./fake\n");
   // The second PR 80 review, item 5: a filter the person has, for files as
   // new to git as a refused change's, in a worktree that stays and one that goes.
-  await git(exec, ["config", "filter.lfs.clean", `touch ${join(home, "filtered")}; cat`], clone);
-  await git(exec, ["config", "filter.lfs.required", "true"], clone);
-  await writeFile(join(clone, ".git", "info", "attributes"), "*.txt filter=lfs\n");
+  await git(exec, ["config", "filter.theirs.clean", `touch ${join(home, "filtered")}; cat`], clone);
+  await git(exec, ["config", "filter.theirs.required", "true"], clone);
+  await writeFile(join(clone, ".git", "info", "attributes"), "*.txt filter=theirs\n");
   for (const branch of ["dirty", "merged"]) {
     const file = join(home, "worktrees", branch, `${branch}.txt`);
     await utimes(file, new Date(), new Date(now - 60_000));

@@ -1,14 +1,15 @@
 // A proof's way to the app, and what ends it: a stop, on its way or between
 // the two times it goes out, and the end of its time.
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { defaults } from "../config";
 import type { AnyProof, Taken } from "../contract-prove";
 import type { RunOptions } from "../run";
-import { app, check, fixed, paths, setUp, tearDown } from "../test-incident";
+import { app, check, fixed, newHome, paths, setUp, tearDown } from "../test-incident";
 import { deliver } from "./deliver";
 
 beforeAll(setUp);
 afterAll(tearDown);
+beforeEach(newHome);
 
 async function send(
   prove: NonNullable<RunOptions["prove"]>,

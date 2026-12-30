@@ -68,6 +68,20 @@ export function ends(text: string, most: number): string {
   return `${text.slice(0, head)}${gap}${text.slice(-(most - gap.length - head))}`;
 }
 
+/** Accounts and machines many have: they tell nobody apart, and are words of their own ("no test runner"). */
+const ANYBODY = /^(?:admin|build|ci|dev|docker|localhost|node|root|runner|test|ubuntu|user)$/i;
+
+/** `text` with each name replaced where it is a whole word. A short one is in too much to take out. */
+export function withoutNames(text: string, names: readonly (readonly [string, string])[]): string {
+  let out = text;
+  for (const [name, by] of names) {
+    if (name.length <= 3 || ANYBODY.test(name)) continue;
+    const word = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])${word}(?![\\p{L}\\p{N}])`, "gu"), by);
+  }
+  return out;
+}
+
 /** `text` for the app, at most `most` characters; each of `folders` becomes nothing, the home `~`. */
 export function scrub(text: string, folders: readonly string[], most: number): string {
   let out = trimmed(text.replaceAll("\r\n", "\n").replace(CODES, ""));
@@ -78,16 +92,14 @@ export function scrub(text: string, folders: readonly string[], most: number): s
   for (const [rule, by] of RULES) out = out.replace(rule, by);
   // And the shapes a run's commit is refused for.
   for (const { value } of secretsIn(out)) out = out.replaceAll(value, HIDDEN);
-  for (const [name, by] of [
-    [homedir(), "~"],
+  for (const home of [homedir(), userInfo().homedir]) {
+    if (home.length > 3) out = out.replaceAll(home, "~");
+  }
+  out = withoutNames(out, [
     [hostname(), "this-machine"],
-    [userInfo().homedir, "~"],
     [basename(userInfo().homedir), "user"],
     [userInfo().username, "user"],
-  ] as const) {
-    // A short name is in too many words to take out.
-    if (name.length > 3) out = out.replaceAll(name, by);
-  }
+  ]);
   return ends(out.replace(/\n{3,}/g, "\n\n").trim(), most);
 }
 

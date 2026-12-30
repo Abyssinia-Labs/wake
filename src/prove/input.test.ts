@@ -9,7 +9,7 @@ import { nextProofs, proofsLine, proofsLines } from "../commands/proofs";
 import { changeConfig, defaults, loadConfig } from "../config";
 import { asTaken, PROOF_OUTPUT } from "../contract-prove";
 import { isTestFile, isTestName, isTestSetting, isTestSide } from "./named-test";
-import { scrub } from "./scrub";
+import { scrub, withoutNames } from "./scrub";
 import { readProofs, settingFor } from "./setting";
 
 const home = await mkdtemp(join(tmpdir(), "wake-proofs-"));
@@ -166,6 +166,19 @@ describe("a test's output", () => {
     }
     // A commit isn't one.
     expect(out(`at ${"0a".repeat(20)}`)).toBe(`at ${"0a".repeat(20)}`);
+  });
+
+  // GitHub's own account is `runner`: "no test runner" came out as "no test user".
+  test("has the account's and the machine's names taken out, and no word they are part of", () => {
+    const text = "/x/mark/a mark@studio.local: a marker in remark.ts, by mark";
+    const names = [
+      ["studio.local", "this-machine"],
+      ["mark", "user"],
+    ] as const;
+    expect(withoutNames(text, names)).toBe(
+      "/x/user/a user@this-machine: a marker in remark.ts, by user",
+    );
+    expect(withoutNames("no test runner", [["runner", "user"]])).toBe("no test runner");
   });
 
   test("is cut in the middle, after what is hidden", () => {

@@ -165,7 +165,7 @@ test("the app hears that it rests on no evidence, on one short line without this
   for (const why of [`it sent ${key}`, `${"x ".repeat(105)}${key}`]) {
     for (const said of [
       answerReason({ pass: false, why, test: null, request: null, picture: null }, SHA, []),
-      answerReason(answer, SHA, [], { unproved: why, notYet: true }),
+      answerReason(answer, SHA, [], { unproved: why, unlooked: "not yet" }),
     ]) {
       expect(said).not.toContain("a1B2");
     }

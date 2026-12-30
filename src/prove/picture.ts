@@ -5,6 +5,7 @@
 // which version it runs, before the picture and after it.
 import { messageOf } from "../log";
 import { soon } from "../proc-end";
+import type { Unlooked } from "../verdict";
 import type { AccessToken } from "./access";
 import type { Account, Accounts } from "./accounts";
 import { ChromeError, findChrome } from "./chrome";
@@ -33,6 +34,7 @@ const LONGER_MS = 1_000;
 /** What the picture without the fix leaves of the time, for the other to be sent in. */
 const SPARE_MS = 60_000;
 const LATE = { none: "there was no time left for it" };
+const OTHER_VERSION = { none: "it no longer says that it runs that version" };
 /** Named in the log, for the owner to list; a page can ask for any number. */
 const MOST_HOSTS = 8;
 
@@ -69,7 +71,7 @@ async function accountAt(
   };
 }
 
-/** Before the account is sent, and once it got in: in between, whatever ends it, it didn't. */
+/** Before the account is sent, and once its page proved that it got in: whatever ends it in between, it didn't. */
 function noteTry(o: PictureOptions, origin: string, now: boolean): void {
   try {
     if (now) o.accounts?.refuse(origin);
@@ -111,10 +113,12 @@ async function pictureOf(
         await photograph(chrome, {
           ...page,
           ...{ older, unsent, asked: (url) => asked.add(targetOf(url)) },
-          ...(account ? { account, trying: (now) => noteTry(o, origin, now) } : {}),
+          ...(account ? { account, trying: () => noteTry(o, origin, true) } : {}),
         }),
     );
     if ("none" in shot) return shot;
+    // Right after it: by the end of what follows, another one could run there and be gone again.
+    if (!(await stillRuns(o, at, commit))) return OTHER_VERSION;
     if (account) {
       // Another Chrome, so that nothing of the sign-in is left in it, and a moment longer than the picture took.
       const not = await inChrome(
@@ -123,9 +127,8 @@ async function pictureOf(
         async (chrome) => await shownToAll(chrome, page, account.shows, shot.took + LONGER_MS),
       );
       if (not) return { none: not };
-    }
-    if (!(await stillRuns(o, at, commit))) {
-      return { none: "it no longer says that it runs that version" };
+      noteTry(o, origin, false);
+      if (!(await stillRuns(o, at, commit))) return OTHER_VERSION;
     }
     return { commit, jpeg: shot.jpeg, status: shot.status };
   } catch (error) {
@@ -150,15 +153,19 @@ async function olderOf(
   o: PictureOptions,
   { at, ...look }: Omit<Look, "at" | "commit" | "older"> & { at: At },
 ): Promise<Seen | null> {
-  // It never takes the time in which the other is sent.
+  // One end for all that is done for it, before the time in which the other is sent.
   const spare = Math.min(SPARE_MS, o.left() / 3);
-  const its = { ...o, left: () => o.left() - spare };
+  const end = Date.now() + o.left() - spare;
+  const left = (): number => end - Date.now();
+  const its = { ...at, ask: { ...at.ask, left } };
   const none = blind(at.setting, o.signedIn);
-  const old = none
-    ? { none }
-    : await pictureOf(its, { ...look, at, commit: o.base, older: true }).catch(
-        (error: unknown) => ({ none: messageOf(error) }),
-      );
+  const making = none
+    ? Promise.resolve({ none })
+    : pictureOf({ ...o, left }, { ...look, at: its, commit: o.base, older: true });
+  // Putting its things away comes out of what was spared.
+  const old = await soon(making, left() + spare / 3, LATE, o.signal).catch((error: unknown) => ({
+    none: messageOf(error),
+  }));
   if (!("none" in old)) return old;
   o.say(`${at.setting.origin}: ${old.none}`);
   return null;
@@ -167,7 +174,7 @@ async function olderOf(
 /** Every listed address is asked which version it runs, and only then whether Wake may look there. */
 export async function lookAtPage(
   given: PictureOptions,
-): Promise<{ seen: Pictures } | { none: string; notYet?: true }> {
+): Promise<{ seen: Pictures } | { none: string; unlooked?: Unlooked }> {
   const { signedIn } = given;
   const o = { ...given, fits: (one: StagingSetting) => blind(one, signedIn) === null };
   const not = unlisted(o);
@@ -179,10 +186,14 @@ export async function lookAtPage(
     if (!at.fix) {
       return at.unsure
         ? { none: "staging doesn't say clearly whether it runs the fix" }
-        : { none: "no staging listed here runs the fix yet", notYet: true };
+        : { none: "no staging listed here runs the fix yet", unlooked: "not yet" };
     }
     const { origin } = at.fix.setting;
     const none = blind(at.fix.setting, signedIn);
+    // That its owner allows none is their choice, and no doubt about the fix.
+    if (none && !at.fix.setting.pictures) {
+      return { none: `${origin}: ${none}`, unlooked: "not allowed" };
+    }
     if (none) return { none: `${origin}: ${none}` };
     // Asked for last: without the fix there, it is no matter that there is none.
     const program = o.chrome?.program === undefined ? await findChrome() : o.chrome.program;

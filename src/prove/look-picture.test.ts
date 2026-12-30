@@ -218,6 +218,17 @@ describe("a picture of a fix", () => {
     }
   });
 
+  test("loses the older one alone when that is slow to arrive", async () => {
+    const { events, sent, why } = await run(async () => ({ seen: seen() }), {
+      left: 2 * 60_000 + 1_500,
+      takes: (n) => (n === 1 ? new Promise(() => {}) : `id-${n}`),
+    });
+    expect(events).toEqual(["picture 2", "picture 1", "picture"]);
+    expect(sent).toMatchObject([{ after: { commit: fixed, picture: "id-2" } }]);
+    expect(sent[0]).not.toHaveProperty("before");
+    expect(why).toBeUndefined();
+  });
+
   test("looks at the clock too, since what holds this machine up holds a timer up", async () => {
     let slow = false;
     const { events, sent } = await run(async () => ({ seen: seen() }), {

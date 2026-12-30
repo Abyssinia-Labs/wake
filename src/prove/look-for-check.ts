@@ -14,7 +14,7 @@ import {
 import { messageOf } from "../log";
 import { soon } from "../proc-end";
 import type { RunOptions } from "../run";
-import type { Answer, PageNamed } from "../verdict";
+import type { Answer, PageNamed, Unlooked } from "../verdict";
 import { accountsFor } from "./accounts";
 import { deliver } from "./deliver";
 import { lookAtPage, type PictureSide, type Pictures } from "./picture";
@@ -28,6 +28,8 @@ const TIDY_MS = 4_000;
 /** All of it, however many addresses there are, and what it leaves for sending it and for the answer. */
 const LOOK_MS = 5 * 60_000;
 export const ANSWER_MS = 2 * 60_000;
+/** What the proof itself may take on its way, one that has to be sent again included. */
+const PROOF_MS = 40_000;
 const LATE = "there was no time left for it";
 const HIT = "Wake hit an error on this machine";
 const TAKEN_BACK = "its owner took it back meanwhile or stopped it, or there was no time left";
@@ -48,23 +50,27 @@ export type Named = Pick<Answer, "request"> & { picture: PageNamed | null };
 /** `there` is what the app has of it before any proof, for the log. */
 type Ready = ({ proof: AnyProof; saw: string } | { none: string }) & { there?: string };
 
+type Sending = { left: () => number; signal: AbortSignal; still: () => Promise<boolean> };
+
 /** The app's own ids for what was photographed; the one without the fix may be missing, never the other. */
 async function sent(
   { detail, before, after }: Pictures,
   path: string,
   o: RunOptions,
-  signal: AbortSignal,
-  still: () => Promise<boolean>,
+  { left, signal, still }: Sending,
 ): Promise<({ proof: PictureProof } | { none: string }) & { there: string }> {
   let taken = 0;
-  const upload = async (one: PictureSide): Promise<PictureProofSide | null> => {
+  const upload = async (one: PictureSide, ends = signal): Promise<PictureProofSide | null> => {
     // Asked before each goes out, not only before the proof that names them.
-    const picture = (await still()) ? ((await o.picture?.(one.jpeg, signal)) ?? null) : null;
+    const picture = (await still()) ? ((await o.picture?.(one.jpeg, ends)) ?? null) : null;
     if (picture !== null) taken += 1;
     return picture === null ? null : { commit: one.commit, picture };
   };
   const fix = await upload(after);
-  const old = fix && before ? await upload(before) : null;
+  // An app takes one proof of a kind, so this one goes first, and only in time the proof doesn't need.
+  const ms = left() - Math.min(PROOF_MS, left() / 2);
+  const ends = AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, ms))]);
+  const old = fix && before ? await soon(upload(before, ends), ms, null, signal) : null;
   const there = ["", "one picture is with the app", "both pictures are with the app"][taken] ?? "";
   if (!(await still())) return { none: TAKEN_BACK, there };
   if (!fix) return { none: "the app takes none, or couldn't be reached", there };
@@ -83,10 +89,10 @@ async function sent(
   return { proof, there };
 }
 
-/** Why the page isn't seen, until it is; `notYet` when no staging has the fix. */
-type Page = { why: string | null; notYet: boolean };
-/** What became of the page a check named: Wake couldn't see it, or there was none to see yet. */
-export type Unseen = { none: string } | { notYet: true };
+/** Why the page isn't seen, until it is, and whether that leaves the yes as it is. */
+type Page = { why: string | null; unlooked?: Unlooked | undefined };
+/** What became of the page a check named: Wake couldn't see it, or there was none to look at. */
+export type Unseen = { none: string } | { unlooked: Unlooked };
 
 /**
  * Where a page the checker names could be seen with the fix, and it is told of
@@ -102,8 +108,8 @@ export function pagesFor(config: Config, app: PairedApp, summons: Summons): Stag
 }
 
 /**
- * What kept Wake from seeing the page the check named, though its owner lets
- * it; undefined otherwise. Whatever goes wrong in here, the check still ends.
+ * What kept Wake from seeing the page the check named; undefined when it saw
+ * it, or none was named. Whatever goes wrong in here, the check still ends.
  */
 export async function lookAnswer(
   summons: Summons,
@@ -112,9 +118,15 @@ export async function lookAnswer(
   o: RunOptions,
   work: LookWork = REAL,
 ): Promise<Unseen | undefined> {
-  const page: Page = { why: LATE, notYet: false };
+  const page: Page = { why: LATE };
+  // The checker wasn't asked for one then. It named one all the same, and nobody hears that it was seen.
+  const pages = pagesFor(o.config, app, summons).length > 0;
+  const picture = pages ? named.picture : null;
   try {
-    await lookNow(summons, app, named, o, work, page);
+    if (named.picture && !pages) {
+      o.onEvent?.("no picture from staging: its owner lets Wake take none there");
+    }
+    await lookNow(summons, app, { ...named, picture }, o, work, page);
   } catch (error) {
     page.why &&= HIT;
     try {
@@ -123,8 +135,9 @@ export async function lookAnswer(
       // A log that can't be written is no reason either.
     }
   }
-  if (!named.picture || pagesFor(o.config, app, summons).length === 0) return undefined;
-  if (page.notYet) return { notYet: true };
+  if (!named.picture) return undefined;
+  if (!pages) return { unlooked: "not allowed" };
+  if (page.unlooked) return { unlooked: page.unlooked };
   return page.why === null ? undefined : { none: page.why };
 }
 
@@ -232,13 +245,13 @@ async function lookNow(
         const { path, signedIn } = picture;
         const made = await work.picture({ ...where, path, signedIn, accounts });
         if ("none" in made) {
-          page.notYet = made.notYet === true;
+          page.unlooked = made.unlooked;
           return made;
         }
         // Seen, whatever becomes of it on its way to the app.
         page.why = null;
         if (!(await still())) return { none: TAKEN_BACK };
-        const at = await sent(made.seen, path, o, signal, still);
+        const at = await sent(made.seen, path, o, { left, signal, still });
         if ("none" in at) return at;
         const { proof, there } = at;
         const sides = proof.before ? "without the fix and with it" : "with the fix";

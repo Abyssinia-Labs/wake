@@ -176,14 +176,12 @@ export async function outcomeOfCheck(
   }
   o.onEvent?.(answerLine(answer));
   const { request } = answer;
-  let { picture } = answer;
-  if (picture === "unread") {
-    // Its own mistake, so this check counts. Where nothing is photographed, no page it names is looked at.
-    if (answer.pass && pagesFor(o.config, app, summons).length > 0) {
-      return { id, outcome: "failed", reason: UNREAD_PAGE };
-    }
-    picture = null;
+  // Its own mistake, so this check counts. Where nothing is photographed, no page it names is looked at.
+  const unread = answer.pass && answer.picture === "unread";
+  if (unread && pagesFor(o.config, app, summons).length > 0) {
+    return { id, outcome: "failed", reason: UNREAD_PAGE };
   }
+  const picture = answer.picture === "unread" ? null : answer.picture;
   const folders = [cwd, ...(desk ? [desk] : [])];
   // A yes is the agent's word; what Wake saw itself goes to the app by a call of its own.
   const unproved =
@@ -198,10 +196,11 @@ export async function outcomeOfCheck(
     }
     return { id, outcome: "failed", reason: unseenReason(picture?.path ?? "", unseen.none) };
   }
+  const unlooked = unread ? "not allowed" : unseen?.unlooked;
   return {
     id,
     outcome: "done",
-    reason: answerReason(answer, commit, folders, { unproved, notYet: unseen !== undefined }),
+    reason: answerReason(answer, commit, folders, { unproved, unlooked }),
   };
 }
 

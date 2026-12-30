@@ -24,8 +24,8 @@ export type PageOptions = {
   access?: AccessToken;
   /** Signs in first, as the account its owner made for this. */
   account?: Account & SignIn;
-  /** Hears that its account is about to be sent, and then that it got in. Throwing at the first holds it back. */
-  trying?: (now: boolean) => void;
+  /** Hears that its account is about to be sent. Throwing holds it back. */
+  trying?: () => void;
   /** It is the page without the fix, beside the other: that may have answered anything. */
   older?: boolean;
   /** Hears of each address it asks for, whether it gets there or not. */

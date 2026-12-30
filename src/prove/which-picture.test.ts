@@ -49,7 +49,7 @@ test("a fix that isn't there yet is told from one nobody can tell of", async () 
     version.set("staging.example", first);
     return await look({ chrome, ...o });
   };
-  const notYet = { none: "no staging listed here runs the fix yet", notYet: true };
+  const notYet = { none: "no staging listed here runs the fix yet", unlooked: "not yet" };
   const unsure = { none: "staging doesn't say clearly whether it runs the fix" };
   const another = "c3".repeat(20);
   for (const other of [base, another]) expect(await at(other)).toEqual(notYet as never);
@@ -80,8 +80,10 @@ test("every listed staging is asked for the fix before it matters whether Wake m
   expect(await at([plain, signs])).toEqual(blind(account));
   const { pictures: _pictures, ...bare } = fixed;
   const pictures = "its owner lets Wake take no pictures there";
-  expect(await at([bare, signs])).toEqual(blind(pictures));
-  expect(await at([bare, old], { signedIn: false })).toEqual(blind(pictures));
+  // That one is its owner's choice, and no doubt about the fix.
+  const none = { ...blind(pictures), unlooked: "not allowed" };
+  expect(await at([bare, signs])).toEqual(none as never);
+  expect(await at([bare, old], { signedIn: false })).toEqual(none as never);
   // Where two have the fix, it is the one that Wake can look at.
   version.set("old.staging.example", commit);
   const there = { none: "there is no Chrome on this machine to open it with" };
@@ -89,9 +91,9 @@ test("every listed staging is asked for the fix before it matters whether Wake m
   expect(await at([signs, plain])).toEqual(there);
   // None has it, and each said so.
   version.set("staging.example", base).set("old.staging.example", base);
-  expect(await at([plain, signs])).toMatchObject({ notYet: true });
+  expect(await at([plain, signs])).toMatchObject({ unlooked: "not yet" });
   version.set("staging.example", "none");
-  expect(await at([plain, signs])).not.toHaveProperty("notYet");
+  expect(await at([plain, signs])).not.toHaveProperty("unlooked");
 });
 
 test("what the app hears of it always fits its line", () => {

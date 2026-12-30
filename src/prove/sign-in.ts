@@ -57,8 +57,8 @@ type How = {
   shows: string;
   /** Until when the page may send a POST to its own address: only while it signs in. */
   sending: (until: number) => void;
-  /** Told before the account is sent, and once it got in: whatever ends it in between was a try that failed. */
-  trying?: ((now: boolean) => void) | undefined;
+  /** Told before the account is sent. */
+  trying?: (() => void) | undefined;
 };
 export type NotIn = { none: string };
 
@@ -160,7 +160,7 @@ export async function signIn(chrome: Chrome, o: SignInOptions & How): Promise<No
   }
   const enter = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" };
   try {
-    o.trying?.(true);
+    o.trying?.();
   } catch {
     return { none: "Wake can't write down that it tries its account" };
   }
@@ -175,9 +175,7 @@ export async function signIn(chrome: Chrome, o: SignInOptions & How): Promise<No
   } finally {
     o.sending(0);
   }
-  if (not !== null) return { none: not };
-  o.trying?.(false);
-  return null;
+  return not === null ? null : { none: not };
 }
 
 /** Whether the page asks for a sign-in after all. */

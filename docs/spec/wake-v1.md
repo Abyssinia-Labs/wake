@@ -1053,9 +1053,9 @@ owner's setting read again, the one end. Beside that:
   saw that page.** When it couldn't open the page, sign in or read it, the
   check finishes `failed`, as one that couldn't tell, and `reason` says why.
   Every address the owner listed is asked first what it runs, and only then
-  whether Wake may look there: a fix that is on an address without pictures,
-  or without an account for a page that needs one, is one Wake couldn't look
-  at, never one that isn't there yet.
+  whether Wake may look there: a fix that is on an address without an account
+  for a page that needs one is one Wake couldn't look at, never one that isn't
+  there yet.
   The same when an address that could have the fix doesn't say clearly what it
   runs. Such a check isn't one of the commit's two on that machine, unless
   its own time was up; the machine's daily limit counts it.
@@ -1065,16 +1065,23 @@ owner's setting read again, the one end. Beside that:
   that it runs another commit, or the one the summons names. There is no
   picture, and the why says for people: `Not looked at on staging: it doesn't
   run this fix yet.` What that is worth is the app's to decide.
+- **Where the owner allows no pictures, the answer stays the checker's own
+  too**, since that is their choice and says nothing of the fix. When it named
+  a page all the same, the why says for people: `No page was looked at:
+  pictures aren't allowed on that staging address.`
 - **It is the page that was asked for.** It has to stay at its path (a slash
   at its end, or more in its query, is no other path) and to answer with a
   status below 500. `detail` says which, since a proper "not found" can be the
   very fix. A place on the page, as in `/orders#summary`, is the page
   `/orders`. A yes that names its page in no way Wake can read, such as with a
-  host or with a route after the `#`, finishes `failed` too and says so; it is
-  one of the commit's two.
+  host or with a route after the `#` (`/#/orders`), finishes `failed` too and
+  says so; it is one of the commit's two. A page that ends at such a route is
+  another page than the one asked for.
 - **The page without the fix is an extra.** It may have answered anything and
   have led anywhere on its address. When it can't be photographed, or hangs,
   the one with the fix stands, and `detail` says `nothing to compare it with`.
+  All that is done for it has one end of its own, before the time in which the
+  other is sent.
 - That the app takes no pictures changes no answer either. The checker is told that it may name a page
   only where Wake could open one: not when the summons names a staging whose
   owner didn't allow pictures there.
@@ -1096,15 +1103,18 @@ owner's setting read again, the one end. Beside that:
   since a session can have ended by then, answer with a status from 200 to 299
   and have no sign-in form on it. Anything else is "couldn't sign in".
 - **And nobody else may see that text there.** Wake opens the same page once
-  more in a browser that never signed in, and gives it longer than the picture
-  took. Where the text is there as well, such as at the foot of every page,
-  Wake "can't tell whether it is signed in", and the owner has to name another
-  one. Both hold when the owner sets it up, on the page that signing in leads
+  more in a browser that never signed in, and looks at it several times a
+  second for longer than the picture took. Where the text was there at any
+  moment, such as at the foot of every page, Wake "can't tell whether it is
+  signed in", and the owner has to name another one. Nor can it tell when that
+  visit got no answer, one of 500 or above, or no text to read, or was cut
+  short. Both hold when the owner sets it up, on the page that signing in leads
   to. No picture says without them that it is of somebody signed in.
 - An account that was sent and didn't get in isn't sent again for an hour, or
   until its owner gives it anew, so that no number of checks locks it. It is
-  written down before it is sent and taken back once Wake sees the owner's
-  text, so a try that was cut short counts as one that didn't get in.
+  written down before it is sent and taken back only once the photographed
+  page has proven that it got in, by both of the above. So a try that was cut
+  short, or one where Wake can't tell, counts as one that didn't.
 - Its page can load only from the address and from the others the owner
   listed for it (`--also`), all over `https` and at public addresses. The
   page itself has to end at the address.
@@ -1144,10 +1154,19 @@ owner's setting read again, the one end. Beside that:
   whose pages the app's people may see and SHOULD give an account made for
   this alone, and an app SHOULD show a picture only to people who may read
   the repository.
+- **What this doesn't show** is which version answered the page itself. Wake
+  asks the address what it runs before the picture, right after it and, with a
+  sign-in, once more at the end. While a deploy rolls out, several versions
+  can answer at one address, and one could answer the page and another each of
+  those questions. Only a version that comes with the page would tell. Nor
+  does the comparison show a text that a server gives now to one visitor and
+  now to another.
 - The pictures are sent first, each by
   [`prove/picture`](#post-httpbasewakev1provepictureid-optional), then the
   proof with the ids the app gave them. An app that takes none gets no proof
-  of it, and the pictures stay nowhere. Two pictures may look the same, but
+  of it, and the pictures stay nowhere. The one without the fix gets only the
+  time that the proof doesn't need: when it is slow, the proof names the other
+  alone. Two pictures may look the same, but
   where the app gave both one id, Wake sends no proof.
 - A stop, or the end of the look's time, ends all of it at once: the browser
   with everything it started, a picture on its way, and whatever would have

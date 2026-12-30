@@ -15,6 +15,7 @@ afterAll(tearDown);
 
 const DOMAIN = "app.example";
 const ORIGIN = "https://staging.example";
+const NOT_ALLOWED = "No page was looked at: pictures aren't allowed on that staging address.";
 const plain = { repo: REPO, origin: ORIGIN, commitAt: "/version" };
 const repos = { [DOMAIN]: [REPO] };
 const incidents = nextIncidents({ ...defaults(), repos }, "allow", DOMAIN, REPO);
@@ -104,7 +105,7 @@ test("a page that Wake couldn't see takes the yes with it, and the app hears why
 
 test("a fix that no staging has yet leaves the yes, and the app hears that nobody looked", async () => {
   const none = "no staging listed here runs the fix yet";
-  const told = await ends({ picture: async () => ({ none, notYet: true }) });
+  const told = await ends({ picture: async () => ({ none, unlooked: "not yet" }) });
   expect(told).toMatchObject({ outcome: "done", used: 1, sent: [] });
   expect(told.reason).toBe(
     `yes ${fixed} evidence=none: Not looked at on staging: it doesn't run this fix yet. The test is live.test.ts > saves twice. Saving works again.`,
@@ -118,9 +119,10 @@ test("a fix that no staging has yet leaves the yes, and the app hears that nobod
 
 test("the checker is told of pages only where Wake could open the one it means", async () => {
   expect(await ends({ staging: ORIGIN })).toMatchObject({ told: true, looked: 1 });
-  // A preview that its owner never listed: the page is no part of the answer.
+  // A preview that its owner never listed: it names a page all the same, and the app hears of that.
   const preview = await ends({ staging: "https://pr-7.preview.example" });
-  expect(preview).toMatchObject({ told: false, outcome: "done" });
+  expect(preview).toMatchObject({ told: false, outcome: "done", looked: 0 });
+  expect(preview.reason).toContain(NOT_ALLOWED);
 });
 
 test("a page nobody can make out is never left out of a yes", async () => {
@@ -130,10 +132,13 @@ test("a page nobody can make out is never left out of a yes", async () => {
   // That is the check's own doing, not staging's.
   expect(garbled.used).toBe(1);
   expect(await ends({ path: "/orders#summary" })).toMatchObject({ outcome: "done", looked: 1 });
-  // A no needs none, and where no page is looked at, none that it names is.
-  for (const o of [{ verdict: "no" }, { config: requests }]) {
-    expect(await ends({ ...o, path: "orders" })).toMatchObject({ outcome: "done", looked: 0 });
-  }
+  // A no needs none, and where no page is looked at, the app hears that of any.
+  const no = await ends({ verdict: "no", path: "orders" });
+  expect(no).toMatchObject({ outcome: "done", looked: 0 });
+  expect(no.reason).not.toContain(NOT_ALLOWED);
+  const none = await ends({ config: requests, path: "orders" });
+  expect(none).toMatchObject({ outcome: "done", looked: 0 });
+  expect(none.reason).toContain(NOT_ALLOWED);
 });
 
 test("so does an error on the way, in no words but Wake's own", async () => {
@@ -164,6 +169,14 @@ test("so does a request that shows nothing, a no, and a page nobody was to look 
   expect(no).toMatchObject({ outcome: "done", looked: 0 });
   // Its owner lets Wake take no pictures, so the checker wasn't told of any.
   for (const config of [requests, incidents]) {
-    expect(await ends({ config })).toMatchObject({ outcome: "done", looked: 0, told: false });
+    const told = await ends({ config });
+    expect(told).toMatchObject({ outcome: "done", looked: 0, told: false });
+    expect(told.reason).toStartWith(`yes ${fixed} evidence=none: ${NOT_ALLOWED}`);
   }
+  // One address allows them, and the fix is on another that doesn't.
+  const other = await ends({
+    picture: async () => ({ none: `${ORIGIN}: couldn't look`, unlooked: "not allowed" }),
+  });
+  expect(other).toMatchObject({ outcome: "done", looked: 1, used: 1, sent: [] });
+  expect(other.reason).toContain(NOT_ALLOWED);
 });

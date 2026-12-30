@@ -125,7 +125,7 @@ describe.skipIf(program === null)("a picture of somebody signed in", () => {
       none("couldn't sign in: Wake can't write down that it tries its account"),
     );
     expect(sent()).toBe(1);
-    // One that got in is forgiven at once.
+    // One that got in is forgiven, once its page has shown it.
     const fits = accountsWith(account);
     expect(await look("/orders", fits)).toHaveProperty("seen");
     expect(fits.noted).toEqual([]);

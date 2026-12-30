@@ -9,7 +9,13 @@
 // unsure one is no answer.
 import { isTestFile, isTestName, type NamedTest, titleOf } from "./prove/named-test";
 import { scrubLine } from "./prove/scrub";
-import { isStagingPath, isStagingRequest, METHODS, type StagingRequest } from "./prove/staging";
+import {
+  isRoute,
+  isStagingPath,
+  isStagingRequest,
+  METHODS,
+  type StagingRequest,
+} from "./prove/staging";
 
 const text = { type: "string" } as const;
 function object(properties: Record<string, unknown>): Record<string, unknown> {
@@ -99,8 +105,9 @@ function asPage(v: unknown): Answer["picture"] {
   const one = exactly(v, ["path", "signedIn"]);
   if (!one || typeof one.signedIn !== "boolean" || typeof one.path !== "string") return "unread";
   // A place on the page isn't sent, and the page is the same; a route after the # is another page.
-  const path = one.path.replace(/#(?![/!]).*$/s, "");
-  return isStagingPath(path) ? { path, signedIn: one.signedIn } : "unread";
+  const [path = "", ...rest] = one.path.split("#");
+  const route = isRoute(`#${rest.join("#")}`);
+  return !route && isStagingPath(path) ? { path, signedIn: one.signedIn } : "unread";
 }
 
 /** The answer `said` is, for `commit`; null for anything else. */
@@ -123,27 +130,31 @@ export function readAnswer(said: string | undefined, commit: string): Answer | n
 }
 
 const MAX_REASON = 300;
-const NOT_YET = "Not looked at on staging: it doesn't run this fix yet. ";
+/** Why the page a yes named wasn't looked at, where that is no fault of anybody's and the yes stands. */
+export type Unlooked = "not yet" | "not allowed";
+const UNLOOKED: Record<Unlooked, string> = {
+  "not yet": "Not looked at on staging: it doesn't run this fix yet. ",
+  "not allowed": "No page was looked at: pictures aren't allowed on that staging address. ",
+};
 
 /** What Wake says before the checker's words when it has no proof, or one against the yes. */
 const MAX_UNPROVED = 110;
 
 /**
  * `yes <commit> evidence=none: …` or the same with no, on one line of at most
- * 300 characters. `unproved` is why Wake has no proof of a yes, and `notYet` that
- * no staging has the fix, so the page it named wasn't looked at. That there is
- * a proof is never said here: an agent could write that sentence too, and only
+ * 300 characters. `unproved` is why Wake has no proof of a yes, and `unlooked`
+ * why nobody looked at the page it named. That there is a proof is never said here: an agent could write that sentence too, and only
  * `wake:prove` counts.
  */
 export function answerReason(
   answer: Answer,
   commit: string,
   folders: readonly string[],
-  { unproved, notYet }: { unproved?: string | undefined; notYet?: boolean } = {},
+  { unproved, unlooked }: { unproved?: string | undefined; unlooked?: Unlooked | undefined } = {},
 ): string {
   const named = answer.pass && answer.test ? `The test is ${titleOf(answer.test)}. ` : "";
   const first = unproved ? `No proof: ${unproved.slice(0, MAX_UNPROVED).trimEnd()}. ` : "";
-  const staging = notYet ? NOT_YET : "";
+  const staging = unlooked ? UNLOOKED[unlooked] : "";
   let told = `${first}${staging}${named}${answer.why}`
     // An app takes no invisible character in an answer.
     .replace(/\p{Cf}/gu, "")

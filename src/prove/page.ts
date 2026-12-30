@@ -8,6 +8,7 @@ import type { Chrome } from "./chrome";
 import { empty, read, shows } from "./page-text";
 import { hides } from "./scrub";
 import { asksAgain, hasText, type NotIn, signIn } from "./sign-in";
+import { isRoute } from "./staging";
 import { openPage, type Page, type PageOptions, word } from "./tab";
 
 /** What an app takes of one picture, in bytes (contract-prove.ts). */
@@ -18,32 +19,36 @@ const LOAD_MS = 20_000;
 const SETTLE_MS = 3_000;
 const MOST_SETTLE_MS = 15_000;
 const LOOK_MS = 500;
+const GLANCE_MS = 200;
 
 /** `took` is how long after it was asked for: what comes later was on no picture. */
 type Shot = { jpeg: Uint8Array; status: number | null; took: number } | NotIn;
 
 const NOT_IN = "couldn't sign in: ";
 const LATE = "there was no time left for it";
+const NO_ANSWER = "the page didn't answer";
 const CANT_TELL = "can't tell whether it is signed in: ";
 
-/** Waits until its text stays the same for a moment, `least` at least; a clock on it only costs the most. */
-async function settle(
-  chrome: Chrome,
-  { frames }: Page,
-  left: () => number,
-  least = SETTLE_MS,
-): Promise<void> {
-  const from = Date.now();
-  const most = Math.max(MOST_SETTLE_MS, least + LOOK_MS);
+/** Waits until its text stays the same for a moment; a clock on it only costs the most. */
+async function settle(chrome: Chrome, { frames }: Page, left: () => number): Promise<void> {
+  const least = Date.now() + SETTLE_MS;
+  const end = Date.now() + Math.min(MOST_SETTLE_MS, left());
   let before = "";
-  while (Date.now() - from < Math.min(most, left())) {
+  while (Date.now() < end) {
     await Bun.sleep(LOOK_MS);
     // Between two pages there is nothing to read.
     const now = await read(chrome, frames).catch(() => null);
     const text = now && "lines" in now ? now.lines.join("\n") : "";
-    if (Date.now() - from >= least && text === before) return;
+    if (Date.now() >= least && text === before) return;
     before = text;
   }
+}
+
+/** The address of the page as it is now. Chrome tells what follows the `#` apart. */
+async function where(chrome: Chrome, { frames }: Page): Promise<string> {
+  const { frameTree } = await chrome.send("Page.getFrameTree", {}, frames.page);
+  const frame = isRecord(frameTree) && isRecord(frameTree.frame) ? frameTree.frame : {};
+  return `${word(frame.url)}${word(frame.urlFragment)}`;
 }
 
 /** Whether it is the page that was asked for: a slash at its end or more in its query is no other one. */
@@ -52,6 +57,7 @@ function isAt(url: URL, path: string): boolean {
   const bare = (one: URL): string => one.pathname.replace(/(?<=.)\/$/, "");
   return (
     bare(url) === bare(asked) &&
+    !isRoute(url.hash) &&
     [...asked.searchParams].every(([name, value]) => url.searchParams.getAll(name).includes(value))
   );
 }
@@ -60,9 +66,7 @@ function isAt(url: URL, path: string): boolean {
 async function against(chrome: Chrome, page: Page, o: PageOptions): Promise<string | null> {
   const unready = page.unready();
   if (unready) return unready;
-  const { frameTree } = await chrome.send("Page.getFrameTree", {}, page.frames.page);
-  const frame = isRecord(frameTree) && isRecord(frameTree.frame) ? frameTree.frame : {};
-  const url = URL.parse(word(frame.url));
+  const url = URL.parse(await where(chrome, page));
   if (url?.origin !== o.origin) return "the page went on to another address";
   const { account } = o;
   if (account || !o.older) {
@@ -169,9 +173,7 @@ export async function trySignIn(
   await settle(chrome, page, o.left);
   const closed = await still(chrome, page, o);
   if (closed) return { none: closed };
-  const { frameTree } = await chrome.send("Page.getFrameTree", {}, page.frames.page);
-  const frame = isRecord(frameTree) && isRecord(frameTree.frame) ? frameTree.frame : {};
-  const url = word(frame.url);
+  const url = await where(chrome, page);
   if (URL.parse(url)?.origin !== o.origin) return { none: "signing in led to another address" };
   const now = await read(chrome, page.frames);
   if ("none" in now) return now;
@@ -181,29 +183,44 @@ export async function trySignIn(
 }
 
 /**
- * Opens the same page in a Chrome that never signed in, and waits as long
- * there: why its owner's text is no sign of anybody being in, or null. A text
- * at the foot of every page is on both, also where it comes late.
+ * Opens the same page in a Chrome that never signed in: why its owner's text
+ * is no sign of anybody being in, or null. It says so only at the end, once it
+ * has looked for `wait` after the page was there: a text that was there at any
+ * moment is one for everybody, and what couldn't be looked at says nothing.
  */
 export async function shownToAll(
   chrome: Chrome,
   o: PageOptions,
   shows: string,
-  least: number,
+  wait: number,
 ): Promise<string | null> {
   const page = await openPage(chrome, o);
-  const not = await goTo(chrome, page, o.path, o);
+  const state: { end?: number; not?: string | null } = {};
+  const loaded = (not: string | null): void => {
+    state.not = not;
+    state.end = Date.now() + wait;
+  };
+  void goTo(chrome, page, o.path, o).then(loaded, () => loaded("the page couldn't be opened"));
+  let now: Awaited<ReturnType<typeof read>> | null = null;
+  while (state.end === undefined || Date.now() < state.end) {
+    if (o.left() <= 0) return LATE;
+    await Bun.sleep(GLANCE_MS);
+    // Between two pages there is nothing to read.
+    now = await read(chrome, page.frames).catch(() => null);
+    if (now && "lines" in now && hasText(now.lines, shows)) {
+      return `${CANT_TELL}the page shows its owner's text to everybody, so they have to name another one (--shows)`;
+    }
+  }
+  const status = page.status();
   // Refused with nothing to show for it, it has an answer all the same.
-  if (not && page.status() === null) return `${CANT_TELL}without the account, ${not}`;
-  await settle(chrome, page, o.left, least);
-  if (o.left() <= 0) return LATE;
+  if (status === null) return `${CANT_TELL}without the account, ${state.not ?? NO_ANSWER}`;
+  if (status >= 500) return `${CANT_TELL}without the account, the page answered ${status}`;
   const unready = page.unready() ?? (page.crashed() ? "the page crashed" : null);
   if (unready) return `${CANT_TELL}${unready}`;
-  const now = await read(chrome, page.frames);
-  if ("none" in now) return `${CANT_TELL}without the account, ${now.none}`;
-  return hasText(now.lines, shows)
-    ? `${CANT_TELL}the page shows its owner's text to everybody, so they have to name another one (--shows)`
-    : null;
+  if (!now || "none" in now) {
+    return `${CANT_TELL}without the account, ${now?.none ?? "the page can't be read"}`;
+  }
+  return null;
 }
 
 export async function photograph(chrome: Chrome, o: PageOptions): Promise<Shot> {

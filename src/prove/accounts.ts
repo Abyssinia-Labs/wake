@@ -71,7 +71,13 @@ export function forgetRefused(home: string, whose: Whose): void {
 export type Accounts = {
   get: (origin: string) => Promise<Account | null>;
   refused: (origin: string) => boolean;
-  /** Written before it is sent, and taken back once it got in: a try cut short was one too. */
+  /**
+   * Written before it is sent, and taken back once a page showed that it got
+   * in: a try cut short was one too. Two checks at once could both read
+   * `refused` before either writes this. That can't be, as only one incident
+   * runs at a time (scheduler.ts); whoever lifts that limit has to make the
+   * two one step.
+   */
   refuse: (origin: string) => void;
   forgive: (origin: string) => void;
 };

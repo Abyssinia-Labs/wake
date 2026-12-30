@@ -46,6 +46,9 @@ export function isStagingPath(v: unknown): v is string {
   return url?.origin === "https://staging.invalid" && `${url.pathname}${url.search}` === v;
 }
 
+/** What follows the `#` when it is a route of the page's script, `#/orders`, so another page; else it is a place on it. */
+export const isRoute = (hash: string): boolean => /^#[/!]/.test(hash);
+
 /** A few words as a page shows them, such as "Sign out". */
 export const isShownText = (v: unknown): v is string =>
   typeof v === "string" && /^[^\s\p{C}](?:[^\p{C}]{0,58}[^\s\p{C}])$/u.test(v);

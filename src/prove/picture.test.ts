@@ -203,6 +203,29 @@ describe.skipIf(program === null)("a page of staging", () => {
   }, 60_000);
 });
 
+test.skipIf(program === null)(
+  "a page stands without the older one, when only the older one's version hangs",
+  async () => {
+    let asked = 0;
+    staging.answer(({ host, path }) => {
+      if (host.startsWith("old.") && path.startsWith("/version?")) {
+        asked += 1;
+        if (asked > 1) return new Promise(() => {});
+      }
+      if (path.startsWith("/version?")) return new Response(version.get(host) ?? "none");
+      return new Response("<!doctype html><p>Orders</p>", {
+        headers: { "content-type": "text/html" },
+      });
+    });
+    const until = Date.now() + 21_000;
+    const made = await look({ left: () => until - Date.now() });
+    expect(asked).toBe(2);
+    expect(until - Date.now()).toBeGreaterThan(2_500);
+    expect("seen" in made && made.seen.detail).toContain("nothing to compare it with");
+  },
+  60_000,
+);
+
 test("nothing is opened without a Chrome, a listed staging or the fix on it", async () => {
   const chrome = { program: "/bin/false", flags: [] };
   expect(await look({ named: "https://elsewhere.example", chrome })).toEqual({
@@ -211,7 +234,7 @@ test("nothing is opened without a Chrome, a listed staging or the fix on it", as
   version.set("staging.example", "c3".repeat(20));
   expect(await look({ chrome })).toEqual({
     none: "no staging listed here runs the fix yet",
-    notYet: true,
+    unlooked: "not yet",
   });
   version.set("staging.example", commit);
   expect(await look({ chrome })).toEqual({

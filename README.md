@@ -323,8 +323,9 @@ wakectl staging allow acme/widgets --url https://staging.example.com \
 - Once staging runs the fix, a check that names a page can say yes only when
   Wake saw that page. When it couldn't, or staging doesn't say clearly what it
   runs, the check ends without an answer, the app hears why, and it isn't one
-  of the commit's two checks. The same when the fix is on an address you list
-  without `--pictures`: Wake asks all of them what they run first.
+  of the commit's two checks.
+- Where the fix runs on an address you list without `--pictures`, the check's
+  yes stands, and the app is told that no page was looked at.
 - The page has to open at the path the check named and without a server's
   error (a status below 500). The app hears the status, since a "not found"
   can be the fix. The page without the fix may look like anything, and when it
@@ -373,11 +374,13 @@ wakectl staging sign-in acme/widgets --url https://staging.example.com \
   none before**, such as the "Sign out" in its header. Wake looks for it after
   signing in and again on the page it photographs, which also has to open
   normally (a status from 200 to 299). Then it opens the same page in a
-  browser that isn't signed in: when the text is there too, Wake can't tell
-  whether it is signed in, and there is no picture. Wake tries both when you
-  set it up, on the page that signing in leads to.
-- An account that a staging refused, or a try that was cut short, isn't
-  repeated for an hour, so checks can't lock it. Giving it anew with `sign-in`
+  browser that isn't signed in: when the text is there too at any moment, or
+  that visit gets no clear answer, Wake can't tell whether it is signed in,
+  and there is no picture. Wake tries both when you set it up, on the page
+  that signing in leads to.
+- After a try that didn't end with such a page, whether staging refused the
+  account or Wake couldn't tell, there is none for an hour, so checks can't
+  lock it. Giving it anew with `sign-in`
   ends the wait.
 - The page at `--at` needs one password field and one e-mail or text field in
   the same form. Wake waits until they are there, fills them and sends them

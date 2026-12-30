@@ -87,8 +87,9 @@ async function open(
   };
 
   await Bun.write(config, layout + configText(kept));
-  let url = "";
-  for (const which of [[], ["--push"]]) {
+  let url = r.address ?? "";
+  // A Codex run's was settled before it (branch-repository.ts), and the settings are still those.
+  for (const which of url ? [] : [[], ["--push"]]) {
     // As git would use them, every rewrite applied; the last is where a push goes.
     const said = await git(["remote", "get-url", ...which, "--all", "origin"]);
     url = said.stdout.toString("utf8").trim();

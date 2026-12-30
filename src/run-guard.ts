@@ -9,7 +9,6 @@ import { claimBranch, publishedTip } from "./branch-repository";
 import { readSignIn } from "./claude-user";
 import { cleanGit } from "./clean-git";
 import type { HookCommand } from "./commands/hook";
-import { ORIGIN_HEADS } from "./commit";
 import type { PairedApp } from "./config";
 import type { AgentTool } from "./contract";
 import { messageStamp } from "./finish/message";
@@ -51,6 +50,8 @@ export type GuardInput = {
     clone: string;
     /** The commit it checks, when it is a check. */
     check?: string;
+    /** False when the branch may not be noted as the repository's: it has files nobody can place. */
+    note?: boolean | undefined;
   };
 };
 
@@ -164,9 +165,9 @@ export function realGuard(
       const at = { ...where, git, path, ...(xdg ? { xdg } : {}) };
       const branch = { ...at, repo: o.repo.name, branch: o.repo.branch };
       // A check has no branch, so it leaves no note and Wake finishes nothing for it.
-      if (!o.repo.check) await claimBranch(branch, o.tool);
-      const published = codex ? await publishedTip(branch) : undefined;
-      const tracking = `${codex ? ORIGIN_HEADS : "refs/remotes/origin/"}${o.repo.branch}`;
+      const by = o.repo.check ? undefined : await claimBranch(branch, o.tool, o.repo.note);
+      const github = by ? await publishedTip(branch, by.from) : undefined;
+      const tracking = `refs/remotes/origin/${o.repo.branch}`;
       const record: FenceRecord = {
         ...where,
         repo: o.repo.name,
@@ -179,9 +180,11 @@ export function realGuard(
         path,
         ...(xdg ? { xdg } : {}),
         ...(message ? { message } : {}),
-        ...(published ? { published } : {}),
+        ...(by ? { address: by.to } : {}),
+        ...(github?.tip ? { published: github.tip } : {}),
         // Fetched just now (worktree.ts, commit.ts); any later fetch, another run's too, may move it.
-        remote: (await cleanGit(at, ["rev-parse", "-q", "--verify", tracking])) ?? "",
+        remote:
+          github?.remote ?? (await cleanGit(at, ["rev-parse", "-q", "--verify", tracking])) ?? "",
         configHash: await configHash(at),
       };
       await writeFence(fences, record);

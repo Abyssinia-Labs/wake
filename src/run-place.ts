@@ -3,7 +3,7 @@
 // repository. Each refusal is in words the app shows.
 import { mkdir, realpath } from "node:fs/promises";
 import { join, relative } from "node:path";
-import { readyForCodex } from "./branch-repository";
+import { mayNote } from "./branch-repository";
 import { prepareCheck } from "./check-worktree";
 import { checkClone } from "./clone-guard";
 import { approveLine } from "./commands/repos";
@@ -27,6 +27,8 @@ export type RunPlace = {
   defaultBranch?: string;
   /** Where a check's agent starts: the folder its worktree is in (check-worktree.ts). */
   desk?: string;
+  /** Whether its branch may be noted as its repository's (branch-repository.ts). */
+  note?: boolean;
 };
 
 /**
@@ -107,7 +109,7 @@ export async function settlePlace(
     return { cwd, desk, clone, defaultBranch };
   }
   const branch = summons.branch ?? "";
-  if (tool === "codex") await readyForCodex(exec, clone, branch);
+  const note = await mayNote(exec, clone, branch, tool);
   const prepared =
     incidentRole(summons) === "fix"
       ? await fixPlace(git, summons, app, { clone, branch, root }, o)
@@ -124,7 +126,7 @@ export async function settlePlace(
   await rememberWorktree(o.paths.made, prepared.cwd);
   if (prepared.created) await rememberBranch(o.paths.branches, clone, branch);
   await install(prepared.cwd, o);
-  return { cwd: prepared.cwd, clone, defaultBranch: prepared.defaultBranch };
+  return { cwd: prepared.cwd, clone, defaultBranch: prepared.defaultBranch, note };
 }
 
 /** An install that can't even start, an incident's out of time, leaves a place that is cleaned up like any other. */

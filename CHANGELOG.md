@@ -82,7 +82,8 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
 - **A branch stays with the repository its first run was for.** When a clone's `origin` becomes
   another repository, such as a fork, no run of any tool starts on a branch Wake already worked on,
   so nothing left there reaches the new one. Point `origin` back, or delete the branch. The note is
-  in the clone's git config, as `branch.<name>.wakeRepository`.
+  in the clone's git config, as `branch.<name>.wakeRepository`. A branch whose worktree already
+  holds uncommitted files gets none, and Codex doesn't run there until they are gone.
 - **Two runs never share a worktree.** Runs on one branch of a clone now wait for each other even
   when the clone's `origin` changed between them.
 - **Settings in files your git config includes count too.** Wake refuses to push or fetch when one

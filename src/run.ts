@@ -186,7 +186,7 @@ async function runAt(
   app: PairedApp,
   o: RunOptions,
 ): Promise<Outcome> {
-  const { cwd, clone, defaultBranch } = place;
+  const { cwd, clone, defaultBranch, note } = place;
   const role = incidentRole(summons);
   const check = role === "check" ? summons.commit : undefined;
   if (tool === "codex" && defaultBranch && (await codexSettingsIn(cwd))) {
@@ -202,7 +202,7 @@ async function runAt(
     app,
     cwd,
     ...(summons.repo && summons.branch && defaultBranch
-      ? { repo: { name: summons.repo, branch: summons.branch, defaultBranch, clone } }
+      ? { repo: { name: summons.repo, branch: summons.branch, defaultBranch, clone, note } }
       : {}),
     // No branch: the record names one that doesn't exist, and that this is a check.
     ...(summons.repo && check && defaultBranch

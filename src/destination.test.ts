@@ -132,9 +132,12 @@ describe("a destination that changes after Wake looked (the second review, item 
     ] as const) {
       await git(exec, ["config", key, value], s.clone);
     }
-    await s.guard();
-    expect((await (await changed(s)).finish()).failed).toBeUndefined();
-    expect(await s.pushed()).toContain("Add a thing");
+    await s.guard("claude");
+    await commit(s, "-m", "mine");
+    await s.push();
+    expect(await s.pushed()).toContain("mine");
+    // Codex's branch is fetched in the clone, where git would.
+    expect(await why(s.guard())).toContain("lead origin's own address somewhere else");
     expect(await refs(s.other)).toBe("");
   });
 

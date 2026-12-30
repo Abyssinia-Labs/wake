@@ -368,11 +368,15 @@ the branch. When the repository only got a new name, take the note off with
 `git config --unset branch.<name>.wakeRepository`. A Codex run
 is also refused when its branch has no note yet and its worktree already
 holds uncommitted files, since Wake can't tell which repository they are
-for.
+for. Claude Code and Cursor do run there, and leave the branch without a
+note until the files are committed or gone.
 
 A clone that fetches from one repository and pushes to another isn't
 supported for Codex: its run is refused before it starts, as Wake couldn't
-deliver the work. The same goes for an `origin` with more than one address.
+deliver the work. The same goes for an `origin` with more than one address or
+with a name or token in it, and for git settings that lead that address
+elsewhere, also when they count only in the main checkout (`includeIf`). Wake
+settles the address before the run, and fetches and pushes by it.
 
 **A check changes nothing, and takes no orders from what it checks.** The
 Codex run that checks an incident's fix has less than any other: no branch,

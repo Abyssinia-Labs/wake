@@ -16,8 +16,23 @@ import { SAFE } from "./worktree";
 export const ORIGIN = "refs/wake/origin";
 export const ORIGIN_HEADS = `${ORIGIN}/heads/`;
 
-/** Fetches every branch and tag of origin into `ORIGIN`, and says which branch is its default. */
-export async function fetchOrigin(run: Exec, clone: string): Promise<{ defaultBranch: string }> {
+/**
+ * Fetches every branch and tag of origin into `ORIGIN`, and says which branch
+ * is its default; or what `read` finds there, before the next fetch.
+ */
+export async function fetchOrigin(run: Exec, clone: string): Promise<{ defaultBranch: string }>;
+export async function fetchOrigin<T>(
+  run: Exec,
+  clone: string,
+  from: string,
+  read: () => Promise<T>,
+): Promise<T>;
+export async function fetchOrigin<T>(
+  run: Exec,
+  clone: string,
+  from = "origin",
+  read?: () => Promise<T>,
+): Promise<T | { defaultBranch: string }> {
   // Two runs in one clone would trip over each other's locks on the refs,
   // and they may name it by different paths.
   return await oneAtATime(`fetch ${await realpath(clone)}`, async () => {
@@ -27,7 +42,8 @@ export async function fetchOrigin(run: Exec, clone: string): Promise<{ defaultBr
     // A submodule's address is the change's to name, so Wake fetches none.
     const how = ["--quiet", "--prune", "--no-tags", "--refmap=", "--no-write-fetch-head"];
     how.push("--no-recurse-submodules");
-    await git(run, [...SAFE, "fetch", ...how, "origin", heads, tags], clone);
+    await git(run, [...SAFE, "fetch", ...how, from, heads, tags], clone);
+    if (read) return await read();
     const head = await git(run, [...SAFE, "ls-remote", "--symref", "origin", "HEAD"], clone);
     const defaultBranch = head.match(/^ref: refs\/heads\/(\S+)\tHEAD$/m)?.[1];
     if (!defaultBranch) throw new Shareable("Wake couldn't tell origin's default branch.");

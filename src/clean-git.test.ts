@@ -41,4 +41,14 @@ test("two runs never fetch into one clone at once, whatever path each knows it b
   };
   await Promise.all([fetchOrigin(run, clone), fetchOrigin(run, link)]);
   expect(most).toBe(1);
+  // Nor before a run has read what its own fetch found: the next may be another repository's.
+  let during = -1;
+  const read = async (): Promise<void> => {
+    for (let i = 0; i < 10; i += 1) {
+      during = Math.max(during, now);
+      await Bun.sleep(5);
+    }
+  };
+  await Promise.all([fetchOrigin(run, clone, "a", read), fetchOrigin(run, link)]);
+  expect(during).toBe(0);
 });

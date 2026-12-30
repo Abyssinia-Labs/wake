@@ -43,6 +43,8 @@ export type FenceRecord = {
   message?: string;
   /** The run's branch on GitHub when the run began, or its own last push; "" when it wasn't there. */
   remote?: string;
+  /** Where Wake pushes a Codex run's branch, settled before the run (branch-repository.ts). */
+  address?: string;
   /** The commit a Codex run's branch began at, when GitHub has or had it (branch-repository.ts). */
   published?: string;
   /** The git config a push reads, as it was before the agent started. */
@@ -156,7 +158,7 @@ function asRecord(v: unknown): FenceRecord | null {
   if (!isRepo(r.repo) || !isBranch(r.branch) || !isBranch(r.defaultBranch)) return null;
   if (r.check !== undefined && !isCommit(r.check)) return null;
   if (r.gh !== null && typeof r.gh !== "string") return null;
-  for (const key of ["xdg", "message", "remote", "published"]) {
+  for (const key of ["xdg", "message", "remote", "address", "published"]) {
     if (r[key] !== undefined && typeof r[key] !== "string") return null;
   }
   return r as FenceRecord;

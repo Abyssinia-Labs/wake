@@ -9,7 +9,7 @@
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { cleanExec, cleanGit, type GitAt } from "./clean-git";
-import { fetchOrigin, isAncestor, onOrigin } from "./commit";
+import { fetchOrigin, isAncestor, ORIGIN_HEADS, onOrigin } from "./commit";
 import type { AgentTool } from "./contract";
 import { Shareable } from "./errors";
 import type { Exec } from "./exec";
@@ -50,9 +50,11 @@ async function write(r: Branch, key: string, value: string): Promise<void> {
 
 export const notePushed = (r: Branch, commit: string): Promise<void> => write(r, PUSHED, commit);
 
-/** Where git fetches from or pushes to now: `owner/name` on GitHub, or the address, with no name or token in it. */
-async function address(r: Branch, ...which: "--push"[]): Promise<string> {
-  const url = (await cleanGit(r, ["remote", "get-url", ...which, "--all", "origin"])) ?? "";
+const urls = (r: Branch, ...which: "--push"[]): Promise<string | null> =>
+  cleanGit(r, ["remote", "get-url", ...which, "--all", "origin"]);
+
+/** `owner/name` on GitHub, or the address, with no name or token in it. */
+function named(url: string): string {
   const bare = url.replace(/\/\/[^/@?#]*@/g, "//").replace(/\s+/g, " ");
   return githubRepo(url) ?? githubRepo(bare) ?? bare;
 }
@@ -76,76 +78,117 @@ const noteOf = (r: Branch): Promise<string | null> =>
   });
 
 /**
- * Before the worktree of a Codex run is prepared, since Wake publishes what
- * is in it. Of several addresses git fetches from the first and pushes to
- * all. And uncommitted files on a branch without a note can be another
- * repository's: a rename can lose the note, a new branch has none.
+ * Before a run's worktree is prepared: whether its branch may get its note.
+ * Not when it has none and uncommitted files are there. They can be another
+ * repository's (a rename can lose the note, a new branch has none), and a
+ * note would vouch for them. Codex doesn't run there at all, since Wake
+ * publishes what is in its worktree; nor where origin has several addresses,
+ * of which git fetches from the first and pushes to all.
  */
-export async function readyForCodex(run: Exec, clone: string, branch: string): Promise<void> {
+export async function mayNote(
+  run: Exec,
+  clone: string,
+  branch: string,
+  tool: AgentTool,
+): Promise<boolean> {
   const commonDir = await realpath(join(clone, ".git"));
   const r = { ...gitAt({ gitDir: commonDir, commonDir }), branch };
-  for (const which of [[], ["--push"]]) {
-    const all = await cleanGit(r, ["remote", "get-url", ...which, "--all", "origin"]);
-    if (all?.includes("\n")) {
-      throw new Shareable(
-        "The clone's origin has more than one address, so Codex can't run in it.",
-      );
-    }
+  if (tool === "codex" && [await urls(r), await urls(r, "--push")].some((u) => u?.includes("\n"))) {
+    throw new Shareable("The clone's origin has more than one address, so Codex can't run in it.");
   }
-  const there = await checkedOutAt(run, clone, branch);
-  if (!there || (await noteOf(r)) !== null) return;
-  if (await hasChanges(await gitDirsOf(clone, there), there)) {
-    throw new Shareable(
-      `${branch} has uncommitted files, and Wake can't tell which repository they are for. Commit or remove them, then ask again.`,
-    );
-  }
+  const clean = async (): Promise<boolean> => {
+    const there = await checkedOutAt(run, clone, branch);
+    if (!there || (await noteOf(r)) !== null) return true;
+    return !(await hasChanges(await gitDirsOf(clone, there), there));
+  };
+  // Another tool runs as it always did, where Wake can't tell; only without a note.
+  if (tool !== "codex") return await clean().catch(() => false);
+  if (await clean()) return true;
+  throw new Shareable(
+    `${branch} has uncommitted files, and Wake can't tell which repository they are for. Commit or remove them, then ask again.`,
+  );
 }
+
+/** Where a Codex run's branch is fetched from and pushed to, by address: the name `origin` can mean another elsewhere in the clone. */
+export type Addresses = { from: string; to: string };
 
 /**
  * Before any run, whatever its tool: the branch is this run's repository's,
- * noted now when it was nobody's; Shareable otherwise. Codex's work is
- * delivered by Wake, so its clone also has to fetch from and push to that
- * repository itself.
+ * noted now when it was nobody's and `note` allows; Shareable otherwise.
+ * Codex's work is delivered by Wake, so its clone also has to fetch from and
+ * push to that repository itself, and Wake keeps to the addresses it gives.
  */
-export async function claimBranch(r: Branch & { repo: string }, tool: AgentTool): Promise<void> {
+export async function claimBranch(
+  r: Branch & { repo: string },
+  tool: AgentTool,
+  note = true,
+): Promise<Addresses | undefined> {
   const repo = r.repo.toLowerCase();
   const known = await noteOf(r);
-  const [from, to] = [await address(r), await address(r, "--push")];
-  const now = to === repo ? repo : `${repo}, pushed to ${to}`;
+  const [from, to] = [(await urls(r)) ?? "", (await urls(r, "--push")) ?? ""];
+  const now = named(to) === repo ? repo : `${repo}, pushed to ${named(to)}`;
   if (known !== null && known !== now) {
     throw new Shareable(
       `${r.branch} belongs to ${shown(known)}, and this clone is now for ${shown(now)}. Point origin back, or delete the branch.`,
     );
   }
-  if (tool === "codex" && (from !== repo || to !== repo)) {
-    throw new Shareable(
-      `Codex needs a clone whose origin both fetches from and pushes to ${repo} on GitHub, and this one's doesn't.`,
-    );
+  if (tool === "codex") {
+    if (githubRepo(from) !== repo || githubRepo(to) !== repo) {
+      throw new Shareable(
+        `Codex needs a clone whose origin both fetches from and pushes to ${repo} on GitHub, by an address with no name or token in it, and this one's doesn't.`,
+      );
+    }
+    await literal(r, from);
   }
-  if (known === null) {
+  if (known === null && note) {
     await write(r, REPOSITORY, now).catch(() => {
       throw cant(r, "note");
     });
   }
+  return tool === "codex" ? { from, to } : undefined;
 }
 
 /**
- * The commit the branch is at, when it is on GitHub now or Wake once pushed it
- * there; undefined when it is somebody's that isn't. Asked of GitHub itself:
- * a ref the clone has of it can be old, or set by hand.
+ * Refuses an address git would take for another one, in the worktree or in
+ * the clone, where the fetch runs: settings can differ between the two
+ * (`includeIf`), and one can rewrite what another already has.
  */
-export async function publishedTip(r: Branch): Promise<string | undefined> {
+async function literal(r: Branch, url: string): Promise<void> {
+  const ask = ["ls-remote", "--get-url", url];
+  for (const at of [r, { ...r, gitDir: r.commonDir }]) {
+    if ((await cleanGit(at, ask)) !== url) {
+      throw new Shareable(
+        "The clone's git settings lead origin's own address somewhere else, so Codex can't run in it.",
+      );
+    }
+  }
+}
+
+/** What GitHub has of a branch: `tip` is the local one's commit when GitHub has or had it, `remote` is GitHub's. */
+export type Published = { tip?: string; remote: string };
+
+/**
+ * Whether the commit the branch is at is on GitHub now, or Wake once pushed
+ * it there; otherwise it is somebody's that isn't. Asked of GitHub itself: a
+ * ref the clone has of it can be old, or set by hand. Read before another
+ * fetch may write the same refs, which can be from another repository.
+ */
+export async function publishedTip(r: Branch, from: string): Promise<Published> {
   const [run, clone] = [cleanExec(r), cloneOf(r.commonDir)];
-  await fetchOrigin(run, clone);
   const pushed = await read(r, PUSHED, /^[0-9a-f]{40,64}$/);
-  const tip = await cleanGit(r, ["rev-parse", "-q", "--verify", `refs/heads/${r.branch}^{commit}`]);
-  if (!tip) return undefined;
-  if (pushed && (await isAncestor(run, clone, tip, pushed))) return tip;
-  return await onOrigin(run, clone, tip).then(
-    () => tip,
-    (error: unknown) => {
-      if (error instanceof Shareable) return undefined;
-      throw error;
-    },
-  );
+  const at = (ref: string): Promise<string | null> =>
+    cleanGit(r, ["rev-parse", "-q", "--verify", ref]);
+  return await fetchOrigin(run, clone, from, async () => {
+    const remote = (await at(`${ORIGIN_HEADS}${r.branch}`)) ?? "";
+    const tip = await at(`refs/heads/${r.branch}^{commit}`);
+    if (!tip) return { remote };
+    if (pushed && (await isAncestor(run, clone, tip, pushed))) return { tip, remote };
+    return await onOrigin(run, clone, tip).then(
+      () => ({ tip, remote }),
+      (error: unknown) => {
+        if (error instanceof Shareable) return { remote };
+        throw error;
+      },
+    );
+  });
 }

@@ -1,121 +1,36 @@
 // A branch is one repository's (branch-repository.ts). The first part plays
 // the fifth and sixth PR 80 reviews' findings through runSummons as the listener
 // calls it, with two repositories, A (acme/widgets) and B (acme/other): B
-// may never get what was made for A.
-import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtemp, rename, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+// may never get what was made for A (test-two-repos.ts).
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
+import { rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { claimBranch } from "./branch-repository";
-import { defaults, type Paths, paths } from "./config";
-import type { AgentTool, Outcome } from "./contract";
-import { reasonFor } from "./errors";
+import type { Outcome } from "./contract";
 import { exec, git } from "./exec";
-import { finishCodexRun } from "./finish/finish";
-import { as, BRANCH, changed, commit, refs, type Scene, scene, why } from "./finish/scene.test";
-import { runSummons } from "./run";
-import { realGuard } from "./run-guard";
+import { as, BRANCH, changed, commit, refs, scene, why } from "./finish/scene.test";
+import {
+  A,
+  B,
+  BELONGS,
+  config,
+  DONE,
+  forget,
+  forked,
+  KEY,
+  keptFromB,
+  leave,
+  ownCodexHome,
+  point,
+  ref,
+  summon,
+  TOOLS,
+  url,
+} from "./test-two-repos";
 
 setDefaultTimeout(30_000);
 
-const TOOLS = ["codex", "claude", "cursor"] as const;
-const ref = `refs/heads/${BRANCH}`;
-const KEY = `branch.${BRANCH}.wakeRepository`;
-const [A, B] = ["acme/widgets", "acme/other"] as const;
-const url = (repo: string): string => `git@github.com:${repo}.git`;
-
-// Where Codex would make a worktree of its own: never the person's ~/.codex.
-const codexHome = process.env.CODEX_HOME;
-let ours = "";
-beforeAll(async () => {
-  ours = await mkdtemp(join(tmpdir(), "wake-codex-"));
-  process.env.CODEX_HOME = ours;
-});
-afterAll(async () => {
-  if (codexHome === undefined) delete process.env.CODEX_HOME;
-  else process.env.CODEX_HOME = codexHome;
-  await rm(ours, { recursive: true, force: true });
-});
-
-const config = (s: Scene, ...args: string[]): Promise<string> =>
-  git(exec, ["config", ...args], s.clone);
-/** The branch as one no run has been on yet. */
-const forget = async (s: Scene): Promise<void> => {
-  await config(s, "--unset", KEY);
-};
-const point = async (s: Scene, repo: string): Promise<void> => {
-  await config(s, "remote.origin.url", url(repo));
-};
-
-/** The scene with B there too, a fork: all A has, and nothing of the branch. */
-async function forked(): Promise<Scene> {
-  const s = await scene();
-  await git(exec, ["clone", "--quiet", "--bare", s.origin, s.other]);
-  const p = placesOf(s);
-  await writeFile(p.made, JSON.stringify([s.cwd]));
-  await writeFile(p.branches, JSON.stringify([`${s.clone}#${BRANCH}`]));
-  return s;
-}
-
-function placesOf(s: Scene): Paths {
-  const keys = Object.keys(paths());
-  const all = Object.fromEntries(keys.map((key) => [key, join(s.wake, key)]));
-  return { ...(all as unknown as Paths), home: s.wake };
-}
-
-/** A summons for the branch, as the listener runs it; `play` is what its agent does. */
-function summon(
-  s: Scene,
-  tool: AgentTool,
-  repo: string,
-  play: () => Promise<unknown> = async () => {},
-  branch: string = BRANCH,
-): Promise<Outcome> {
-  const p = placesOf(s);
-  const target = { kind: "ticket", ref: "GAT-9", url: "https://example.com/t/9" };
-  const agent = { id: "a1", name: tool, tool };
-  return runSummons(
-    { id: "s1", app: "example", kind: "assigned", target, repo, branch, at: 1 },
-    { prompt: "Fix it." },
-    { domain: "example.com", app: "example", agent, httpBase: "https://h", pairedAt: 1 },
-    {
-      config: { ...defaults(), roots: [s.dir], repos: { "example.com": [A, B] } },
-      paths: p,
-      deps: {
-        exec,
-        herdrUp: async () => false,
-        newId: () => crypto.randomUUID(),
-        guard: async (o) => {
-          const guarded = await realGuard(p.fences, join(s.dir, "home"))(o);
-          await s.record({ gh: join(s.dir, "gh") });
-          return guarded;
-        },
-        finish: (cwd, o) => finishCodexRun(p.fences, cwd, o),
-        claude: async () => {
-          await play();
-          return { ok: true };
-        },
-      },
-      onStart: () => {},
-    },
-    // As the scheduler tells the app of a run that threw.
-  ).catch((error) => ({ id: "s1", outcome: "failed", reason: reasonFor(error) }));
-}
-
-const DONE = { id: "s1", outcome: "done" } as const;
-/** A run for B, which would publish all it finds: refused, and B has what it had. */
-async function keptFromB(s: Scene, reason: string, branch = BRANCH): Promise<void> {
-  const all = async (): Promise<void> => {
-    await s.write("b.txt", "b\n");
-    await s.say();
-  };
-  const outcome = await summon(s, "codex", B, all, branch);
-  expect(await refs(s.other)).toBe("refs/heads/main");
-  expect(outcome.outcome).toBe("failed");
-  expect(outcome.reason).toContain(reason);
-}
-const BELONGS = `belongs to ${A}, and this clone is now for ${B}. Point origin back, or delete the branch.`;
-const leave = (s: Scene) => (): Promise<unknown> => s.write("private.txt", "mine\n");
+ownCodexHome();
 
 describe("what was made for one repository never reaches another", () => {
   test.concurrent("1: fetched from A and pushed to B, then both B", async () => {

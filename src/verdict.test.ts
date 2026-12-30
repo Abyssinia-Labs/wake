@@ -140,7 +140,7 @@ test("the app hears that it rests on no evidence, on one short line without this
   // Nothing in it, or in the log, says that Wake saw anything.
   expect(`${reason} ${answerLine(answer)}`).not.toMatch(/failed|passed|saw|exit|replay/i);
   // Why Wake has no proof goes first, so that it isn't what is cut.
-  expect(answerReason(answer, SHA, folders, "it couldn't run")).toStartWith(
+  expect(answerReason(answer, SHA, folders, { unproved: "it couldn't run" })).toStartWith(
     `yes ${SHA} evidence=none: No proof: it couldn't run. The test is `,
   );
   const long = { ...answer, pass: false, why: "x".repeat(400) };
@@ -160,7 +160,7 @@ test("the app hears that it rests on no evidence, on one short line without this
   for (const why of [`it sent ${key}`, `${"x ".repeat(105)}${key}`]) {
     for (const said of [
       answerReason({ pass: false, why, test: null, request: null, picture: null }, SHA, []),
-      answerReason(answer, SHA, [], why),
+      answerReason(answer, SHA, [], { unproved: why, notYet: true }),
     ]) {
       expect(said).not.toContain("a1B2");
     }

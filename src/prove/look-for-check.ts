@@ -1,7 +1,8 @@
 // What Wake sees of a check's yes on staging, from the answer to the app.
 // Beside the test's proof (for-check.ts) and never instead of it. A request
 // that shows nothing is said in this machine's log alone. A page that the
-// check named and Wake couldn't see takes the yes with it (incident-run.ts).
+// check named and Wake couldn't see takes the yes with it (incident-run.ts),
+// unless no staging has the fix yet: often it gets there only once it is merged.
 import { type Config, incidentsAllowed, type PairedApp } from "../config";
 import type { Summons } from "../contract";
 import {
@@ -26,7 +27,7 @@ import type { WhereOptions } from "./which-staging";
 const TIDY_MS = 4_000;
 /** All of it, however many addresses there are, and what it leaves for sending it and for the answer. */
 const LOOK_MS = 5 * 60_000;
-const ANSWER_MS = 2 * 60_000;
+export const ANSWER_MS = 2 * 60_000;
 const LATE = "there was no time left for it";
 const HIT = "Wake hit an error on this machine";
 const TAKEN_BACK = "its owner took it back meanwhile or stopped it, or there was no time left";
@@ -82,16 +83,27 @@ async function sent(
   return { proof, there };
 }
 
-/** Why the page isn't seen, until it is. */
-type Page = { why: string | null };
-
-/** Whether the checker was told that it may name a page there (incident-run.ts). */
-export const mayPicture = (config: Config, app: PairedApp, summons: Summons): boolean =>
-  stagingOf(config, app, summons).some((one) => one.pictures);
+/** Why the page isn't seen, until it is; `notYet` when no staging has the fix. */
+type Page = { why: string | null; notYet: boolean };
+/** What became of the page a check named: Wake couldn't see it, or there was none to see yet. */
+export type Unseen = { none: string } | { notYet: true };
 
 /**
- * Why Wake couldn't see the page the check named, though its owner lets it;
- * undefined otherwise. Whatever goes wrong in here, the check still ends.
+ * Where a page the checker names could be seen with the fix, and it is told of
+ * pages only then (incident-run.ts): an app that names its staging means that
+ * one, and Wake never opens another in its place.
+ */
+export function pagesFor(config: Config, app: PairedApp, summons: Summons): StagingSetting[] {
+  const { staging } = summons;
+  const named = staging === undefined ? undefined : URL.parse(staging)?.origin;
+  return stagingOf(config, app, summons).filter(
+    (one) => one.pictures && (staging === undefined || one.origin === named),
+  );
+}
+
+/**
+ * What kept Wake from seeing the page the check named, though its owner lets
+ * it; undefined otherwise. Whatever goes wrong in here, the check still ends.
  */
 export async function lookAnswer(
   summons: Summons,
@@ -99,8 +111,8 @@ export async function lookAnswer(
   named: Named,
   o: RunOptions,
   work: LookWork = REAL,
-): Promise<string | undefined> {
-  const page: Page = { why: LATE };
+): Promise<Unseen | undefined> {
+  const page: Page = { why: LATE, notYet: false };
   try {
     await lookNow(summons, app, named, o, work, page);
   } catch (error) {
@@ -111,7 +123,9 @@ export async function lookAnswer(
       // A log that can't be written is no reason either.
     }
   }
-  return named.picture && mayPicture(o.config, app, summons) ? (page.why ?? undefined) : undefined;
+  if (!named.picture || pagesFor(o.config, app, summons).length === 0) return undefined;
+  if (page.notYet) return { notYet: true };
+  return page.why === null ? undefined : { none: page.why };
 }
 
 async function lookNow(
@@ -218,7 +232,10 @@ async function lookNow(
       async (where, still) => {
         const { path, signedIn } = picture;
         const made = await work.picture({ ...where, path, signedIn, accounts });
-        if ("none" in made) return made;
+        if ("none" in made) {
+          page.notYet = made.notYet === true;
+          return made;
+        }
         // Seen, whatever becomes of it on its way to the app.
         page.why = null;
         if (!(await still())) return { none: TAKEN_BACK };

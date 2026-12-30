@@ -2,7 +2,7 @@
 // summons gets (run.ts): one deadline from the claim to the last command,
 // its owner's consent asked again at the very end, a check's answer read,
 // and what a fix leaves for its second attempt.
-import { attemptsMade } from "./attempts";
+import { attemptsMade, giveAttemptBack } from "./attempts";
 import { removeCheck, stillAt } from "./check-worktree";
 import type { ClaudeResult, ClaudeRun } from "./claude";
 import type { Config, PairedApp } from "./config";
@@ -26,7 +26,7 @@ import { soon } from "./proc-end";
 import { NO_LIST, processes } from "./processes";
 import { sweepProfiles } from "./prove/chrome-profile";
 import { proveAnswer } from "./prove/for-check";
-import { lookAnswer, stagingOf } from "./prove/look-for-check";
+import { ANSWER_MS, lookAnswer, pagesFor, stagingOf } from "./prove/look-for-check";
 import type { RunOptions } from "./run";
 import type { RunPlace } from "./run-place";
 import { STOPPED } from "./stop";
@@ -137,15 +137,15 @@ export function checkAsked(
     schema: string;
   },
 ): NonNullable<ClaudeRun["check"]> {
-  const stagings = stagingOf(config, app, summons);
+  const pages = pagesFor(config, app, summons);
   return {
     commit: summons.commit ?? "",
     base: summons.base ?? "",
     folder: o.folder,
     ...(summons.staging ? { staging: summons.staging } : {}),
-    ...(stagings.length > 0 ? { looks: true } : {}),
-    ...(stagings.some((one) => one.pictures) ? { pictures: true } : {}),
-    ...(stagings.some((one) => one.signIn) ? { signsIn: true } : {}),
+    ...(stagingOf(config, app, summons).length > 0 ? { looks: true } : {}),
+    ...(pages.length > 0 ? { pictures: true } : {}),
+    ...(pages.some((one) => one.signIn) ? { signsIn: true } : {}),
     tools: summons.tools ?? [],
     own: o.servers?.own ?? [],
     others: o.servers?.others ?? [],
@@ -174,10 +174,18 @@ export async function outcomeOfCheck(
     answer.pass && answer.test ? await proveAnswer(summons, app, answer.test, place, o) : undefined;
   const unseen = answer.pass ? await lookAnswer(summons, app, answer, o, o.deps.look) : undefined;
   // It said yes to a page nobody could look at: that is one that can't tell.
-  if (unseen) {
-    return { id, outcome: "failed", reason: unseenReason(answer.picture?.path ?? "", unseen) };
+  if (unseen && "none" in unseen) {
+    // No fault of the check's, so it isn't one of the commit's two. One that used up its time is.
+    if (!o.signal?.aborted && (!o.left || o.left() > ANSWER_MS)) {
+      giveAttemptBack(o.paths.attempts, attemptKey(app, summons));
+    }
+    return { id, outcome: "failed", reason: unseenReason(answer.picture?.path ?? "", unseen.none) };
   }
-  return { id, outcome: "done", reason: answerReason(answer, commit, folders, unproved) };
+  return {
+    id,
+    outcome: "done",
+    reason: answerReason(answer, commit, folders, { unproved, notYet: unseen !== undefined }),
+  };
 }
 
 /** After an incident's run, however it ended: a check's folder goes, a fix's branch is noted. */

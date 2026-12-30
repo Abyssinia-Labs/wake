@@ -25,7 +25,8 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
   emptied first, and a page that shows anything Wake would hide isn't photographed. Wake can't read
   text inside images or a canvas, and a WebSocket to a listed address stays open, over which a page
   can change what it may change on staging: use it only for a staging the app's people may see. A
-  check that names a page can say yes only when Wake saw it. Off until you say so.
+  check that names a page can say yes only when Wake saw it, once staging runs the fix. Before that
+  its yes stands, and the app is told that nobody looked. Off until you say so.
 - **Wake can sign in on staging for a picture, with an account you made for it.** `wakectl staging
   sign-in <owner/name> --url https://staging.example.com --at /login --shows "Sign out"` asks for
   its e-mail and password without showing them, tries them at once and keeps them, where your place

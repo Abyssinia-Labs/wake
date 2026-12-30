@@ -778,8 +778,10 @@ agent starts. Then:
 - A run has 45 minutes, unless the owner set another limit; never longer
   than an ordinary run. They count from the claim, and hold for all of it.
 - An incident gets at most two fixes, and each commit at most two checks,
-  on each machine. These are the machine's own limits: it knows nothing of
-  the owner's others. A limit across machines is the app's to keep.
+  on each machine. A check that ends only because of staging
+  ([A picture](#incidents)) isn't counted. These are the machine's own
+  limits: it knows nothing of the owner's others. A limit across machines is
+  the app's to keep.
 - A fix is told where its branch starts and which attempt it is. Like any
   other run it never merges and never pushes the default branch.
 - A check is always a new session. It starts in an empty folder outside any
@@ -934,7 +936,7 @@ Wake makes it, not the agent, and tells the app by `wake:prove` with
 - All of it, reading the owner's settings and service token included, has one
   end: five minutes, and never the last two of the check's time. A request
   that a staging doesn't answer never costs the check its answer. A page the
-  check named does, when Wake can't see it (below).
+  check named can, when staging runs the fix and Wake can't see it (below).
 - `output` is there only for text. What isn't valid UTF-8 or is full of
   control characters is none, whatever its label says.
 - `before` is there only when another listed address still runs `base`.
@@ -953,11 +955,22 @@ fix, and one without it where a listed address still runs `base`. All of the
 above holds for it: the listed address, the version before and after, the
 owner's setting read again, the one end. Beside that:
 
-- **A yes that names a page counts only when Wake saw that page** with the
-  fix. Where the owner lets Wake take pictures and it couldn't open the
-  page, sign in or read it, the check finishes `failed`, as one that couldn't
-  tell, and `reason` says why. That the page without the fix is missing, or
-  that the app takes no pictures, changes no answer.
+- **Once staging runs the fix, a yes that names a page counts only when Wake
+  saw that page.** When it couldn't open the page, sign in or read it, the
+  check finishes `failed`, as one that couldn't tell, and `reason` says why.
+  The same when an address that could have the fix doesn't say clearly what it
+  runs. Such a check isn't one of the commit's two on that machine, unless
+  its own time was up; the machine's daily limit counts it.
+- **Where no staging runs the fix yet, the answer stays the checker's own.**
+  That is the usual case where staging is deployed from the default branch,
+  since a fix is checked before it is merged. Each address has to say clearly
+  that it runs another commit, or the one the summons names. There is no
+  picture, and the why says for people: `Not looked at on staging: it doesn't
+  run this fix yet.` What that is worth is the app's to decide.
+- That the page without the fix is missing, or that the app takes no
+  pictures, changes no answer. The checker is told that it may name a page
+  only where Wake could open one: not when the summons names a staging whose
+  owner didn't allow pictures there.
 - The browser starts with an empty profile, which is removed afterwards.
   One that a Wake left behind, because it was killed, is removed when a Wake
   starts and before the next check, once its browser is gone too.

@@ -320,9 +320,13 @@ wakectl staging allow acme/widgets --url https://staging.example.com \
 - The page can load only from its own address and from each `--also`, by the
   same rules. When it asked for another one, the log names it, so you know
   what to list. The service token goes to the staging address alone.
-- A check that names a page can say yes only when Wake saw that page with the
-  fix. When it couldn't, the check ends without an answer, and the app hears
-  why.
+- Once staging runs the fix, a check that names a page can say yes only when
+  Wake saw that page. When it couldn't, or staging doesn't say clearly what it
+  runs, the check ends without an answer, the app hears why, and it isn't one
+  of the commit's two checks.
+- As long as staging doesn't run the fix, for one because it is deployed from
+  `main`, the check's yes stands without a picture. The app is told that
+  nobody looked at staging.
 - The page's requests can only read: nothing but `GET` and `HEAD` goes out.
   Whatever else it tries is refused, and the picture says how many times. A
   page that loads its content with `POST`, as GraphQL often does, shows

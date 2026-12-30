@@ -119,25 +119,28 @@ export function readAnswer(said: string | undefined, commit: string): Answer | n
 }
 
 const MAX_REASON = 300;
+const NOT_YET = "Not looked at on staging: it doesn't run this fix yet. ";
 
 /** What Wake says before the checker's words when it has no proof, or one against the yes. */
 const MAX_UNPROVED = 110;
 
 /**
  * `yes <commit> evidence=none: …` or the same with no, on one line of at most
- * 300 characters. `unproved` is why Wake has no proof of a yes. That there is
- * one is never said here: an agent could write that sentence too, and only
+ * 300 characters. `unproved` is why Wake has no proof of a yes, and `notYet` that
+ * no staging has the fix, so the page it named wasn't looked at. That there is
+ * a proof is never said here: an agent could write that sentence too, and only
  * `wake:prove` counts.
  */
 export function answerReason(
   answer: Answer,
   commit: string,
   folders: readonly string[],
-  unproved?: string,
+  { unproved, notYet }: { unproved?: string | undefined; notYet?: boolean } = {},
 ): string {
   const named = answer.pass && answer.test ? `The test is ${titleOf(answer.test)}. ` : "";
   const first = unproved ? `No proof: ${unproved.slice(0, MAX_UNPROVED).trimEnd()}. ` : "";
-  let told = `${first}${named}${answer.why}`
+  const staging = notYet ? NOT_YET : "";
+  let told = `${first}${staging}${named}${answer.why}`
     // An app takes no invisible character in an answer.
     .replace(/\p{Cf}/gu, "")
     .replace(/[\s\p{Cc}]+/gu, " ")

@@ -161,12 +161,39 @@ test("nothing is opened without a Chrome, a listed staging or the fix on it", as
   });
   version.set("staging.example", "c3".repeat(20));
   expect(await look({ chrome })).toEqual({
-    none: "no staging listed here says that it runs the fix",
+    none: "no staging listed here runs the fix yet",
+    notYet: true,
   });
   version.set("staging.example", commit);
   expect(await look({ chrome })).toEqual({
     none: "https://staging.example: Chrome was started and ended",
   });
+  expect(pages()).toEqual([]);
+});
+
+test("a fix that isn't there yet is told from one nobody can tell of", async () => {
+  // Without a Chrome too: where there is nothing to open, it is no matter.
+  const chrome = { program: null, flags: [] };
+  const at = async (first: string, o: Partial<PictureOptions> = {}) => {
+    version.set("staging.example", first);
+    return await look({ chrome, ...o });
+  };
+  const notYet = { none: "no staging listed here runs the fix yet", notYet: true };
+  const unsure = { none: "staging doesn't say clearly whether it runs the fix" };
+  const another = "c3".repeat(20);
+  for (const other of [base, another]) expect(await at(other)).toEqual(notYet as never);
+  // Nothing, both at once, what both begin with, or no answer to it at all.
+  const near = `${commit.slice(0, 7)}${"c".repeat(33)}`;
+  expect(await at("no commit")).toEqual(unsure);
+  expect(await at(`${base} then ${commit}`)).toEqual(unsure);
+  expect(await at(commit.slice(0, 7), { base: near })).toEqual(unsure);
+  const token = { settings: [{ ...fixed, access: true as const }], access: async () => null };
+  expect(await at(commit, token)).toEqual(unsure);
+  // One clear word doesn't speak for the other, unless the app named the one it means.
+  version.set("old.staging.example", "none");
+  expect(await at(another)).toEqual(unsure);
+  expect(await at(another, { named: fixed.origin })).toEqual(notYet as never);
+  expect(await at(commit)).toEqual({ none: "there is no Chrome on this machine to open it with" });
   expect(pages()).toEqual([]);
 });
 

@@ -1,11 +1,13 @@
 // What a check's answer becomes by what Wake saw on staging: a yes that named
 // a page nobody could look at is none, and nothing else there changes it.
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { attemptsMade } from "../attempts";
 import { nextIncidents } from "../commands/incidents";
 import { withStaging } from "../commands/staging";
 import { defaults } from "../config";
 import type { AnyProof } from "../contract-prove";
-import { check, fixed, newHome, REPO, setUp, start, tearDown } from "../test-incident";
+import { attemptKey } from "../incidents";
+import { app, check, fixed, newHome, paths, REPO, setUp, start, tearDown } from "../test-incident";
 import type { LookWork } from "./look-for-check";
 
 beforeAll(setUp);
@@ -22,7 +24,10 @@ const seen: LookWork["picture"] = async ({ commit }) => ({
   seen: { detail: "1280 by 800", after: { commit, jpeg: new Uint8Array([0xff, 0xd8]) } },
 });
 
+/** The check that was asked for, and how many of the commit's two are used up afterwards. */
 async function ends(o: {
+  staging?: string;
+  minutes?: number;
   verdict?: string;
   picture?: LookWork["picture"];
   config?: typeof pictures;
@@ -34,23 +39,27 @@ async function ends(o: {
   const sent: AnyProof[] = [];
   const said: string[] = [];
   let looked = 0;
+  let told = false;
   const { staging } = o.config ?? pictures;
   const outcome = await start(
-    check(fixed),
+    check(fixed, o.staging ? { staging: o.staging, tools: ["replay"] } : {}),
     "codex",
-    async () => ({
-      ok: true,
-      said: JSON.stringify({
-        commit: fixed,
-        verdict: o.verdict ?? "yes",
-        reason: "Saving works again.",
-        test: { file: "live.test.ts", name: "saves twice" },
-        request: o.request ? { method: "GET", path: "/a" } : null,
-        picture: { path: "/orders", signedIn: false },
-      }),
-    }),
+    async (run) => {
+      told = run.check?.pictures === true;
+      return {
+        ok: true,
+        said: JSON.stringify({
+          commit: fixed,
+          verdict: o.verdict ?? "yes",
+          reason: "Saving works again.",
+          test: { file: "live.test.ts", name: "saves twice" },
+          request: o.request ? { method: "GET", path: "/a" } : null,
+          picture: { path: "/orders", signedIn: false },
+        }),
+      };
+    },
     {
-      config: { staging },
+      config: { staging, ...(o.minutes ? { incidentTimeoutMinutes: o.minutes } : {}) },
       deps: {
         look: {
           request: async () => ({ none: "staging answered nothing" }),
@@ -70,7 +79,8 @@ async function ends(o: {
       },
     },
   );
-  return { ...outcome, looked, sent, said: said.join("\n") };
+  const used = attemptsMade(paths.attempts, attemptKey(app("codex"), check(fixed)));
+  return { ...outcome, looked, told, used, sent, said: said.join("\n") };
 }
 
 test("a page that Wake couldn't see takes the yes with it, and the app hears why", async () => {
@@ -83,6 +93,33 @@ test("a page that Wake couldn't see takes the yes with it, and the app hears why
     sent: [],
   });
   expect(told.said).toContain(`no picture from staging: ${ORIGIN}: ${why}`);
+  // The commit's two checks are for checks: this one ended because of staging.
+  expect(told.used).toBe(0);
+  // One that has no time left itself is a check all the same.
+  const late = await ends({ minutes: 1 });
+  expect(late).toMatchObject({ outcome: "failed", looked: 0, used: 1 });
+  expect(late.reason).toContain("there was no time left for it");
+});
+
+test("a fix that no staging has yet leaves the yes, and the app hears that nobody looked", async () => {
+  const none = "no staging listed here runs the fix yet";
+  const told = await ends({ picture: async () => ({ none, notYet: true }) });
+  expect(told).toMatchObject({ outcome: "done", used: 1, sent: [] });
+  expect(told.reason).toBe(
+    `yes ${fixed} evidence=none: Not looked at on staging: it doesn't run this fix yet. The test is live.test.ts > saves twice. Saving works again.`,
+  );
+  expect(told.said).toContain(`no picture from staging: ${none}`);
+  // Seen, or a no: there is nothing of the kind to say.
+  for (const other of [await ends({}), await ends({ verdict: "no" })]) {
+    expect(other.reason).not.toContain("Not looked at");
+  }
+});
+
+test("the checker is told of pages only where Wake could open the one it means", async () => {
+  expect(await ends({ staging: ORIGIN })).toMatchObject({ told: true, looked: 1 });
+  // A preview that its owner never listed: the page is no part of the answer.
+  const preview = await ends({ staging: "https://pr-7.preview.example" });
+  expect(preview).toMatchObject({ told: false, outcome: "done" });
 });
 
 test("so does an error on the way, in no words but Wake's own", async () => {
@@ -113,6 +150,6 @@ test("so does a request that shows nothing, a no, and a page nobody was to look 
   expect(no).toMatchObject({ outcome: "done", looked: 0 });
   // Its owner lets Wake take no pictures, so the checker wasn't told of any.
   for (const config of [requests, incidents]) {
-    expect(await ends({ config })).toMatchObject({ outcome: "done", looked: 0 });
+    expect(await ends({ config })).toMatchObject({ outcome: "done", looked: 0, told: false });
   }
 });

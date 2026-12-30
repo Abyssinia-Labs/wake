@@ -22,7 +22,7 @@ export type PictureOptions = WhereOptions & {
   signedIn: boolean;
   accounts?: Accounts;
   /** What a test needs of Chrome beside Wake's own, and which it is. */
-  chrome?: { program?: string; flags: readonly string[] };
+  chrome?: { program?: string | null; flags: readonly string[] };
 };
 
 const CLOSE_MS = 10_000;
@@ -137,16 +137,21 @@ async function pictureOf(
 
 export async function lookAtPage(
   o: PictureOptions,
-): Promise<{ seen: Pictures } | { none: string }> {
+): Promise<{ seen: Pictures } | { none: string; notYet?: true }> {
   const not = unlisted(o);
   if (not) return { none: not };
-  const program = o.chrome?.program ?? (await findChrome());
-  if (program === null) return { none: "there is no Chrome on this machine to open it with" };
   const way = await openWay(new Set(o.settings.map((one) => targetOf(one.origin))), o.dial);
   try {
     const at = await found(o, way.proxy, way.refused);
     if (!inTime(o)) return LATE;
-    if (!at.fix) return { none: "no staging listed here says that it runs the fix" };
+    if (!at.fix) {
+      return at.unsure
+        ? { none: "staging doesn't say clearly whether it runs the fix" }
+        : { none: "no staging listed here runs the fix yet", notYet: true };
+    }
+    // Asked for last: without the fix there, it is no matter that there is none.
+    const program = o.chrome?.program === undefined ? await findChrome() : o.chrome.program;
+    if (program === null) return { none: "there is no Chrome on this machine to open it with" };
     let unsent = 0;
     const count = (): void => {
       unsent += 1;

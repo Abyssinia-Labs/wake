@@ -1,7 +1,7 @@
 // Commits what a Codex run left in its worktree, on the run's own branch.
-import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { cleanGit } from "../clean-git";
+import { textIfAny } from "../read-file";
 import { Refused } from "../run-tools";
 import { checkContents, checkLinks, checkPaths, LINK } from "./check";
 import { commitText, type Message } from "./message";
@@ -17,7 +17,7 @@ async function tip(r: Run): Promise<string> {
     throw new Refused(`the worktree isn't on ${r.branch}`);
   }
   for (const one of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"]) {
-    if (await lstat(join(r.gitDir, one)).catch(() => null)) {
+    if ((await textIfAny(join(r.gitDir, one))) !== null) {
       throw new Refused("a merge, cherry-pick or revert is under way in the worktree");
     }
   }

@@ -23,6 +23,9 @@ export const SAFE_GIT = [
   "core.fsmonitor=false",
   "-c",
   "protocol.ext.allow=never",
+  // A cache of the history, in a folder a run can write: only the commits themselves count.
+  "-c",
+  "core.commitGraph=false",
 ];
 
 function gitBase(r: FenceRecord): string[] {

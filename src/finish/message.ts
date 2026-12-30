@@ -8,6 +8,7 @@ import { bodyFromFile } from "../commands/run-tools";
 import { plainText } from "../contract";
 import type { FenceRecord } from "../run-fence";
 import { Refused } from "../run-tools";
+import { BY_CODEX } from "../undelivered";
 import { folded } from "./check";
 import type { PrivateGit } from "./private-git";
 import { secretsIn } from "./secrets";
@@ -59,7 +60,7 @@ export function readMessage(text: string): Message | null {
 
 /** Git takes trailers from the last paragraph alone, so none the agent wrote count as one. */
 export function commitText(m: Message): string {
-  return `${[m.title, m.body, "Co-authored-by: Codex <noreply@openai.com>"].filter(Boolean).join("\n\n")}\n`;
+  return `${[m.title, m.body, BY_CODEX].filter(Boolean).join("\n\n")}\n`;
 }
 
 export function pullText(m: Message, run: string): string {
@@ -89,10 +90,13 @@ export async function messageStamp(cwd: string): Promise<string> {
   return (await Promise.all(all)).join("/");
 }
 
-/** What the run asked Wake to commit with; null when it left no message. */
-export async function messageOfRun(r: FenceRecord): Promise<Message | null> {
+/** What the run asked Wake to commit with, and the file that was; null when it left no message. */
+export async function messageOfRun(
+  r: FenceRecord,
+): Promise<{ message: Message; stamp: string } | null> {
+  const stamp = await messageStamp(r.cwd);
   // None, or one that was there before the run and is as it was.
-  if ((await messageStamp(r.cwd)) === (r.message ?? "")) return null;
+  if (stamp === (r.message ?? "")) return null;
   const names = await namesOf(r.cwd);
   if (names.length === 0) return null;
   const found = await lstat(join(r.cwd, MESSAGE_FILE)).catch(() => null);
@@ -105,7 +109,7 @@ export async function messageOfRun(r: FenceRecord): Promise<Message | null> {
   if (message && secretsIn(`${text}\n${message.title}\n${message.body}`).length > 0) {
     throw new Refused("its message has what looks like a secret");
   }
-  return message;
+  return message && { message, stamp };
 }
 
 /** Refuses when the repository has a file of that name itself, however it is spelled. */
@@ -116,7 +120,7 @@ export async function notTheRepositorys(p: PrivateGit): Promise<void> {
   }
 }
 
-/** Takes the run's own message out of the worktree, once Wake has used it. */
-export async function clearMessage(r: FenceRecord): Promise<void> {
-  if ((await namesOf(r.cwd)).join() === MESSAGE_FILE) await unlink(join(r.cwd, MESSAGE_FILE));
+/** Takes the message Wake used out of the worktree; one written since is somebody's, and stays. */
+export async function clearMessage(r: FenceRecord, stamp: string): Promise<void> {
+  if ((await messageStamp(r.cwd)) === stamp) await unlink(join(r.cwd, MESSAGE_FILE));
 }

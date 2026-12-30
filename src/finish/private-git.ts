@@ -6,20 +6,11 @@
 // and none of the person's settings but a few that only say how files are
 // read. It shares the clone's objects and nothing else. It sits in Wake's
 // own folder, since a run may write the temporary one.
-import {
-  access,
-  constants,
-  mkdtemp,
-  readFile,
-  rename,
-  rm,
-  stat,
-  utimes,
-  writeFile,
-} from "node:fs/promises";
+import { mkdtemp, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
-import { cleanEnv, cleanGit, type GitAt, lastLine, spawn } from "../clean-git";
-import type { FenceRecord } from "../run-fence";
+import { cleanEnv, cleanGit, complaint, type GitAt, REAL_HISTORY, spawn } from "../clean-git";
+import { textIfAny } from "../read-file";
+import type { FenceRecord, Setting } from "../run-fence";
 import { Refused, SAFE_GIT } from "../run-tools";
 
 /** The settings of the person's that change how files are read and start nothing. */
@@ -57,6 +48,7 @@ const alone = (r: GitAt, dir: string): Record<string, string> => ({
   GIT_ATTR_NOSYSTEM: "1",
   GIT_TERMINAL_PROMPT: "0",
   GIT_NO_LAZY_FETCH: "1",
+  ...REAL_HISTORY,
 });
 
 /** An empty git folder in Wake's own, in the clone's object format. */
@@ -71,13 +63,18 @@ export async function bareGit(r: GitAt, wakeDir: string, prefix: string): Promis
   );
   if (made.code === 0) return { dir, gitDir, remove };
   await remove();
-  throw new Error(`git init failed: ${lastLine(made.stderr)}`);
+  throw new Error(`git init failed: ${complaint(made.stderr)}`);
 }
 
-export async function openPrivateGit(r: Run, wakeDir: string): Promise<PrivateGit> {
+/** `settings` are the clone's, as heldSettings found them. */
+export async function openPrivateGit(
+  r: Run,
+  wakeDir: string,
+  settings: readonly Setting[],
+): Promise<PrivateGit> {
   const bare = await bareGit(r, wakeDir, "commit-");
   try {
-    return await open(r, bare);
+    return await open(r, bare, settings);
   } catch (error) {
     await bare.remove();
     throw error;
@@ -89,31 +86,36 @@ export async function openPrivateGit(r: Run, wakeDir: string): Promise<PrivateGi
  * their ignore list names must never be published, so a list Wake can't find
  * or read stops the commit (the second PR 80 review, item 6).
  */
-async function personsFile(r: Run, key: string, name: string): Promise<string> {
-  const set = await cleanGit(r, ["config", "--type=path", "--get", key]);
+async function personsFile(
+  r: Run,
+  key: string,
+  value: string | undefined,
+  name: string,
+): Promise<string> {
+  // Git's own reading of `~/` in a path.
+  const read = ["config", "--type=path", "--get", "wake.path"];
+  const set = value && (await cleanGit(r, ["-c", `wake.path=${value}`, ...read]));
   // Set to nothing, which is git's way to have none.
   if (set === "") return "";
   if (r.xdg && !isAbsolute(r.xdg)) throw new Refused("$XDG_CONFIG_HOME isn't a whole path");
   const file = set ?? join(r.xdg || join(cleanEnv(r).HOME ?? "", ".config"), "git", name);
   try {
-    await access(resolve(r.cwd, file), constants.R_OK);
-  } catch (error) {
-    const none = error instanceof Error && "code" in error && error.code === "ENOENT";
     // Most people have none in the usual place; one they named should be there.
-    if (set !== null || !none) throw new Refused(`git's ${key} can't be read on this machine`);
+    const text = await textIfAny(resolve(r.cwd, file));
+    if (text === null && set !== undefined) throw new Error("it isn't there");
+  } catch {
+    throw new Refused(`git's ${key} can't be read on this machine`);
   }
   return file;
 }
 
-async function open(r: Run, { dir, gitDir, remove }: Bare): Promise<PrivateGit> {
-  // One read for all of them; the last value of a key is the one that counts.
-  const listed = (await cleanGit(r, ["config", "--null", "--list"])) ?? "";
-  const config = new Map(
-    listed.split("\0").map((entry): [string, string] => {
-      const at = entry.indexOf("\n");
-      return at < 0 ? [entry, "true"] : [entry.slice(0, at), entry.slice(at + 1)];
-    }),
-  );
+async function open(
+  r: Run,
+  { dir, gitDir, remove }: Bare,
+  held: readonly Setting[],
+): Promise<PrivateGit> {
+  // The last value of a key is the one that counts.
+  const config = new Map(held.map(({ key, value }) => [key, value ?? "true"]));
   const settings = INERT.flatMap((key) => {
     const value = config.get(key) ?? "";
     return /^[A-Za-z]+$/.test(value) ? ["-c", `${key}=${value}`] : [];
@@ -124,13 +126,18 @@ async function open(r: Run, { dir, gitDir, remove }: Bare): Promise<PrivateGit> 
     ["core.excludesFile", "ignore"],
     ["core.attributesFile", "attributes"],
   ] as const) {
-    lists.push("-c", `${key}=${await personsFile(r, key, name)}`);
+    lists.push("-c", `${key}=${await personsFile(r, key, config.get(key.toLowerCase()), name)}`);
   }
 
   const index = join(dir, "index");
   for (const name of ["exclude", "attributes"]) {
-    const text = await readFile(join(r.commonDir, "info", name), "utf8").catch(() => "");
-    await Bun.write(join(gitDir, "info", name), text);
+    let text: string | null;
+    try {
+      text = await textIfAny(join(r.commonDir, "info", name));
+    } catch {
+      throw new Refused(`the clone's .git/info/${name} can't be read on this machine`);
+    }
+    await Bun.write(join(gitDir, "info", name), text ?? "");
   }
 
   const env = {
@@ -158,7 +165,7 @@ async function open(r: Run, { dir, gitDir, remove }: Bare): Promise<PrivateGit> 
         ...(o.stdin === undefined ? {} : { stdin: o.stdin }),
       },
     );
-    if (done.code !== 0) throw new Error(`git ${args[0]} failed: ${lastLine(done.stderr)}`);
+    if (done.code !== 0) throw new Error(`git ${args[0]} failed: ${complaint(done.stderr)}`);
     return done.stdout;
   };
   const before = await copyIndex(join(r.gitDir, "index"), index);

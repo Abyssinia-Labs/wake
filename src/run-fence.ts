@@ -16,6 +16,8 @@ import { cleanGit, type GitAt } from "./clean-git";
 import { writeJson } from "./config";
 import { isBranch, isRepo } from "./contract";
 import { messageOf } from "./log";
+import { isAbsent, textIfAny } from "./read-file";
+import { Refused } from "./run-tools";
 import { pointersHold } from "./worktree-pointers";
 
 export type FenceRecord = {
@@ -37,6 +39,8 @@ export type FenceRecord = {
   xdg?: string;
   /** The message file that was in the worktree before the run, so it is never taken for the run's (finish/message.ts). */
   message?: string;
+  /** The run's branch on GitHub when the run began, or its own last push; "" when it wasn't there. */
+  remote?: string;
   /** The git config a push reads, as it was before the agent started. */
   configHash: string;
 };
@@ -76,21 +80,44 @@ export async function configHash(
 ): Promise<string> {
   const hash = createHash("sha256");
   for (const file of [join(o.gitDir, "commondir"), join(o.gitDir, "gitdir"), join(o.cwd, ".git")]) {
-    const text = await readFile(file, "utf8").catch(() => "\0absent");
-    hash.update(`${file}\n${text}\n`);
+    const text = await textIfAny(file);
+    hash.update(`${file}\n${text ?? "\0absent"}\n`);
   }
   hash.update(listed ?? (await settings(o)));
   return hash.digest("hex");
 }
 
+export type Setting = { key: string; value: string | null };
+
+/**
+ * The clone's git settings, once they are as the run began with; Refused
+ * otherwise. What is checked is what is returned: a second look could find
+ * another state (the third PR 80 review).
+ */
+export async function heldSettings(r: FenceRecord & GitAt): Promise<Setting[]> {
+  const listed = await settings(r);
+  const held = await settingsHeld(r, listed);
+  if (held) throw new Refused(held);
+  // By turns the file a setting is in, and the setting.
+  return listed
+    .split("\0")
+    .filter((_, i) => i % 2 === 1)
+    .map((entry) => {
+      const at = entry.indexOf("\n");
+      return at < 0
+        ? { key: entry, value: null }
+        : { key: entry.slice(0, at), value: entry.slice(at + 1) };
+    });
+}
+
 /** Why Wake's git shouldn't run in a worktree after its run; null when all is as it was. */
-export async function settingsHeld(r: FenceRecord): Promise<string | null> {
+export async function settingsHeld(r: FenceRecord, known?: string): Promise<string | null> {
   try {
     await pointersHold(r);
   } catch (error) {
     return messageOf(error);
   }
-  const listed = await settings(r);
+  const listed = known ?? (await settings(r));
   if ((await configHash(r, listed)) !== r.configHash) {
     return "the repository's git settings changed during the run";
   }
@@ -98,7 +125,10 @@ export async function settingsHeld(r: FenceRecord): Promise<string | null> {
   for (const entry of listed.split("\0")) {
     if (!entry.startsWith("file:")) continue;
     const file = resolve(r.commonDir, entry.slice("file:".length));
-    const real = await realpath(file).catch(() => file);
+    const real = await realpath(file).catch((error: unknown) => {
+      if (isAbsent(error)) return file;
+      throw error;
+    });
     if (real.startsWith(`${r.cwd}/`))
       return "the clone's git settings include a file of the worktree";
   }
@@ -117,7 +147,7 @@ function asRecord(v: unknown): FenceRecord | null {
   if (!strings.every((key) => typeof r[key] === "string")) return null;
   if (!isRepo(r.repo) || !isBranch(r.branch) || !isBranch(r.defaultBranch)) return null;
   if (r.gh !== null && typeof r.gh !== "string") return null;
-  for (const key of ["xdg", "message"]) {
+  for (const key of ["xdg", "message", "remote"]) {
     if (r[key] !== undefined && typeof r[key] !== "string") return null;
   }
   return r as FenceRecord;

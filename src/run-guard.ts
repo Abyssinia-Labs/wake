@@ -6,6 +6,7 @@ import { readdir, readlink, realpath } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { readSignIn } from "./claude-user";
+import { cleanGit } from "./clean-git";
 import type { HookCommand } from "./commands/hook";
 import type { PairedApp } from "./config";
 import type { AgentTool } from "./contract";
@@ -13,7 +14,8 @@ import { messageStamp } from "./finish/message";
 import { writeLaunchers } from "./launchers";
 import { mcpOwner } from "./mcp-owner";
 import { readDenials, TOOLCHAINS } from "./read-fence";
-import { configHash, type FenceRecord, writeFence } from "./run-fence";
+import { configHash, type FenceRecord, findFence, writeFence } from "./run-fence";
+import { noneUndelivered } from "./undelivered";
 import { gitDirsOf } from "./worktree-pointers";
 
 export type Guarded = {
@@ -143,6 +145,14 @@ export function realGuard(
       const xdg = process.env.XDG_CONFIG_HOME;
       // An earlier run's message, or a person's draft, never commits this run's changes.
       const message = o.tool === "codex" ? await messageStamp(cwd) : "";
+      const at = { ...where, git, path, ...(xdg ? { xdg } : {}) };
+      const last = await findFence(fences, cwd);
+      const { name, branch } = o.repo;
+      await noneUndelivered(
+        { ...at, repo: name, branch },
+        last?.cwd === cwd ? last.repo : undefined,
+      );
+      const tracking = `refs/remotes/origin/${branch}`;
       const record: FenceRecord = {
         ...where,
         repo: o.repo.name,
@@ -154,7 +164,9 @@ export function realGuard(
         path,
         ...(xdg ? { xdg } : {}),
         ...(message ? { message } : {}),
-        configHash: await configHash({ ...where, git, path, ...(xdg ? { xdg } : {}) }),
+        // Fetched just now (worktree.ts); any later fetch, another run's too, may move it.
+        remote: (await cleanGit(at, ["rev-parse", "-q", "--verify", tracking])) ?? "",
+        configHash: await configHash(at),
       };
       await writeFence(fences, record);
     }

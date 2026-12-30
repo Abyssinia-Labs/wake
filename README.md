@@ -294,15 +294,15 @@ It also refuses when the clone's git settings changed during the run or
 include a file of the worktree, when something is staged there, when the
 branch has commits GitHub lacks, when the worktree is on another branch or
 in the middle of a merge, when the repository has a `wake-commit.md` of its
-own (in any case), or when your git's ignore list (`core.excludesFile`)
-can't be read. The check for secrets knows common shapes, not every secret:
-read the pull request.
+own (in any case), or when your git's ignore list (`core.excludesFile`,
+`.git/info/exclude`) can't be read. The check for secrets knows common
+shapes, not every secret: read the pull request.
 
 Wake pushes that one commit, and nothing else. When the push fails, or the
 pull request can't be opened, the run fails and names the commit and why;
 `wakectl logs` has the worktree's folder and git's own words. The commit
 stays on its branch there, and delivering it is up to you: Wake doesn't try
-again, and later runs refuse to commit on that branch until you push the
+again, and starts no run of any tool on that branch until you push the
 commit or take it off. When you stop the run while Wake is at this, it goes
 no further, and the app hears what had already gone out.
 
@@ -310,8 +310,10 @@ no further, and the app hears what had already gone out.
 Wake asks GitHub for the default branch and refuses to push that one. It
 also refuses when git would push somewhere other than the summons's
 repository on GitHub, as a `pushurl` to a fork or an `insteadOf` can make
-it, and when the run's branch was deleted or changed on GitHub since Wake
-last fetched it. After you rename or move a repository on GitHub, give the
+it, and when the run's branch was deleted or changed on GitHub during the
+run. The clone's `origin` has to be a plain GitHub address:
+`https://github.com/…` with no name or token in it, `git@github.com:…`, or
+`ssh://git@github.com/…`. After you rename or move a repository on GitHub, give the
 clone its new address (`git remote set-url origin …`): Wake compares names,
 and doesn't follow GitHub's redirects to tell that two are the same.
 

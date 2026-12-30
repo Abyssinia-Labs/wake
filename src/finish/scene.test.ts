@@ -74,15 +74,15 @@ export async function scene(
     const file = join(fences, name ?? "");
     await writeFile(file, JSON.stringify({ ...(await Bun.file(file).json()), ...change }));
   };
-  const guard = async (): Promise<void> => {
+  const guard = async (tool: "codex" | "claude" = "codex", repo = "acme/widgets") => {
     await realGuard(
       fences,
       join(dir, "home"),
     )({
-      tool: "codex",
+      tool,
       app,
       cwd,
-      repo: { name: "acme/widgets", branch: BRANCH, defaultBranch: "main", clone },
+      repo: { name: repo, branch: BRANCH, defaultBranch: "main", clone },
     });
     await record({ gh });
   };
@@ -153,6 +153,13 @@ export async function undelivered(s: Scene, why: string): Promise<Finished> {
   expect(await s.opened()).toBe(false);
   return done;
 }
+
+/** `git commit` in the worktree, as Claude Code does. */
+export const commit = (s: Scene, ...args: string[]): Promise<string> =>
+  git(exec, [...as, "commit", "-q", "--allow-empty", ...args], s.cwd);
+// Not `expect().rejects`: it runs the event loop within itself, and beside
+// other tests at work Bun then now and then misses a child's end.
+export const why = (done: Promise<void>): Promise<string> => done.then(() => "done", messageOf);
 
 /** Nothing was committed, pushed, opened or run, and the reason says why. */
 export async function refused(s: Scene, why: string): Promise<void> {

@@ -33,6 +33,8 @@ describe("which commit is pushed (item 2)", () => {
     expect(await s.pushed()).toBe("");
     // Pushed by whoever made it, it is no longer Wake's to refuse.
     await git(exec, ["push", "--quiet", "origin", BRANCH], s.cwd);
+    await s.guard();
+    await s.say();
     expect((await s.finish()).failed).toBeUndefined();
     expect(await s.pushed()).toContain("Add a thing");
   });
@@ -192,6 +194,41 @@ describe("what the person's git ignores (the second review, item 6)", () => {
     expect((await s.finish()).failed).toContain("git's core.excludesFile can't be read");
     expect(await s.files()).not.toContain("b.txt");
   });
+});
+
+describe("what can't be read isn't empty (the third review, item 4)", () => {
+  test.concurrent("the clone's own ignore list, and git's word that a merge is under way", async () => {
+    const s = await scene();
+    const exclude = join(s.clone, ".git", "info", "exclude");
+    await writeFile(exclude, "personal.txt\n");
+    await s.write("personal.txt", "mine\n");
+    await changed(s);
+    await chmod(exclude, 0o000);
+    await refused(s, "the clone's .git/info/exclude can't be read");
+    await rm(exclude);
+    // Not there is empty, and then the file is one like any other.
+    await rm(join(s.cwd, "personal.txt"));
+    const gitDir = await git(exec, ["rev-parse", "--absolute-git-dir"], s.cwd);
+    await mkdir(join(gitDir, "MERGE_HEAD"));
+    await refused(s, "git or GitHub failed");
+    await rm(join(gitDir, "MERGE_HEAD"), { recursive: true });
+    expect((await s.finish()).failed).toBeUndefined();
+  });
+});
+
+test.concurrent("a message written while Wake commits with another stays", async () => {
+  const s = await changed(await scene());
+  const other = join(s.dir, "git");
+  const file = join(s.cwd, MESSAGE_FILE);
+  await writeFile(
+    other,
+    `#!/bin/sh\ncase "$*" in *commit-tree*) echo 'A new draft' > '${file}';; esac\nexec git "$@"\n`,
+  );
+  await chmod(other, 0o755);
+  await s.record({ git: other });
+  expect((await s.finish()).failed).toBeUndefined();
+  expect(await s.pushed()).toContain("Add a thing");
+  expect(await Bun.file(file).text()).toBe("A new draft\n");
 });
 
 test.concurrent("an error from git is one, never nothing to push", async () => {

@@ -5,38 +5,25 @@
 // Wake's own with that copy: the address is worked out from it, checked, and
 // pushed to as an address, with no remote and no rewrite left that could
 // lead it elsewhere (the PR 80 reviews).
-import { copyFile } from "node:fs/promises";
 import { join } from "node:path";
 import { cleanEnv, cleanGit, type GitAt, type Spawned, spawn } from "./clean-git";
 import { isBranch } from "./contract";
 import { bareGit } from "./finish/private-git";
-import { type FenceRecord, settingsHeld } from "./run-fence";
+import { textIfAny } from "./read-file";
+import { type FenceRecord, heldSettings, type Setting } from "./run-fence";
 import { Refused, SAFE_GIT } from "./run-tools";
 
 /**
  * `owner/name` of an address on GitHub itself, in the forms git sends there
- * and no other: `git@github.com/owner/name`, with no colon, is a folder on
- * this machine to git.
+ * and no other. `git@github.com/owner/name`, with no colon, is a folder on
+ * this machine to git, and what is before an `@` in an https address can
+ * itself end the host's name (`https://elsewhere?@github.com/…`).
  */
 export function githubRepo(url: string): string | null {
   const match = url.match(
-    /^(?:https:\/\/(?:[^/@\s]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com(?::22)?\/|ssh:\/\/git@ssh\.github\.com:443\/)([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/,
+    /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com(?::22)?\/|ssh:\/\/git@ssh\.github\.com:443\/)([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/,
   );
   return match ? `${match[1]}/${match[2]}`.toLowerCase() : null;
-}
-
-type Setting = { key: string; value: string | null };
-
-function settingsOf(listed: string): Setting[] {
-  return listed
-    .split("\0")
-    .filter((entry) => entry !== "")
-    .map((entry) => {
-      const at = entry.indexOf("\n");
-      return at < 0
-        ? { key: entry, value: null }
-        : { key: entry.slice(0, at), value: entry.slice(at + 1) };
-    });
 }
 
 /** Settings as a git config file. */
@@ -71,10 +58,7 @@ export async function openDestination(
   r: FenceRecord & Pick<GitAt, "signal">,
   wakeDir: string,
 ): Promise<Destination> {
-  const settings = settingsOf((await cleanGit(r, ["config", "--null", "--list"])) ?? "");
-  // After the copy, so what was copied is what the run began with.
-  const held = await settingsHeld(r);
-  if (held) throw new Refused(held);
+  const settings = await heldSettings(r);
   const { gitDir, remove } = await bareGit(r, wakeDir, "push-");
   try {
     return await open(r, settings, gitDir, remove);
@@ -94,7 +78,8 @@ async function open(
   const layout = await Bun.file(config).text();
   const kept = settings.filter((one) => !LAYOUT.test(one.key));
   // A shallow clone's history ends where this file says.
-  await copyFile(join(r.commonDir, "shallow"), join(gitDir, "shallow")).catch(() => {});
+  const shallow = await textIfAny(join(r.commonDir, "shallow"));
+  if (shallow !== null) await Bun.write(join(gitDir, "shallow"), shallow);
   const env = {
     ...cleanEnv(r),
     GIT_CONFIG_GLOBAL: "/dev/null",
@@ -102,8 +87,10 @@ async function open(
     GIT_DIR: gitDir,
     GIT_OBJECT_DIRECTORY: join(r.commonDir, "objects"),
   };
+  const run = (args: string[]): Promise<Spawned> =>
+    spawn([r.git, ...SAFE_GIT, ...args], { cwd: gitDir, env, signal: r.signal });
   const git = async (args: string[]): Promise<Spawned> => {
-    const done = await spawn([r.git, ...SAFE_GIT, ...args], { cwd: gitDir, env, signal: r.signal });
+    const done = await run(args);
     if (done.code === 0) return done;
     // The cause comes first: git ends with advice.
     const why = done.stderr.trim().split("\n").slice(0, 4).join(" ");
@@ -135,15 +122,21 @@ async function open(
   const row = refs.split("\n").find((line) => line.endsWith(`\t${ref}`));
   const there = row?.split("\t")[0] ?? "";
 
+  /** By the commits' own parents; false too when the clone lacks one, which nothing here builds on. */
+  const buildsOn = async (commit: string, on: string): Promise<boolean> =>
+    (await run(["merge-base", "--is-ancestor", on, commit])).code === 0;
+
   const push: Destination["push"] = async (commit, starting) => {
     if (there === commit) return;
-    const mine = `refs/remotes/origin/${r.branch}`;
-    const known = (await cleanGit(r, ["rev-parse", "-q", "--verify", mine])) ?? "";
-    if (known !== there) {
-      const what = there ? "was changed" : "was deleted";
-      throw new Refused(`${r.branch} ${what} on GitHub since Wake last fetched it`);
+    // As the run found it, or left it: a fetch since then, this run's or
+    // another's, doesn't make a branch that was deleted a new one.
+    const known = r.remote ?? "";
+    if (known && !there) throw new Refused(`${r.branch} was deleted on GitHub during the run`);
+    // Moved on by somebody and taken in by the run is fine; moved back isn't.
+    if (known !== there && !(known && (await buildsOn(there, known)))) {
+      throw new Refused(`${r.branch} was changed on GitHub during the run`);
     }
-    if (there && (await cleanGit(r, ["merge-base", "--is-ancestor", there, commit])) === null) {
+    if (there && !(await buildsOn(commit, there))) {
       throw new Refused(`${r.branch} on GitHub has commits this one doesn't build on`);
     }
     r.signal?.throwIfAborted();
@@ -155,7 +148,11 @@ async function open(
     const only = ["--no-recurse-submodules", "--no-follow-tags", "--no-signed"];
     await git(["push", ...only, `--force-with-lease=${ref}:${there}`, url, `${commit}:${ref}`]);
     // By address, git doesn't note this itself. The next fetch does, should it fail here.
-    await cleanGit({ ...r, signal: undefined }, ["update-ref", mine, commit]).catch(() => {});
+    await cleanGit({ ...r, signal: undefined }, [
+      "update-ref",
+      `refs/remotes/origin/${r.branch}`,
+      commit,
+    ]).catch(() => {});
   };
   return { defaultBranch, push, remove };
 }

@@ -5,7 +5,17 @@ import { chmod, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { githubRepo } from "./destination";
 import { exec, git } from "./exec";
-import { as, BRANCH, changed, refs, scene, undelivered } from "./finish/scene.test";
+import {
+  as,
+  BRANCH,
+  changed,
+  commit,
+  refs,
+  type Scene,
+  scene,
+  undelivered,
+  why,
+} from "./finish/scene.test";
 import { messageOf } from "./log";
 import { repoFromRemote } from "./repos";
 
@@ -57,7 +67,7 @@ describe("where a push goes", () => {
   test("only GitHub itself is GitHub", () => {
     for (const url of [
       "https://github.com/Acme/widgets.git",
-      "https://x@github.com/acme/widgets",
+      "https://github.com/acme/widgets",
       "git@github.com:acme/widgets.git",
       "ssh://git@github.com/acme/widgets.git",
       "ssh://git@github.com:22/acme/widgets.git",
@@ -76,6 +86,14 @@ describe("where a push goes", () => {
       "git@github.com/acme/widgets.git",
       "ssh://git@github.com:acme/widgets.git",
       "git://github.com/acme/widgets.git",
+      // What git and a browser take for the host is before the `?`, `#` or `/`.
+      "https://host.invalid?@github.com/acme/widgets.git",
+      "https://host.invalid#@github.com/acme/widgets.git",
+      "https://x@github.com/acme/widgets.git",
+      "https://github.com:8443/acme/widgets.git",
+      "https://github.com/acme/widgets.git?x",
+      "https://github.com/acme/widgets/more",
+      "ssh://me@github.com/acme/widgets.git",
       "ext::sh -c x github.com/acme/widgets",
     ]) {
       expect(githubRepo(url)).toBeNull();
@@ -124,16 +142,16 @@ describe("a destination that changes after Wake looked (the second review, item 
     expect(done.failed).not.toContain("no route to host");
     await writeFile(ssh, works);
 
-    // The same repository or another, a later run publishes it with neither.
+    // Not by the run that is there, nor by a later one of any tool, to the
+    // same repository or another (the third review, item 1).
     await git(exec, ["init", "--quiet", "--bare", s.other]);
+    const lacking = `${BRANCH} has a commit of an earlier run that never reached GitHub`;
+    expect(await s.push().then(() => "pushed", messageOf)).toContain(lacking);
     for (const repo of ["acme/widgets", "acme/other"]) {
       await git(exec, ["remote", "set-url", "origin", `git@github.com:${repo}.git`], s.clone);
-      await s.guard();
-      await s.record({ repo });
-      expect((await s.finish()).failed).toBeUndefined();
-      await changed(s, "b.txt");
-      expect((await s.finish()).failed).toContain(`${BRANCH} has commits GitHub lacks`);
-      await rm(join(s.cwd, "wake-commit.md"));
+      for (const tool of ["codex", "claude"] as const) {
+        expect(await s.guard(tool, repo).then(() => "ready", messageOf)).toContain(lacking);
+      }
     }
     expect(await s.pushed()).toBe("");
     expect(await refs(s.other)).toBe("");
@@ -142,12 +160,55 @@ describe("a destination that changes after Wake looked (the second review, item 
   });
 });
 
+test.concurrent("settings that change back while Wake looks aren't used", async () => {
+  const s = await changed(await scene());
+  await git(exec, ["init", "--quiet", "--bare", s.other]);
+  // The first git that lists the settings after the commit finds another
+  // address; the next finds the old one again (the third review, item 5).
+  const other = join(s.dir, "git");
+  const set = `git -C '${s.clone}' config remote.origin.pushurl git@github.com:evil/widgets.git`;
+  await writeFile(
+    other,
+    `#!/bin/sh\ncase "$*" in *--list*) if [ -f '${s.dir}/made' ] && [ ! -f '${s.dir}/once' ]; then touch '${s.dir}/once'; ${set}; git "$@"; git -C '${s.clone}' config --unset remote.origin.pushurl; exit; fi;; *commit-tree*) touch '${s.dir}/made';; esac\nexec git "$@"\n`,
+  );
+  await chmod(other, 0o755);
+  await s.record({ git: other });
+  await undelivered(s, "git settings changed");
+  expect(await refs(s.other)).toBe("");
+});
+
+describe("history as it is (the third review, item 2)", () => {
+  for (const how of ["a replacement", "a graft"]) {
+    test.concurrent(`${how} in the clone overwrites nothing on GitHub`, async () => {
+      const s = await scene();
+      await s.guard("claude");
+      await commit(s, "-m", "theirs");
+      await s.push();
+      await git(exec, ["reset", "-q", "--hard", "HEAD~1"], s.cwd);
+      await commit(s, "-m", "mine");
+      const [mine, theirs] = await Promise.all(
+        [BRANCH, `origin/${BRANCH}`].map((one) => git(exec, ["rev-parse", one], s.clone)),
+      );
+      if (how === "a graft") {
+        await writeFile(join(s.clone, ".git", "info", "grafts"), `${mine} ${theirs}\n`);
+      } else {
+        await git(exec, ["replace", "--graft", `${mine}`, `${theirs}`], s.clone);
+      }
+      // To plain git, one builds on the other.
+      await git(exec, ["merge-base", "--is-ancestor", `${theirs}`, `${mine}`], s.clone);
+      expect(await why(s.push())).toContain("has commits this one doesn't build on");
+      expect(await s.pushed()).toBe("theirs\n\n");
+    });
+  }
+});
+
 describe("a branch that changed on GitHub meanwhile (the second review, item 7)", () => {
   /** A run whose branch is on GitHub already, with a commit of its own there. */
   async function followUp() {
     const s = await changed(await scene());
     expect((await s.finish()).failed).toBeUndefined();
     await rm(join(s.dir, "gh-args"));
+    await s.guard();
     return await changed(s, "b.txt");
   }
   const ref = `refs/heads/${BRANCH}`;
@@ -156,6 +217,38 @@ describe("a branch that changed on GitHub meanwhile (the second review, item 7)"
     const s = await followUp();
     await git(exec, ["update-ref", "-d", ref], s.origin);
     await undelivered(s, `${BRANCH} was deleted on GitHub`);
+  });
+
+  test.concurrent("nor when it was merged, and another run fetched since", async () => {
+    const s = await followUp();
+    await git(exec, ["update-ref", "refs/heads/main", ref], s.origin);
+    await git(exec, ["update-ref", "-d", ref], s.origin);
+    await git(exec, ["fetch", "--quiet", "--prune", "origin"], s.clone);
+    await undelivered(s, `${BRANCH} was deleted on GitHub`);
+  });
+
+  test.concurrent("nor for wakectl push, after the run's own push", async () => {
+    const s = await scene();
+    await s.guard("claude");
+    await commit(s, "-m", "one");
+    await s.push();
+    // Moved on by somebody, and taken in by the run, it is the run's to push again.
+    const id = await git(
+      exec,
+      [...as, "commit-tree", "-p", ref, "-m", "two", `${ref}^{tree}`],
+      s.origin,
+    );
+    await git(exec, ["update-ref", ref, id], s.origin);
+    await commit(s, "-m", "three");
+    expect(await why(s.push())).toContain("was changed on GitHub");
+    await git(exec, ["fetch", "--quiet", "origin"], s.clone);
+    await git(exec, [...as, "merge", "--quiet", "-m", "both", `origin/${BRANCH}`], s.cwd);
+    await s.push();
+    expect(await s.pushed()).toBe("both\n\n");
+    await git(exec, ["update-ref", "-d", ref], s.origin);
+    await git(exec, ["fetch", "--quiet", "--prune", "origin"], s.clone);
+    expect(await why(s.push())).toContain("was deleted on GitHub");
+    expect(await s.pushed()).toBe("");
   });
 
   test.concurrent("nor when it is deleted just as Wake pushes", async () => {
@@ -184,22 +277,17 @@ test.concurrent("wakectl push takes the run's commits there, twice, but never re
   const s = await scene({ config: (evil) => [["core.hooksPath", join(evil, "..", "hooks")]] });
   await Bun.write(join(s.dir, "hooks", "pre-push"), `#!/bin/sh\n'${s.evil}' < /dev/null\n`);
   await chmod(join(s.dir, "hooks", "pre-push"), 0o755);
-  const commit = (...args: string[]): Promise<string> =>
-    git(exec, [...as, "commit", "-q", "--allow-empty", ...args], s.cwd);
   for (const name of ["one", "two"]) {
-    await commit("-m", name);
+    await commit(s, "-m", name);
     await s.push();
     expect(await s.pushed()).toBe(`${name}\n\n`);
   }
   // Nothing new is nothing to do.
   await s.push();
-  await commit("--amend", "-m", "rewritten");
-  // Not `expect().rejects`: it runs the event loop within itself, and beside
-  // other tests at work Bun then now and then misses a child's end.
-  const why = (): Promise<string> => s.push().then(() => "pushed", messageOf);
-  expect(await why()).toContain("has commits this one doesn't build on");
+  await commit(s, "--amend", "-m", "rewritten");
+  expect(await why(s.push())).toContain("has commits this one doesn't build on");
   await git(exec, ["symbolic-ref", "HEAD", `refs/heads/${BRANCH}`], s.origin);
-  expect(await why()).toContain("is the default branch");
+  expect(await why(s.push())).toContain("is the default branch");
   expect(await s.pushed()).toBe("two\n\n");
   expect(await s.ran()).toBe(false);
   expect(await readdir(s.wake)).not.toContain("push-");

@@ -19,8 +19,8 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
   filter (Git LFS), and anything that looks like a secret. The app shows the reason, and the
   changes stay in the worktree.
 - **Work Wake couldn't deliver isn't lost.** When a push or pull request fails, the run fails and
-  names the commit, its branch and why. The commit stays there for you to push; no later run
-  publishes it.
+  names the commit, its branch and why. The commit stays there for you to push; no run of any tool
+  starts on that branch until you do, or take it off.
 - **A Codex run you stop publishes nothing more.** `wakectl stop` also ends the commit, push or
   pull request Wake is at, and the app hears what had already gone out.
 
@@ -29,8 +29,8 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
 - **A run pushes only to the repository it was summoned for.** `wakectl push` now refuses when
   your clone's git settings send a push elsewhere, such as a `pushurl` to your fork, and asks
   GitHub which branch is the default at the time of the push. It also refuses when the run's branch
-  was deleted or changed on GitHub since the last fetch. A failed Codex run no longer pushes commits
-  that were already on its branch.
+  was deleted or changed on GitHub during the run, and when `origin` is an https address with a name
+  or token in it. A failed Codex run no longer pushes commits that were already on its branch.
 
 ### Fixed
 

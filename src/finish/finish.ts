@@ -11,7 +11,7 @@ import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { type Destination, openDestination } from "../destination";
 import { messageOf } from "../log";
-import { findFence, settingsHeld } from "../run-fence";
+import { findFence, heldSettings } from "../run-fence";
 import { Refused } from "../run-tools";
 import { commitRun } from "./commit";
 import { openPull } from "./deliver";
@@ -44,15 +44,15 @@ async function commit(
   wakeDir: string,
   say: (line: string) => void,
 ): Promise<{ commit: string; message: Message } | null> {
-  const message = await messageOfRun(r);
-  if (!message) {
+  const said = await messageOfRun(r);
+  if (!said) {
     say(`no ${MESSAGE_FILE} from this run, so nothing committed`);
     return null;
   }
-  const held = await settingsHeld(r);
-  if (held) throw new Refused(held);
+  const { message, stamp } = said;
+  const settings = await heldSettings(r);
   await mkdir(wakeDir, { recursive: true, mode: 0o700 });
-  const p = await openPrivateGit(r, wakeDir);
+  const p = await openPrivateGit(r, wakeDir, settings);
   try {
     await notTheRepositorys(p);
     const made = await commitRun(r, p, message);
@@ -62,7 +62,7 @@ async function commit(
       say("nothing had changed, so nothing to commit");
     }
     // One left behind is known before the next run, and isn't taken for that run's.
-    await clearMessage(r).catch(() => {});
+    await clearMessage(r, stamp).catch(() => {});
     return made && { commit: made.commit, message };
   } finally {
     await p.remove();

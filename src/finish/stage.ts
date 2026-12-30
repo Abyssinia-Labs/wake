@@ -4,6 +4,7 @@
 // repository the run put there.
 import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { isAbsent } from "../read-file";
 import type { FenceRecord } from "../run-fence";
 import { Refused } from "../run-tools";
 import { type Change, isGitName, LINK, type Links, shown } from "./check";
@@ -43,7 +44,10 @@ async function noNestedGit(cwd: string, ignored: ReadonlySet<string>): Promise<v
 /** Refuses, before git reads them, the files Wake can't check or shouldn't. */
 async function readable(cwd: string, paths: readonly string[]): Promise<void> {
   for (const path of paths) {
-    const found = await lstat(join(cwd, path)).catch(() => null);
+    const found = await lstat(join(cwd, path)).catch((error: unknown) => {
+      if (isAbsent(error)) return null;
+      throw error;
+    });
     if (!found?.isFile()) continue;
     // A second name for a file elsewhere, which the run itself may not read.
     if (found.nlink > 1) throw new Refused(`${shown(path)} is a hard link to another file`);

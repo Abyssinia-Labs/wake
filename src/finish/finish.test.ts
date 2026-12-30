@@ -59,6 +59,7 @@ describe("a Codex run that changed files", () => {
       ]),
     );
     await rm(join(s.dir, "gh-args"));
+    await s.guard();
     await s.write("README.md", "hello again\n");
     await s.say();
     expect((await s.finish()).lines.at(-1)).toContain("already there");

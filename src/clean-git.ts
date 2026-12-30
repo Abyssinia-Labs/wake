@@ -19,6 +19,16 @@ export type GitAt = Pick<FenceRecord, "git" | "gitDir" | "commonDir" | "path" | 
   signal?: AbortSignal;
 };
 
+/**
+ * Commits with the parents they really have. A clone can hold replacements
+ * and grafts, which git shows in their place; what Wake decides from the
+ * history, GitHub must see the same (the third PR 80 review, item 2).
+ */
+export const REAL_HISTORY = {
+  GIT_NO_REPLACE_OBJECTS: "1",
+  GIT_GRAFT_FILE: "/dev/null/none",
+} as const;
+
 export function cleanEnv(
   r: Pick<FenceRecord, "path" | "xdg">,
   env: NodeJS.ProcessEnv = process.env,
@@ -35,6 +45,7 @@ export function cleanEnv(
   if (r.xdg) out.XDG_CONFIG_HOME = r.xdg;
   out.PATH = r.path;
   out.GIT_TERMINAL_PROMPT = "0";
+  Object.assign(out, REAL_HISTORY);
   out.GH_PROMPT_DISABLED = "1";
   out.GH_NO_UPDATE_NOTIFIER = "1";
   return out;
@@ -68,6 +79,11 @@ export async function spawn(
   return { code, stdout: Buffer.from(stdout), stderr };
 }
 
+/** What went wrong in git's words: its first complaint, since advice and usage may follow. */
+export function complaint(text: string): string {
+  return text.match(/^(?:fatal|error): .*$/m)?.[0] ?? lastLine(text);
+}
+
 export function lastLine(text: string): string {
   return text.trim().split("\n").at(-1) ?? "";
 }
@@ -80,6 +96,6 @@ export async function cleanGit(r: GitAt, args: string[]): Promise<string | null>
     signal: r.signal,
   });
   if (done.code === 1) return null;
-  if (done.code !== 0) throw new Error(`git ${args[0]} failed: ${lastLine(done.stderr)}`);
+  if (done.code !== 0) throw new Error(`git ${args[0]} failed: ${complaint(done.stderr)}`);
   return done.stdout.toString("utf8").trim();
 }

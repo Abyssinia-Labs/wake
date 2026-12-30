@@ -6,6 +6,8 @@ that serves wake/v1 over HTTP. What changed in `wakectl` is in
 
 ## Unreleased
 
+## 0.7.0 — 2026-12-30
+
 ### Added
 
 - **Ask for a fix when something breaks, and for a check of it.** `summon` takes two new kinds:

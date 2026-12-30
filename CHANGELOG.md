@@ -8,6 +8,8 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
 
 ## Unreleased
 
+## 0.8.0 — 2026-12-30
+
 ### Added
 
 - **An app's incidents can start a fix by themselves, where you allow it.** `wakectl incidents

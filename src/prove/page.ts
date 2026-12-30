@@ -4,6 +4,7 @@
 // it. The page is stopped before anything is blanked, so that what was read
 // is what the picture shows.
 import { isRecord } from "../contract";
+import { soon } from "../proc-end";
 import { type AccessToken, accessHeaders } from "./access";
 import type { Chrome, Said } from "./chrome";
 import { empty, type Frames, read, shows } from "./page-text";
@@ -19,6 +20,7 @@ const LOAD_MS = 20_000;
 const SETTLE_MS = 3_000;
 const MOST_SETTLE_MS = 15_000;
 const LOOK_MS = 500;
+const SHOOT_MS = 15_000;
 
 export type PageOptions = {
   origin: string;
@@ -147,10 +149,14 @@ async function against(chrome: Chrome, page: Page, o: PageOptions): Promise<stri
   return kind === null ? null : `the page shows ${kind}`;
 }
 
+/** Null when it can't be made small enough, or Chrome never draws it, as one in the background may not. */
 async function shoot(chrome: Chrome, session: string): Promise<Uint8Array | null> {
+  await chrome.send("Page.bringToFront", {}, session);
   for (const quality of QUALITIES) {
     const how = { format: "jpeg", quality };
-    const { data } = await chrome.send("Page.captureScreenshot", how, session);
+    const drawn = chrome.send("Page.captureScreenshot", how, session);
+    const { data } = await soon(drawn, SHOOT_MS, { data: "" });
+    if (data === "") return null;
     const jpeg = Buffer.from(word(data), "base64");
     if (jpeg.length > 0 && jpeg.length <= MOST_BYTES) return jpeg;
   }
@@ -179,5 +185,7 @@ export async function photograph(chrome: Chrome, o: PageOptions): Promise<Shot> 
   const after = await against(chrome, page, o);
   if (after) return { none: after };
   if (page.crashed()) return { none: "the page crashed" };
-  return jpeg ? { jpeg } : { none: "the picture is too large" };
+  return jpeg
+    ? { jpeg }
+    : { none: "Chrome couldn't make a picture of it, or none that is small enough" };
 }

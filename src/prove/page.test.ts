@@ -13,10 +13,13 @@ const TOKEN = `gh${"p_"}${"a1B2".repeat(9)}`;
 
 let way: Way | undefined;
 let chrome: Chrome | undefined;
-afterEach(async () => {
+const end = async (): Promise<void> => {
   await chrome?.close();
   way?.close();
   [way, chrome] = [undefined, undefined];
+};
+afterEach(async () => {
+  await end();
   staging.reset();
 });
 afterAll(staging.stop);
@@ -169,9 +172,10 @@ describe.skipIf(program === null)("a page of staging", () => {
       "/a": `<p>words</p><img src="${OTHER}/pixel"><img src="/own">`,
       "/echo": `<p>${access.id}</p>`,
     };
-    const said = await all(pages, ["/a", "/echo"], { access });
-    expect(said).toEqual({
-      "/a": "a picture",
+    // One page for each Chrome, as Wake does it: a tab behind another may never be drawn.
+    expect(await all(pages, ["/a"], { access })).toEqual({ "/a": "a picture" });
+    await end();
+    expect(await all(pages, ["/echo"], { access })).toEqual({
       "/echo": "the page shows Wake's own service token",
     });
     const of = (host: string): (string | null)[] =>

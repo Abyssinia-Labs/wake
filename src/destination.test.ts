@@ -5,17 +5,7 @@ import { chmod, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { githubRepo } from "./destination";
 import { exec, git } from "./exec";
-import {
-  as,
-  BRANCH,
-  changed,
-  commit,
-  refs,
-  type Scene,
-  scene,
-  undelivered,
-  why,
-} from "./finish/scene.test";
+import { as, BRANCH, changed, commit, refs, scene, undelivered, why } from "./finish/scene.test";
 import { messageOf } from "./log";
 import { repoFromRemote } from "./repos";
 

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { push } from "../commands/run-tools";
 import { exec, git } from "../exec";
+import { messageOf } from "../log";
 import { realGuard } from "../run-guard";
 import { prepareWorktree } from "../worktree";
 import { type Finished, finishCodexRun } from "./finish";

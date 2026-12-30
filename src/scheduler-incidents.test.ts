@@ -54,6 +54,7 @@ function fakePlace(answer: Claim = { claimed: true, run: { prompt: "go" } }): Fa
     },
     started: async () => false,
     prove: async () => null,
+    picture: async () => null,
     waiting: async () => false,
   };
   return place;

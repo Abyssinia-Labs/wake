@@ -263,7 +263,52 @@ that with `onRequestProof`, which works as `onProof` does, and keep it in a
 table of its own; without it such a proof is refused as `shape`. It has a
 `status` where the test's has a `result`, and `before` only when a staging
 still ran the version that broke. It says what came back and judges nothing,
-so never ship on it alone. With neither of the two the route isn't served.
+so never ship on it alone. With none of these hooks the route isn't served.
+
+**Take a picture: `onPicture` and `onPictureProof`.** Where the owner lets
+it, Wake opens a page of that staging and photographs it. Each picture comes
+first, by `POST /wake/v1/prove/picture`, and then the proof that names them by
+the ids you gave:
+
+```ts
+onPicture: async (check, jpeg) => {
+  if ((await picturesOf(check.id)).length >= 2) return null; // no more for this check
+  const id = crypto.randomUUID();
+  await db.run(sql`insert into pictures (id, check_id, sent_at, named) values (${id}, ${check.id}, ${Date.now()}, 0)`);
+  await bucket.put(id, jpeg);
+  return id;
+},
+onPictureProof: async (check, proof) => {
+  const ours = await picturesOf(check.id);
+  const named = [proof.before, proof.after].flatMap((one) => (one ? [one.picture] : []));
+  if (!named.every((id) => ours.includes(id))) return "other_proof"; // not one you gave for this check
+  const kept = await keep(check, proof); // as in onProof
+  if (kept === "kept") for (const id of named) await db.run(sql`update pictures set named = 1 where id = ${id}`);
+  return kept;
+},
+```
+
+The key, the running check and that it is a JPEG of at most a megabyte are
+checked already; which ids are this check's, only you know. Give each picture
+an id of its own, also when two have the same bytes. It takes both hooks:
+with one alone, none is taken.
+
+A picture's proof can fail to come: the check ends, or the network does. So
+remove, now and then, the pictures no proof names a while after their check
+has ended, where you run your other clean-ups:
+
+```ts
+// Two days are longer than any check lasts. `named` is set where the proof is kept.
+const left = await db.all(sql`select id from pictures where named = 0 and sent_at < ${Date.now() - 2 * 86_400_000}`);
+for (const { id } of left) {
+  await bucket.delete(id);
+  await db.run(sql`delete from pictures where id = ${id}`);
+}
+```
+
+`hooks.ended` alone isn't enough for that: a picture can arrive in the moment
+its check ends. Show pictures only to people who may read the repository, and
+serve them as `image/jpeg` and nothing else.
 
 **Let Wake merge a live fix: `merges`.** Once a fix is live from its own
 branch, the default branch still lacks it. With `merges`, Wake's own process,

@@ -240,3 +240,25 @@ test("the live fixes are a GET with the same key, and what became of one a POST"
     body: { id: "f1", outcome },
   });
 });
+
+test("a proof on its way ends with the signal it was sent with", async () => {
+  const stop = new AbortController();
+  let heard: AbortSignal | null | undefined;
+  const { deps } = server(() => stream(`event: pending\ndata: []\n\n`));
+  const run = listen({
+    ...deps,
+    fetch: (async (input: string, init?: RequestInit) => {
+      if (!input.endsWith("/prove")) return await deps.fetch(input, init);
+      heard = init?.signal;
+      stop.abort();
+      init?.signal?.throwIfAborted();
+      return Response.json({ taken: true });
+    }) as typeof fetch,
+  });
+  await run.done;
+  const side = { commit: "a".repeat(40), status: 200 };
+  const proof = { what: "request", name: "GET /a", after: side } as const;
+  expect(await run.place()?.prove("s1", proof, stop.signal)).toBeNull();
+  expect(heard?.aborted).toBe(true);
+  await run.close();
+});

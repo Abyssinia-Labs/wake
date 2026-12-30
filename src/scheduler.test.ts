@@ -33,6 +33,7 @@ function fakePlace(domain: string, answer: (id: string) => Claim | Error): FakeP
     },
     started: async () => false,
     prove: async () => null,
+    picture: async () => null,
     waiting: async () => false,
   };
   return place;

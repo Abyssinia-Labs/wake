@@ -45,13 +45,13 @@ describe("a Convex app's incidents", () => {
     commit: "a".repeat(40),
   };
 
-  function connected() {
+  function connected(answer: () => Promise<unknown> = async () => ({ claimed: false })) {
     const calls: [string, unknown][] = [];
     const heard = new Map<string, { value: (v: unknown) => void; error: (e: Error) => void }>();
     const client = {
       mutation: async (ref: Parameters<typeof getFunctionName>[0], args: unknown) => {
         calls.push([getFunctionName(ref), args]);
-        return { claimed: false };
+        return await answer();
       },
       onUpdate: (
         ref: Parameters<typeof getFunctionName>[0],
@@ -132,5 +132,16 @@ describe("a Convex app's incidents", () => {
     expect([none, unpaired, notes, calls]).toEqual([[true], [], [], []]);
     heard.get("wake:toMerge")?.error(new ConvexError("UNPAIRED"));
     expect([none, unpaired]).toEqual([[true, false], ["app.example/claude"]]);
+  });
+
+  test("a proof whose answer never comes isn't waited for after a stop", async () => {
+    const { place } = connected(() => new Promise(() => {}));
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 30);
+    const side = { commit: "a".repeat(40), status: 200 };
+    const proof = { what: "request", name: "GET /a", after: side } as const;
+    const from = Date.now();
+    expect(await place.prove("i1", proof, stop.signal)).toBeNull();
+    expect(Date.now() - from).toBeLessThan(1_000);
   });
 });

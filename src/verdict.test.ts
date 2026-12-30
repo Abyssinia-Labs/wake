@@ -13,6 +13,7 @@ const yes = {
   reason: "Saving works.",
   test: { file, name: "saves twice" },
   request: null,
+  picture: null,
 };
 const read = (answer: unknown): Answer | null =>
   readAnswer(typeof answer === "string" ? answer : JSON.stringify(answer), SHA);
@@ -33,6 +34,10 @@ describe("a yes", () => {
     // The field itself is part of the shape.
     const { request: _request, ...without } = yes;
     expect(read(without)).toBeNull();
+    expect(read({ ...yes, picture: { path: "/orders" } })?.picture).toEqual({ path: "/orders" });
+    for (const bad of [{ path: "//elsewhere.example" }, { path: "/a", url: "x" }, "/a"]) {
+      expect(read({ ...yes, picture: bad })).toMatchObject({ pass: true, picture: null });
+    }
   });
 
   test("names its commit, its reason, and its test, a file and a name", () => {
@@ -41,6 +46,7 @@ describe("a yes", () => {
       why: "Saving works.",
       test: { file, name: "saves twice" },
       request: null,
+      picture: null,
     });
     expect(read({ ...yes, test: { file: `./${file}`, name: " saves twice" } })?.test).toEqual({
       file,
@@ -104,7 +110,14 @@ describe("a yes", () => {
 });
 
 test("a no needs its commit and its reason, and no test", () => {
-  const no = { ...yes, verdict: "no", reason: "There is no test.", test: null, request: null };
+  const no = {
+    ...yes,
+    verdict: "no",
+    reason: "There is no test.",
+    test: null,
+    request: null,
+    picture: null,
+  };
   expect(read(no)).toMatchObject({ pass: false });
   expect(read({ ...no, reason: "" })).toBeNull();
   expect(read({ ...no, commit: "f".repeat(40) })).toBeNull();
@@ -135,6 +148,7 @@ test("the app hears that it rests on no evidence, on one short line without this
     why: "it\u200b breaks\u2028login",
     test: null,
     request: null,
+    picture: null,
   };
   expect(answerReason(hidden, SHA, [])).toBe(`no ${SHA} evidence=none: it breaks login`);
   expect(answerReason(long, SHA, [])).toStartWith(`no ${SHA} evidence=none: x`);
@@ -142,7 +156,7 @@ test("the app hears that it rests on no evidence, on one short line without this
   const key = `gh${"p_"}${"a1B2".repeat(9)}`;
   for (const why of [`it sent ${key}`, `${"x ".repeat(105)}${key}`]) {
     for (const said of [
-      answerReason({ pass: false, why, test: null, request: null }, SHA, []),
+      answerReason({ pass: false, why, test: null, request: null, picture: null }, SHA, []),
       answerReason(answer, SHA, [], why),
     ]) {
       expect(said).not.toContain("a1B2");
@@ -159,7 +173,7 @@ test("the shape Codex is held to has every field required and no other allowed",
     for (const inner of Object.values(one)) walk(inner);
   };
   walk(ANSWER_SCHEMA);
-  expect(objects).toHaveLength(3);
+  expect(objects).toHaveLength(4);
   for (const one of objects) {
     expect(one.additionalProperties).toBe(false);
     expect(one.required).toEqual(Object.keys(one.properties as object));

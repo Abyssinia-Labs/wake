@@ -306,6 +306,40 @@ What Wake does there:
 - What came back is a fact, not a verdict, and comes on top of the test's
   proof. Preview addresses that change with each deploy can't be listed.
 
+**And a picture, if you want one.** With `--pictures`, a check can also name
+one page there. Wake opens it in the Chrome on this machine, in a profile of
+its own and signed in as nobody, and sends the app a picture of it: with the
+fix, and without it where another listed address still runs the broken
+version.
+
+```bash
+wakectl staging allow acme/widgets --url https://staging.example.com \
+  --commit-at /api/version --pictures --also https://api.example.com
+```
+
+- The page can load only from its own address and from each `--also`, by the
+  same rules. When it asked for another one, the log names it, so you know
+  what to list. The service token goes to the staging address alone.
+- Looking changes nothing: only `GET` and `HEAD` go out. Whatever else the
+  page tries is refused, and the picture says how many times. A page that
+  loads its content with `POST`, as GraphQL often does, shows without it. A
+  WebSocket to an address you list stays open, since some pages show nothing
+  without one: what your page changes over it by itself, it changes here too.
+- What is typed into a field is emptied first, file names included. What is
+  only set stays, since a fix is often about it: checkboxes, radio buttons,
+  sliders and the choice of a list.
+- Then Wake reads all the text on the page, those choices included, and when
+  anything on it looks like a credential, or names this machine or your
+  account on it, there is no picture; the log says which kind it was. The
+  same where a part of the page can't be read, such as a PDF.
+- `wakectl staging remove`, stopping the run and the end of its time all count
+  up to the last moment: Chrome is closed at once and nothing more is sent.
+  The log says so when a picture had already reached the app.
+- **Wake can't read what is drawn**: text inside an image, a video or a
+  canvas goes along as it is. Use this only for a staging whose pages the
+  app's people may see.
+- No Chrome on the machine means no picture, and the rest works as before.
+
 **Merges: let Wake merge a fix once it is live.** An app can ship a fix from
 its own branch, once you approved it there. Your default branch doesn't have
 it then, and the next release from it would take the fix back. Wake can merge

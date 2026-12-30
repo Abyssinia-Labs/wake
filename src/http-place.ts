@@ -9,6 +9,7 @@ import { asTaken } from "./contract-prove";
 import { messageOf } from "./log";
 import { httpMerges } from "./merge/calls";
 import type { LivePlace, PlaceEvents } from "./place";
+import { sendPicture } from "./prove/send-picture";
 import type { Place } from "./scheduler";
 import { sseParser } from "./sse";
 
@@ -64,7 +65,8 @@ export function connectHttpPlace(
   };
 
   /** A POST of `body`, or a GET without one. */
-  const call = async (path: string, body?: unknown): Promise<Response> => {
+  const call = async (path: string, body?: unknown, stop?: AbortSignal): Promise<Response> => {
+    const late = AbortSignal.timeout(30_000);
     const res = await deps.fetch(`${base}/${path}`, {
       ...(body === undefined
         ? { headers: { ...auth, accept: "application/json" } }
@@ -74,7 +76,7 @@ export function connectHttpPlace(
             body: JSON.stringify(body),
           }),
       redirect: "error",
-      signal: AbortSignal.timeout(30_000),
+      signal: stop ? AbortSignal.any([late, stop]) : late,
     });
     if (res.status === 401) refuse();
     return res;
@@ -114,14 +116,15 @@ export function connectHttpPlace(
         return false;
       }
     },
-    prove: async (summons, proof) => {
+    prove: async (summons, proof, signal) => {
       try {
-        const res = await call("prove", { id: summons, proof });
+        const res = await call("prove", { id: summons, proof }, signal);
         return res.ok ? asTaken(await res.json()) : null;
       } catch {
         return null;
       }
     },
+    picture: (summons, jpeg, signal) => sendPicture(app, key, summons, jpeg, signal, deps.fetch),
   };
 
   const list = (value: unknown): void => {

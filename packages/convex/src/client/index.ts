@@ -2,9 +2,9 @@
 // places and devices from its own functions; `exposeApi`, which gives Wake's
 // calls (wake:pending, wake:claim, ...) their public names; `exposeWatchApi`,
 // the same for a device's calls; `exposeProve`, which takes a check's proof;
-// `exposeMerges`, which lists the live fixes for Wake to merge; and `registerRoutes`, which mounts the
-// pair, watch and forget routes. docs/spec/wake-v1.md is the protocol these
-// serve.
+// `exposeMerges`, which lists the live fixes for Wake to merge; and
+// `registerRoutes`, which mounts the pair, watch and forget routes.
+// docs/spec/wake-v1.md is the protocol these serve.
 import {
   createFunctionHandle,
   type FunctionReference,
@@ -24,16 +24,10 @@ import type { EndedSummons } from "../component/views.js";
 
 export { DEFAULT_LIMITS, type Limit, type LimitRoute } from "../component/guards.js";
 export {
-  type LiveFix,
-  type MergeOutcome,
-  mergeOutcome,
-  type NotMerged,
-  sameOutcome,
-  settles,
-} from "../component/merges.js";
-export {
   type AnyProof,
   type Earlier,
+  type PictureProof,
+  type PictureProofSide,
   type Proof,
   type ProofSide,
   type RequestProof,
@@ -44,11 +38,19 @@ export { WEB_PUSH_HOSTS } from "../component/shape.js";
 export {
   type EndedSummons,
   endedArgs,
+  pictureProofFields,
   proofFields,
   requestProofFields,
 } from "../component/views.js";
-export { exposeMerges, type MergeHolder, type MergeHooks } from "./merges.js";
-export { exposeProve, type KeepProof, type KeepRequestProof, type ProvedCheck } from "./prove.js";
+export * from "./merges.js";
+export type { KeepPicture, PictureHooks } from "./pictures.js";
+export {
+  exposeProve,
+  type KeepPictureProof,
+  type KeepProof,
+  type KeepRequestProof,
+  type ProvedCheck,
+} from "./prove.js";
 export {
   type GuardOptions,
   handleForget,

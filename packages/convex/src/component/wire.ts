@@ -15,7 +15,7 @@ import { isRevoked } from "./revoke.js";
 import { target, tool } from "./schema.js";
 import { cleanReason, isRunReport } from "./shape.js";
 import { scheduleDue } from "./upkeep.js";
-import { proofFields, requestProofFields } from "./views.js";
+import { pictureProofFields, proofFields, requestProofFields } from "./views.js";
 
 /** Oldest first, at most this many: Wake runs two at a time. */
 const PENDING_LIMIT = 50;
@@ -296,7 +296,11 @@ export const provable = query({
       id: v.string(),
       subject: v.string(),
       agent: v.string(),
-      proof: v.union(v.object(proofFields), v.object(requestProofFields)),
+      proof: v.union(
+        v.object(proofFields),
+        v.object(requestProofFields),
+        v.object(pictureProofFields),
+      ),
     }),
     v.object({
       why: v.union(

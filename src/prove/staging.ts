@@ -2,8 +2,20 @@
 // machine's owner lists each address, one repository at a time: the app and
 // the agent can pick a path on one of them, and never add another.
 
-/** `repo` runs at `origin`, which answers the commit it runs at `commitAt`; `access` when it wants a service token. */
-export type StagingSetting = { repo: string; origin: string; commitAt: string; access?: true };
+/**
+ * `repo` runs at `origin`, which answers the commit it runs at `commitAt`;
+ * `access` when it wants a service token. `pictures` when Wake may also open
+ * its pages and photograph them, which then may load from `also` as well.
+ */
+export type StagingSetting = {
+  repo: string;
+  origin: string;
+  commitAt: string;
+  access?: true;
+  pictures?: true;
+  also?: string[];
+};
+export const MOST_ALSO = 20;
 
 /** What a check asks for: read-only, and a path alone. */
 export const METHODS = ["GET", "HEAD"] as const;
@@ -48,7 +60,7 @@ export function readStaging(
     const listed: unknown[] = Array.isArray(list) ? list : [];
     const settings = listed.flatMap((one): StagingSetting[] => {
       if (typeof one !== "object" || one === null) return [];
-      const { repo, origin, commitAt, access } = one as Record<string, unknown>;
+      const { repo, origin, commitAt, access, pictures, also } = one as Record<string, unknown>;
       return isRepo(repo) && isOrigin(origin) && isStagingPath(commitAt)
         ? [
             {
@@ -56,6 +68,10 @@ export function readStaging(
               origin,
               commitAt,
               ...(access === true ? { access: true as const } : {}),
+              ...(pictures === true ? { pictures: true as const } : {}),
+              ...(pictures === true && Array.isArray(also) && also.length > 0
+                ? { also: also.filter(isOrigin).slice(0, MOST_ALSO) }
+                : {}),
             },
           ]
         : [];

@@ -27,11 +27,23 @@ export type Way = {
   close: () => void;
 };
 
+/**
+ * What a browser is told that comes without the password, since Chrome sends
+ * one only once it is asked. Never what Wake's own fetch gets: Bun would give
+ * it back as the host's answer.
+ */
+const ASKED =
+  'HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm="wake"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n';
+
 const MOST_HEAD = 8 * 1024;
 const CONNECT_MS = 10_000;
 
 /** Opens the proxy for these, each `host:port` as in a `CONNECT`. */
-export async function openWay(allowed: ReadonlySet<string>, how: Dial = dial): Promise<Way> {
+export async function openWay(
+  allowed: ReadonlySet<string>,
+  how: Dial = dial,
+  { browser = false }: { browser?: boolean } = {},
+): Promise<Way> {
   const password = crypto.randomUUID();
   const authorization = `Basic ${Buffer.from(`wake:${password}`).toString("base64")}`;
   const refused: string[] = [];
@@ -53,6 +65,7 @@ export async function openWay(allowed: ReadonlySet<string>, how: Dial = dial): P
     const [first = "", ...lines] = head.split("\r\n");
     const [, host = "", port = ""] = first.match(/^CONNECT ([^\s:]+):(\d+) HTTP\/1\.[01]$/) ?? [];
     const said = lines.find((line) => /^proxy-authorization:/i.test(line));
+    if (said === undefined && browser) return void client.end(ASKED);
     if (said?.slice(said.indexOf(":") + 1).trim() !== authorization) {
       return refuse(client, "someone else on this machine");
     }

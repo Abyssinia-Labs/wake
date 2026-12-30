@@ -8,7 +8,9 @@
  * @module
  */
 
+import type * as crons from "../crons.js";
 import type * as http from "../http.js";
+import type * as pictures from "../pictures.js";
 import type * as tasks from "../tasks.js";
 import type * as wake from "../wake.js";
 
@@ -19,7 +21,9 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  crons: typeof crons;
   http: typeof http;
+  pictures: typeof pictures;
   tasks: typeof tasks;
   wake: typeof wake;
 }>;

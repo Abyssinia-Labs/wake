@@ -68,6 +68,10 @@ const GROUPS: readonly { title: string; entries: readonly Entry[] }[] = [
         what: "Which address, and where on it the commit it runs is; --access for a service token",
       },
       {
+        use: "  --pictures [--also https://…]",
+        what: "Let Wake open a page there in this machine's Chrome too, and send the app a picture of it; --also for each other address its pages load from",
+      },
+      {
         use: "merges [allow|remove <owner/name>]",
         what: "Where Wake merges a fix once the version you approved is live; nowhere until you say. Alone, what became of the last ones",
       },

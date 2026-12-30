@@ -125,6 +125,7 @@ export function answered(verdict: string, sha = fixed): ClaudeResult {
       reason: "Saving works again.",
       test,
       request: null,
+      picture: null,
     }),
   };
 }

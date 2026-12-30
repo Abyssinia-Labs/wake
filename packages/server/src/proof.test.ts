@@ -6,9 +6,9 @@ import { proofCases, requestCases } from "../../proof-cases";
 import { claimHeld as pgHeld } from "./drizzle";
 import { wakeHandler } from "./handler";
 import { type AnyProof, type Proof, sameProof } from "./proof";
+import type { ProofHook } from "./proving";
 import { claimHeld as sqliteHeld } from "./sqlite";
 import { announce, ask, databaseOf, pairedKey, STORES, testWake } from "./test-db";
-import type { ProofHook } from "./wire";
 
 const FIX = "a".repeat(40);
 const BASE = "b".repeat(40);

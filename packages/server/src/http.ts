@@ -41,6 +41,32 @@ export async function bodyOf(req: Request): Promise<Record<string, unknown>> {
   }
 }
 
+/** A body of at most `most` bytes, or null: a longer one is let go as soon as it shows. */
+export async function bytesOf(req: Request, most: number): Promise<Uint8Array | null> {
+  if (Number(req.headers.get("content-length") ?? 0) > most) return null;
+  const reader = req.body?.getReader();
+  if (!reader) return null;
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > most) {
+      await reader.cancel();
+      return null;
+    }
+    parts.push(value);
+  }
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const one of parts) {
+    all.set(one, at);
+    at += one.byteLength;
+  }
+  return all;
+}
+
 export function text(value: unknown, max: number): string | null {
   return typeof value === "string" && value.trim() !== "" && value.length <= max
     ? value.trim()

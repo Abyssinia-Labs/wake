@@ -21,6 +21,15 @@ import { v } from "convex/values";
 import type { ComponentApi } from "../component/_generated/component.js";
 import { type LiveFix, type MergeOutcome, readOutcome } from "../component/merges.js";
 
+export {
+  type LiveFix,
+  type MergeOutcome,
+  mergeOutcome,
+  type NotMerged,
+  sameOutcome,
+  settles,
+} from "../component/merges.js";
+
 /** Whose machine asks: the agent it is paired with and that agent's owner, as you gave them. */
 export type MergeHolder = { agent: string; owner: string; scope?: string };
 

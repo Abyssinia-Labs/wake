@@ -25,6 +25,7 @@ import {
   text,
   withCors,
 } from "./http.js";
+import { both, handlePicture, type PictureHooks } from "./pictures.js";
 
 export { type GuardOptions, type LimitsOption, trustHeader } from "./http.js";
 
@@ -154,13 +155,15 @@ export async function handleForget(
  * With `discovery`, it also serves `/.well-known/wake`, for an app whose
  * domain is its Convex site; any other app serves `discovery()` itself.
  */
-export function registerRoutes(
+export function registerRoutes<DataModel extends GenericDataModel = GenericDataModel>(
   http: HttpRouter,
   component: ComponentApi,
   o: RouteOptions & {
     /** False for an app that makes no watch codes: `watch` isn't mounted, so it is 404. */
     devices?: boolean;
     discovery?: { convexUrl: string; httpBase: string };
+    /** Takes pictures of a fix on staging, as `exposeProve` has them too; without it the route isn't there, and Wake sends none. */
+    pictures?: PictureHooks<DataModel>;
   },
 ): void {
   if (!APP.test(o.app)) throw new Error(`wake/v1 app names are ${APP}; "${o.app}" is not one.`);
@@ -193,6 +196,22 @@ export function registerRoutes(
       path: `${prefix}/${path}`,
       method: "OPTIONS",
       handler: httpActionGeneric(async () => new Response(null, { status: 204, headers: CORS })),
+    });
+  }
+  const pictures = both(o.pictures);
+  if (pictures) {
+    http.route({
+      path: `${prefix}/prove/picture`,
+      method: "POST",
+      handler: httpActionGeneric((ctx, req) =>
+        // The host's own tables, which this package can't know.
+        handlePicture(
+          ctx as unknown as GenericActionCtx<DataModel>,
+          req,
+          component,
+          pictures.store,
+        ),
+      ),
     });
   }
   const found = o.discovery;

@@ -15,6 +15,7 @@ import {
   settles,
 } from "../../src/client/index.js";
 import { components } from "./_generated/api.js";
+import { pictures } from "./pictures.js";
 
 export const { pending, claim, started, finish, waiting } = exposeApi(components.wake, {
   app: "example",
@@ -42,6 +43,8 @@ export const prove = exposeProve(
       await ctx.db.insert("requests", { check: id, proof });
       return true;
     },
+    // And pictures of a page there.
+    pictures,
   },
 );
 /** The fixes that are live, for Wake to merge, and what became of each: the first outcome that settles it is kept. */

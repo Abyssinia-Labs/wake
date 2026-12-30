@@ -13,15 +13,27 @@ import {
   startedRef,
   waitingRef,
 } from "../contract";
+import { type Proof, proveRef } from "../contract-prove";
 import { appOrigin, discover, HttpError, pairPlace } from "../http";
 import { messageOf, say } from "../log";
 import { keychain } from "../secrets";
 import { bold, dim, mark } from "../ui";
 import { httpProbes } from "./check-http";
-import { expectStatus, expectUnpaired, NOBODY, type Probe, RATE_LIMITED } from "./check-probe";
+import {
+  expectStatus,
+  expectUnpaired,
+  NO_PROVE,
+  NOBODY,
+  type Probe,
+  RATE_LIMITED,
+} from "./check-probe";
 import { watchProbes } from "./check-watch";
 
 export type { Probe };
+
+const nowhere = { commit: "0".repeat(40), result: "passed" } as const;
+/** A proof of the right shape, about nothing. */
+const NO_PROOF: Proof = { what: "test", name: "a.test.ts", before: nowhere, after: nowhere };
 
 export async function checkApp(
   domain: string,
@@ -107,6 +119,11 @@ export async function checkApp(
       "wake:waiting (optional) throws UNPAIRED",
       () => client.mutation(waitingRef, { key: NOBODY, id: "x", waiting: true }),
       "Wake does without it",
+    ),
+    await expectUnpaired(
+      "wake:prove (optional) throws UNPAIRED",
+      () => client.mutation(proveRef, { key: NOBODY, id: "x", proof: NO_PROOF }),
+      NO_PROVE,
     ),
   );
   probes.push(...(await watchProbes(found, keys, fetcher, client)));

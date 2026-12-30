@@ -17,6 +17,11 @@ that serves wake/v1 over HTTP. What changed in `wakectl` is in
   one for `GET pending?incidents=1` and lets it be claimed with `incidents: true`, and in no other
   case. Until an agent has a machine that asked so, `summon` throws `NO_INCIDENT_PLACE`. That
   needs the Wake release after 0.7.2.
+- **`onProof` takes what a machine itself saw of a fix's test.** With it, `POST /wake/v1/prove` is
+  served, and a Wake whose owner allowed it sends the test the checker named, how it ended without
+  the fix and with it, and its output. The package checks that it goes with that machine's running check
+  and its two commits; you keep it (`sameProof` tells one sent twice). Count it only with that
+  check's yes. Without `onProof` nothing changes.
 
 ### Changed
 

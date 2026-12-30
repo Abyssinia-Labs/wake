@@ -80,6 +80,12 @@ export function statusLines({ config, state, paused, now }: StatusInput): string
         `  ${pad(bold(domain), wide)}${dim("incidents may start in")} ${someOf(repos, "repositories")}`,
       );
     }
+    for (const [domain, list] of Object.entries(config.proofs)) {
+      const repos = [...new Set(list.map((one) => one.repo))];
+      lines.push(
+        `  ${pad(bold(domain), wide)}${dim("Wake runs a fix's test in")} ${someOf(repos, "repositories")}`,
+      );
+    }
   }
 
   const runs = state?.runs ?? [];

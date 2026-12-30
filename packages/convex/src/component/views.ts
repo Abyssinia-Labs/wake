@@ -71,3 +71,17 @@ export const endedArgs = {
 };
 const ended = v.object(endedArgs);
 export type EndedSummons = Infer<typeof ended>;
+
+const proofSide = v.object({
+  commit: v.string(),
+  result: v.union(v.literal("passed"), v.literal("failed")),
+  output: v.optional(v.string()),
+});
+/** A proof as a host may keep it in a table of its own. */
+export const proofFields = {
+  what: v.literal("test"),
+  name: v.string(),
+  detail: v.optional(v.string()),
+  before: proofSide,
+  after: proofSide,
+};

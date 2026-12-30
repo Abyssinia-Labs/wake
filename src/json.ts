@@ -8,6 +8,7 @@ import type { Check } from "./doctor";
 import type { Waiting } from "./herdr-waiting";
 import type { RunRecord } from "./history";
 import type { ToolModel } from "./models";
+import type { ProofSetting } from "./prove/setting";
 import type { ListenerState } from "./state";
 import { resumeLine, toolOf } from "./tools";
 
@@ -56,6 +57,8 @@ export type StatusJson = {
   repos: Record<string, string[]>;
   /** Where each app's incidents may start runs by themselves (`wakectl incidents`). */
   incidents: Record<string, string[]>;
+  /** Where Wake runs a check's test itself, and with what (`wakectl proofs`). */
+  proofs: Record<string, ProofSetting[]>;
   runs: RunJson[];
   settings: {
     run: RunMode;
@@ -131,6 +134,7 @@ export function statusJson(input: {
     apps,
     repos: config.repos,
     incidents: config.incidents,
+    proofs: config.proofs,
     runs,
     settings: {
       run: config.run,

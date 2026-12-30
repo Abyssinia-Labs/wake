@@ -20,9 +20,16 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
 - **Codex can check an incident's fix without being able to change it.** The check is a new
   session in a folder of its own at the exact commit, where nothing the fix brings along can
   instruct it. It can't commit or push, and may call only the app's tools the app names. Its yes
-  or no goes to the app as an opinion (`evidence=none`): Wake proves none of it yet.
-- **`wakectl status --json` says where incidents may start runs.** `incidents` lists them by
-  app, and `settings.incidentTimeoutMinutes` is their limit.
+  or no goes to the app as an opinion (`evidence=none`), and evidence is Wake's own to make.
+- **Wake can prove a fix by running its test itself, where you allow it.** After `wakectl proofs
+  allow <owner/name> --test bun` (or `vitest`, and `--in <folder>` for part of a repository), a
+  check's yes has Wake run the test it names three times on the version that broke and three times
+  on the fix, in a sandbox without network. The app gets both commits, how each ended and its
+  output. A test that can't run without the fix, or doesn't end the same way each time, proves
+  nothing, and the answer says why. Nothing changes until you allow it; it uses no tokens and at
+  most 15 of the check's 45 minutes.
+- **`wakectl status --json` says where incidents may start runs, and where Wake runs tests
+  itself.** `incidents` and `proofs` list them by app, and `settings.incidentTimeoutMinutes` is their limit.
 
 ### Changed
 

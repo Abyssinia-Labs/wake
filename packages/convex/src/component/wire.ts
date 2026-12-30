@@ -1,5 +1,5 @@
 // wake:pending, wake:claim and wake:finish, and the optional wake:started,
-// wake:waiting and incidents' own calls (the spec's "The functions"), behind the host's own
+// wake:waiting, wake:prove and incidents' own calls (the spec's "The functions"), behind the host's own
 // wrappers (client `exposeApi`), which give them their public names and the
 // app's name. Each finds the place by its key's hash and answers for that
 // place's agent only.
@@ -10,10 +10,12 @@ import { deadlineOf, endingOf, LEASE_MS } from "./deadlines.js";
 import { endSummons, takePrompt } from "./ends.js";
 import { INCIDENT_KINDS, isIncident, outcomeOf } from "./incidents.js";
 import { hashSecret, KEY_SHAPE } from "./keys.js";
+import { proofFor } from "./proof.js";
 import { isRevoked } from "./revoke.js";
 import { target, tool } from "./schema.js";
 import { cleanReason, isRunReport } from "./shape.js";
 import { scheduleDue } from "./upkeep.js";
+import { proofFields } from "./views.js";
 
 /** Oldest first, at most this many: Wake runs two at a time. */
 const PENDING_LIMIT = 50;
@@ -278,5 +280,39 @@ export const waiting = mutation({
     else await ctx.db.patch(row._id, patch);
     await seen(ctx, place, now);
     return null;
+  },
+});
+
+/**
+ * wake:prove, up to the host's own part: whether what this place saw of a
+ * check's test goes with a check it is running now. It only reads: the host
+ * keeps the proof (client `exposeProve`), in the same transaction.
+ */
+export const provable = query({
+  // Any value, so that one the spec refuses gets its answer and not an error.
+  args: { key: v.string(), id: v.string(), proof: v.any() },
+  returns: v.union(
+    v.object({
+      id: v.string(),
+      subject: v.string(),
+      agent: v.string(),
+      proof: v.object(proofFields),
+    }),
+    v.object({
+      why: v.union(
+        v.literal("not_yours"),
+        v.literal("over"),
+        v.literal("commit"),
+        v.literal("shape"),
+      ),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    const place = await placeOf(ctx, args.key);
+    const found = ctx.db.normalizeId("summonses", args.id);
+    const row = found ? await ctx.db.get(found) : null;
+    const read = proofFor(row, place._id, args.proof);
+    if (!row || "why" in read) return "why" in read ? read : { why: "not_yours" as const };
+    return { id: row._id, subject: row.subject, agent: row.agent, proof: read.proof };
   },
 });

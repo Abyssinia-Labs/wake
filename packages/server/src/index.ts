@@ -15,6 +15,7 @@ export { discovery, type HandlerOptions, pairCommand, wakeHandler, watchLink } f
 export { trustHeader } from "./http";
 export { DEFAULT_LIMITS, type Limit, type LimitRoute, type LimitsOption } from "./limits";
 export type { Caller, CodeFor, Paired, Watched } from "./pairing";
+export { type Proof, type ProofRefusal, type ProofSide, sameProof } from "./proof";
 export type {
   ActivityToken,
   AlertKind,
@@ -36,4 +37,12 @@ export type { PendingSummons, PlaceView, SummonsView } from "./views";
 export { Wake, type WakeOptions } from "./wake";
 export type { WatchCalls, Watching } from "./watch";
 export type { AlertTarget, DeviceView, WatchedPlace, WatchedSummons } from "./watched";
-export type { ClaimResult, Plan, PlanHook, RunReport, WakeHooks, WatchedAgent } from "./wire";
+export type {
+  ClaimResult,
+  Plan,
+  PlanHook,
+  ProofHook,
+  RunReport,
+  WakeHooks,
+  WatchedAgent,
+} from "./wire";

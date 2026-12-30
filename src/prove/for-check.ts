@@ -115,7 +115,7 @@ export async function proveAnswer(
   const { prove } = o;
   const taken = prove ? await deliver(() => prove(proof), over) : null;
   say(
-    `${titleOf(test)}: ${proof.before.result} without the fix, ${proof.after.result} with it, ${taken?.taken ? "sent to the app" : `kept on this machine only (${taken ? taken.why : "the app takes no proofs"})`}`,
+    `${titleOf(test)}: ${proof.before.result} without the fix, ${proof.after.result} with it, ${taken?.taken ? "sent to the app" : `kept on this machine only (${taken ? taken.why : "the app takes none, or couldn't be reached"})`}`,
   );
   await keep(join(o.paths.home, "proofs.json"), {
     summons: summons.id,
@@ -129,5 +129,5 @@ export async function proveAnswer(
   if (taken?.taken) return undefined;
   return taken
     ? `the app didn't take Wake's (${taken.why}), which stays on its machine`
-    : "the app takes none, so Wake's stays on its machine";
+    : "the app takes none, or couldn't be reached, so Wake's stays on its machine";
 }

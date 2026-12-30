@@ -457,6 +457,33 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         }>,
         Name
       >;
+      provable: FunctionReference<
+        "query",
+        "internal",
+        { id: string; key: string; proof: any },
+        | {
+            agent: string;
+            id: string;
+            proof: {
+              after: {
+                commit: string;
+                output?: string;
+                result: "passed" | "failed";
+              };
+              before: {
+                commit: string;
+                output?: string;
+                result: "passed" | "failed";
+              };
+              detail?: string;
+              name: string;
+              what: "test";
+            };
+            subject: string;
+          }
+        | { why: "not_yours" | "over" | "commit" | "shape" },
+        Name
+      >;
       started: FunctionReference<
         "mutation",
         "internal",

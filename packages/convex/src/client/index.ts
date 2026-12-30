@@ -1,7 +1,7 @@
 // What a host app imports: `Wake`, to make and settle summonses and manage
 // places and devices from its own functions; `exposeApi`, which gives Wake's
 // calls (wake:pending, wake:claim, ...) their public names; `exposeWatchApi`,
-// the same for a device's calls; and `registerRoutes`, which mounts the
+// the same for a device's calls; `exposeProve`, which takes a check's proof; and `registerRoutes`, which mounts the
 // pair, watch and forget routes. docs/spec/wake-v1.md is the protocol these
 // serve.
 import {
@@ -22,8 +22,10 @@ import { type ALERT_KINDS, APP } from "../component/shape.js";
 import type { EndedSummons } from "../component/views.js";
 
 export { DEFAULT_LIMITS, type Limit, type LimitRoute } from "../component/guards.js";
+export { type Proof, type ProofSide, sameProof } from "../component/proof.js";
 export { WEB_PUSH_HOSTS } from "../component/shape.js";
-export { type EndedSummons, endedArgs } from "../component/views.js";
+export { type EndedSummons, endedArgs, proofFields } from "../component/views.js";
+export { exposeProve, type KeepProof, type ProvedCheck } from "./prove.js";
 export {
   type GuardOptions,
   handleForget,

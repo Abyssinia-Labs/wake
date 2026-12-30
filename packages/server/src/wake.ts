@@ -16,6 +16,7 @@ import {
   type Watched,
   watch,
 } from "./pairing";
+import type { ProofTaken } from "./proof";
 import { forOwner, forScope, forSubject } from "./reads";
 import { APP, isWebPush } from "./shape";
 import type { AlertKind, PlaceRow, Platform, WakeStore } from "./store";
@@ -30,8 +31,10 @@ import {
   claim,
   finish,
   type PlanHook,
+  type ProofHook,
   pending,
   placeOf,
+  prove,
   type RunReport,
   started,
   takesIncidents,
@@ -52,6 +55,8 @@ export type WakeOptions = {
   hooks?: WakeHooks;
   /** What an agent's plan includes, asked at each watch call; without it, everything is. */
   plan?: PlanHook;
+  /** Takes the proof of a check (the spec's `prove`), to keep it; without it, none is taken. */
+  onProof?: ProofHook;
   /** Rate limits on pair, watch and forget, route by route; `false` for none. */
   limits?: LimitsOption;
 };
@@ -83,6 +88,7 @@ export class Wake {
       limits: limitsOf(o.limits),
       ...(o.hooks ? { hooks: o.hooks } : {}),
       ...(o.plan ? { plan: o.plan } : {}),
+      ...(o.onProof ? { onProof: o.onProof } : {}),
     };
     this.watchCalls = new WatchCalls(this.context);
   }
@@ -267,5 +273,9 @@ export class Wake {
   }
   waiting(key: string, id: string, waits: boolean): Promise<void> {
     return waiting(this.context, key, id, waits);
+  }
+  /** What the machine saw of a check's test, for `onProof`; null when the app has none. */
+  prove(key: string, id: string, proof: unknown): Promise<ProofTaken | null> {
+    return prove(this.context, key, id, proof);
   }
 }

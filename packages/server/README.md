@@ -224,6 +224,29 @@ both. `summon` throws `NO_INCIDENT_PLACE` while no machine of the agent's
 runs a Wake that takes incidents: tell its owner to update it. The spec's [Incidents](../../docs/spec/wake-v1.md#incidents) has the
 rules, what the prompt should say and what a machine refuses.
 
+**Take a proof: `onProof`.** Where a machine's owner allows it, Wake runs
+the test the checker named itself, on `base` and on `commit`, and sends what
+it saw while the check still runs. Keep it beside the check:
+
+```ts
+new Wake({
+  app: "acme",
+  store,
+  onProof: async (check, proof) => {
+    const kept = await proofOf(check.id); // your own table, one row a check
+    if (kept) return sameProof(kept, proof); // sent twice is fine, another one isn't
+    await keepProof(check.id, proof);
+    return true;
+  },
+});
+```
+
+The key, the running check and both commits are checked already. A proof
+counts only once that check ends `done` with a yes, and only when `before`
+is `failed` and `after` is `passed`; anything else speaks against the fix.
+Its name and output come from the code under test: show them as text.
+Without `onProof` the route isn't served.
+
 **Keep your own record in step: `hooks.ended`.** A summons ends in many
 ways, some of them on its own: a run's finish, your `settle`, the owner's
 no, a deadline or a lease in the sweep, a forgotten place, a revoke. If

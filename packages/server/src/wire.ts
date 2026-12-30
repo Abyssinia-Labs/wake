@@ -1,6 +1,6 @@
 // The calls Wake makes (the spec's "The functions" and "The HTTP
 // transport"), each with the place key: wake:pending, claim, started,
-// finish and waiting. Each finds the place by its key's hash and answers
+// finish, waiting and prove. Each finds the place by its key's hash and answers
 // for that place's agent only; a key that opens nothing, or whose agent
 // was revoked, is UNPAIRED.
 import type { Changes } from "./changes";
@@ -9,6 +9,7 @@ import { WakeError } from "./errors";
 import { isIncident, outcomeOf } from "./incidents";
 import { hashSecret, KEY_SHAPE } from "./keys";
 import type { Limits } from "./limits";
+import { type Proof, type ProofTaken, proofFor } from "./proof";
 import { cleanReason, type Inclusion, isRunReport } from "./shape";
 import type { PlaceRow, SummonsRow, Tool, WakeStore } from "./store";
 import { end } from "./upkeep";
@@ -40,6 +41,14 @@ export type WatchedAgent = { agent: string; owner: string; scope?: string };
 /** The host's say on an agent's plan, asked at each watch call; without it, everything is included. */
 export type PlanHook = (watched: WatchedAgent) => Plan | Promise<Plan>;
 
+/**
+ * The host's part of `wake:prove`: keep what a check's machine saw beside
+ * the check, as text for people. Answer true once it is kept or when the
+ * same one is already (`sameProof`), and false when another one is: a run
+ * has one proof. One that throws takes nothing, and Wake tries again.
+ */
+export type ProofHook = (check: SummonsRow, proof: Proof) => boolean | Promise<boolean>;
+
 export type WakeContext = {
   app: string;
   store: WakeStore;
@@ -49,6 +58,7 @@ export type WakeContext = {
   limits: Limits | null;
   hooks?: WakeHooks;
   plan?: PlanHook;
+  onProof?: ProofHook;
 };
 
 export async function tell(
@@ -241,4 +251,21 @@ export async function waiting(
   );
   await seen(c, place, now);
   if (moved) c.changes.publish(place.agent);
+}
+
+/** What this place's machine saw of the test of a check it is running now; null where the host takes none. */
+export async function prove(
+  c: WakeContext,
+  key: string,
+  id: string,
+  sent: unknown,
+): Promise<ProofTaken | null> {
+  if (!c.onProof) return null;
+  const place = await placeOf(c, key);
+  const row = await c.store.summonsById(id);
+  const read = proofFor(row, place.id, sent);
+  if (!row || "why" in read) return { taken: false, why: "why" in read ? read.why : "not_yours" };
+  return (await c.onProof(row, read.proof))
+    ? { taken: true }
+    : { taken: false, why: "other_proof" };
 }

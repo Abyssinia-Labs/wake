@@ -1,6 +1,6 @@
 // wake/v1's routes for any server that speaks the Fetch API (Next.js route
 // handlers, Hono, Bun, Deno, Cloudflare Workers): pair and forget, the HTTP
-// transport's pending, claim, started, finish and waiting, and the watch
+// transport's pending, claim, started, finish, waiting and prove, and the watch
 // routes (handler-watch.ts). Mount it under your `httpBase`; it answers
 // null for a path that isn't one of its own, so it sits in front of your
 // other routes.
@@ -157,6 +157,11 @@ async function placeRoute(
     if (!id || typeof body.waiting !== "boolean") return invalidBody("{ id, waiting }");
     await wake.waiting(key, id, body.waiting);
     return noContent();
+  }
+  if (route === "prove") {
+    if (!id) return invalidBody("{ id, proof }");
+    const taken = await wake.prove(key, id, body.proof);
+    return taken && json(200, taken);
   }
   return null;
 }

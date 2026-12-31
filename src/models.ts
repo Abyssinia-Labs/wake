@@ -142,8 +142,9 @@ function claudeAnswer(stdout: string): Map<unknown, Record<string, unknown>> {
 /**
  * Claude Code's aliases, each with the model it means today, as `Opus 5.6`.
  * Claude Code says which itself; nothing is sent to a model, so it costs no
- * tokens. In safe mode no hook, plugin or MCP server starts for it. One that
- * doesn't answer, or not so, leaves the aliases bare.
+ * tokens. In safe mode none of your own hooks, plugins or MCP servers starts
+ * for it; hooks that an organisation manages still may. One that doesn't
+ * answer, or not so, leaves the aliases bare.
  */
 export async function claudeModels(run: Exec): Promise<Listed[]> {
   const result = await run(

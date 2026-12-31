@@ -8,6 +8,8 @@ import type { Method, Pull } from "./merge/judge";
 export const HEAD = "a".repeat(40);
 export const NEWER = "b".repeat(40);
 export const MADE = "c".repeat(40);
+/** The commit the default branch is at. */
+export const BASE = "e".repeat(40);
 
 export const fix: LiveFix = {
   id: "row1",
@@ -21,6 +23,7 @@ export const fix: LiveFix = {
 export const open: Pull = {
   repo: "Acme/Widgets",
   defaultBranch: "main",
+  defaultHead: BASE,
   archived: false,
   mayWrite: true,
   methods: ["merge", "squash", "rebase"],

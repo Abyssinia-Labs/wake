@@ -390,8 +390,8 @@ default branch got, or `{ "merged": false, "why": "…" }` with one of:
 | `closed` | It was closed without a merge. |
 | `rights` | The GitHub sign-in on that machine can't see it or can't merge it. |
 | `diff` | Of an update: it changes more than the versions of dependencies. |
-| `major` | Of an update: it brings a new major version. |
-| `behind` | Of an update: the default branch moves on faster than its checks run. |
+| `major` | Of an update: a dependency listed in a `package.json` goes to a new major version. |
+| `behind` | Of an update: it is still behind the default branch after five tries to bring it up to date. |
 | `branch` | It isn't what Wake may merge: not a fix's branch (or an update from one), not of that same repository, not into its default branch, or not the `branch` and `base` listed. |
 
 `merged: true` is also the answer when somebody else merged it with exactly
@@ -1245,22 +1245,53 @@ and by nothing that the app or the agent says of it:
   merges allow … --updates`), and named the checks that have to pass. That
   consent and the one for live fixes don't bring each other. This one doesn't
   need incidents.
-- Each named check passed on `head`, every other one that failed has passed
-  since, and none still runs. A named one that isn't there is waited for as
-  one that runs is.
-- Only `package.json` files and lockfiles (`bun.lock`, `package-lock.json`,
-  `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`) change, and none is
-  added, removed or renamed. In a `package.json` only versions of dependencies
-  it already has change, each written the same way (`1.2.3`, `^1.2.3` or
-  `~1.2.3`) and going up. In a lockfile no new line names a package from
-  outside npm's registry. Else it is `diff`.
-- No version leaves its major. Below 1.0 the minor counts as one, and below 0.1
-  every step does. Else it is `major`.
+- Each named check passed on `head`, and none still runs. It counts only from
+  who reported it when its owner named it (the workflow or the app, as GitHub
+  has it); the same name from anybody else is one that failed. Every other
+  check that failed has passed since, run again by the same reporter. A named
+  one that isn't there, or was cancelled and hasn't run again since, is waited
+  for as one that runs is.
+- Only `package.json`, `package-lock.json` and `bun.lock` files change, and
+  none is added, removed, renamed, a link or newly executable. In a
+  `package.json` only versions of dependencies it already has change, each
+  written the same way (`1.2.3`, `^1.2.3` or `~1.2.3`) and going up. What Wake
+  can't read for certain is a change like any other. Else it is `diff`.
+- A range that is raised in a manifest is the same one in its lockfile, in the
+  same update, and what the lockfile installs for it is a package from npm's
+  registry that satisfies it. That holds for every dependency a manifest
+  lists, changed there or not. A lockfile's copy of a range doesn't change
+  without its manifest, and where `package-lock.json` and `bun.lock` stand in
+  one folder, neither is left behind. Else it is `diff`, also where there is
+  no such lockfile.
+- Each package that is new or changed in a lockfile is there as npm's registry
+  has it published under that name and version: its hash, what it needs, its
+  commands and the machines it is for. Else it is `diff`. When the registry
+  doesn't answer, or not in a way Wake can read, nothing is said and Wake asks
+  again later. An entry that nothing needs isn't refused: neither npm nor Bun
+  installs it.
+- Nothing is new or changed in a lockfile under a name that means something
+  else there: one that the manifest beside it has in `overrides` or
+  `resolutions`, one asked for as another package (`npm:…`), or one that
+  stands there as anything but npm's own package. Else it is `diff`.
+- No version in a `package.json` leaves its major, nor what a lockfile
+  installs for it. Below 1.0 the minor counts as one, and below 0.1 every step
+  does. Else it is `major`. What those packages bring along isn't held to a
+  major.
 - `diff` and `major` are said at once, while checks may still run.
 - `head` has all of the default branch in it. When it hasn't, Wake has GitHub
   merge the default branch into the pull request's branch, and says nothing:
   the head is another one then, so the app SHOULD list that one, under a new
-  `id`, when it hears of it. After five times it is `behind`.
+  `id`, when it hears of it. As long as the app lists the old one, a head that
+  GitHub itself made by merging the default branch into it (its signature says
+  so) is waited for. Any other head is `head`. After five times it is
+  `behind`, whatever its head: by the merge commits in it, or by how often
+  this machine asked GitHub, whichever is more. That is written down before
+  GitHub is asked, so a lost answer or a restart changes nothing, and it isn't
+  asked again for the same head for ten minutes. While what was written down
+  can't be read, GitHub isn't asked.
+- Right before Wake has GitHub change the branch, as before a merge, it asks
+  the app for its list anew and reads its owner's consent again. It does the
+  same before it says that a pull request can't be merged.
 
 A new version can be a bad one, and a check only finds what it looks for. An
 app MUST NOT list an update where the merge deploys to production, unless its
@@ -1269,8 +1300,9 @@ owner said so for that very repository.
 An approval that is taken back in the moment between the app's answer and
 GitHub's merge comes too late. And only the head is held to: the default
 branch can get other commits between Wake's look and the merge, as with any
-merge on GitHub. Where a push to the default branch deploys, the merge starts
-that deploy, and an app SHOULD say so before.
+merge on GitHub. Of an update the change as a whole is judged, not each of its
+commits or what their messages say. Where a push to the default branch
+deploys, the merge starts that deploy, and an app SHOULD say so before.
 
 An incident Wake won't run ends `failed`, with a reason that says what to
 do about it: no consent, a repository that isn't approved, an agent that

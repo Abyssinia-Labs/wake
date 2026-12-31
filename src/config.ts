@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { approvedRepos, consented, domainKey, readUpdates } from "./consent";
+import { approvedRepos, consented, domainKey, type NamedCheck, readUpdates } from "./consent";
 import { type Agent, type AgentTool, isRepo, type Transport } from "./contract";
 import { hold } from "./lock";
 import { type Models, readModels } from "./models";
@@ -69,7 +69,7 @@ export type Config = {
   /** Where Wake merges a fix once it is live, spelled as `incidents` is: nowhere until said (`wakectl merges`). */
   merges: Record<string, string[]>;
   /** Where Wake merges dependency updates, and the checks each has to pass (`wakectl merges allow --updates`). */
-  updates: Record<string, Record<string, string[]>>;
+  updates: Record<string, Record<string, NamedCheck[]>>;
   apps: Record<string, PairedApp>;
 };
 

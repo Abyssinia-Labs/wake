@@ -1,19 +1,25 @@
 // The two things Wake asks GitHub about a live fix: how its pull request
 // stands, and to merge it at exactly one commit. Both with the gh sign-in of
-// the machine's owner, from Wake's own process: no run gets here (fence.ts,
-// run-tools.ts).
-import { cleanEnv, lastLine, type Spawned, spawn } from "../clean-git";
+// the machine's owner, from Wake's own process (gh.ts).
+import { lastLine, type Spawned } from "../clean-git";
 import { isCommit, isRecord } from "../contract";
 import type { LiveFix } from "../contract-merge";
+import {
+  commitId,
+  type Fields,
+  flag,
+  type Gh,
+  HOST,
+  jsonOf,
+  list,
+  NoAnswer,
+  oneOf,
+  orNull,
+  record,
+  text,
+  Unread,
+} from "./gh";
 import type { Method, Pull } from "./judge";
-
-/** GitHub couldn't be asked, or gave no answer: nothing is known, so nothing is decided. */
-export class NoAnswer extends Error {
-  constructor(why: string) {
-    super(why || "GitHub gave no answer");
-    this.name = "NoAnswer";
-  }
-}
 
 /** What came of a merge call that didn't say "merged". `unsure`: it may have been done all the same. */
 export type Merged = { commit: string } | { refused: "rights" | "rules" | "unsure"; says: string };
@@ -25,25 +31,12 @@ export type GitHub = {
   merge(fix: LiveFix, method: Method): Promise<Merged>;
 };
 
-/** Runs gh with these arguments; null when it isn't installed. */
-export type Gh = (args: string[]) => Promise<Spawned | null>;
-
-export const ghIn =
-  (cwd: string): Gh =>
-  async (args) => {
-    const gh = Bun.which("gh");
-    if (!gh) return null;
-    const xdg = process.env.XDG_CONFIG_HOME;
-    const env = cleanEnv({ path: process.env.PATH ?? "/usr/bin:/bin", ...(xdg ? { xdg } : {}) });
-    return await spawn([gh, ...args], { cwd, env });
-  };
-
 // A repository that was renamed is another one: it isn't the one that was allowed.
 const QUERY = `query($owner: String!, $name: String!, $pull: Int!) {
   repository(owner: $owner, name: $name, followRenames: false) {
     nameWithOwner isArchived viewerPermission
     mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed
-    defaultBranchRef { name }
+    defaultBranchRef { name target { oid } }
     pullRequest(number: $pull) {
       state isDraft headRefOid headRefName baseRefName reviewDecision
       mergeStateStatus isInMergeQueue isMergeQueueEnabled
@@ -60,40 +53,6 @@ const QUERY = `query($owner: String!, $name: String!, $pull: Int!) {
     }
   }
 }`;
-
-/** Thrown while an answer is read, and caught there: a part of GitHub's answer isn't there, or isn't what it should be. */
-export class Unread extends Error {}
-
-// Each reads one field in its one expected shape. A field that is missing is
-// never a "none": only GitHub's own null is, where it means that.
-type Fields = Record<string, unknown>;
-export function record(v: unknown): Fields {
-  if (!isRecord(v)) throw new Unread();
-  return v;
-}
-export function text(v: unknown): string {
-  if (typeof v !== "string" || v === "") throw new Unread();
-  return v;
-}
-function flag(v: unknown): boolean {
-  if (typeof v !== "boolean") throw new Unread();
-  return v;
-}
-export function commitId(v: unknown): string {
-  if (!isCommit(v)) throw new Unread();
-  return v;
-}
-export function list(v: unknown): unknown[] {
-  if (!Array.isArray(v)) throw new Unread();
-  return v;
-}
-function oneOf<T extends string>(known: readonly T[], v: unknown): T {
-  const found = known.find((one) => one === v);
-  if (!found) throw new Unread();
-  return found;
-}
-export const orNull = <T>(v: unknown, read: (v: unknown) => T): T | null =>
-  v === null ? null : read(v);
 
 const STATES = ["OPEN", "CLOSED", "MERGED"] as const;
 const REVIEWS = ["APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"] as const;
@@ -167,6 +126,7 @@ function read(answer: unknown): Pull {
   const commits = list(record(pull.commits).nodes);
   if (commits.length !== 1) throw new Unread();
   const { statusCheckRollup } = record(record(commits[0]).commit);
+  const defaults = record(repository.defaultBranchRef);
   const permission = orNull(repository.viewerPermission, text);
   const state = oneOf(STATES, pull.state);
   const commit = orNull(pull.mergeCommit, (one) => commitId(record(one).oid));
@@ -175,7 +135,8 @@ function read(answer: unknown): Pull {
   const [inQueue, hasQueue] = [flag(pull.isInMergeQueue), flag(pull.isMergeQueueEnabled)];
   return {
     repo: text(repository.nameWithOwner),
-    defaultBranch: text(record(repository.defaultBranchRef).name),
+    defaultBranch: text(defaults.name),
+    defaultHead: commitId(record(defaults.target).oid),
     archived: flag(repository.isArchived),
     mayWrite: ["ADMIN", "MAINTAIN", "WRITE"].some((one) => one === permission),
     // How it may be merged matters only while it still can be.
@@ -204,14 +165,6 @@ export function pullOf(answer: unknown): Pull | null {
   }
 }
 
-export function jsonOf(done: Spawned): unknown {
-  try {
-    return JSON.parse(done.stdout.toString("utf8"));
-  } catch {
-    return null;
-  }
-}
-
 /** gh's exit code when nobody is signed in. */
 const SIGNED_OUT = 4;
 const LIMITED = /rate limit/i;
@@ -226,8 +179,6 @@ function unseen(done: Spawned, answer: unknown): boolean {
   const kinds = (Array.isArray(errors) ? errors : []).map((one) => isRecord(one) && one.type);
   return kinds.some((one) => one === "NOT_FOUND" || one === "FORBIDDEN");
 }
-
-export const HOST = ["--hostname", "github.com"];
 
 export function github(gh: Gh): GitHub {
   return {

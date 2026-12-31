@@ -34,8 +34,13 @@ export function mergesAllowed(config: Config, domain: string, repo: string): boo
   return allowed && incidentsAllowed(config, domain, repo);
 }
 
+/** Who reports a check: `id` tells one from another, `name` is for a person. */
+export type Source = { id: string; name: string };
+/** A check that has to pass, and who reported it when the owner named it: nobody else's counts. */
+export type NamedCheck = { name: string; from: Source };
+
 /** The checks a dependency update of `domain`'s has to pass in `repo` for Wake to merge it; null where it may not. */
-export function updateChecks(config: Config, domain: string, repo: string): string[] | null {
+export function updateChecks(config: Config, domain: string, repo: string): NamedCheck[] | null {
   const checks = config.updates[domainKey(domain)]?.[repo.toLowerCase()];
   return checks?.length && repoApproved(config, domain, repo) ? checks : null;
 }
@@ -48,20 +53,45 @@ export function mergesAny(config: Config, domain: string): boolean {
 
 type Updates = Config["updates"];
 
-/** `updates` as the file has it. A repository without a check to go by is left out: Wake merges nothing unchecked. */
+/**
+ * `updates` as the file has it. A repository with one check that can't be
+ * read is left out as a whole: without that one, less would have to pass
+ * than its owner said.
+ */
 export function readUpdates(v: unknown): Updates {
   if (!isRecord(v)) return {};
   const out: Updates = {};
   for (const [domain, repos] of Object.entries(v)) {
-    const kept: Record<string, string[]> = {};
+    const kept: Record<string, NamedCheck[]> = {};
     for (const [repo, checks] of Object.entries(isRecord(repos) ? repos : {})) {
-      const names = Array.isArray(checks) ? checks.filter((one) => isCheckName(one)) : [];
-      if (isRepo(repo) && names.length > 0) kept[repo.toLowerCase()] = [...new Set(names)];
+      const named = Array.isArray(checks) ? checks.map(namedCheckOf) : [];
+      const read = named.filter((one) => one !== null);
+      if (isRepo(repo) && read.length > 0 && read.length === named.length) {
+        kept[repo.toLowerCase()] = read;
+      }
     }
     if (Object.keys(kept).length > 0) out[domainKey(domain)] = kept;
   }
   return out;
 }
+
+function namedCheckOf(v: unknown): NamedCheck | null {
+  if (!isRecord(v) || !isCheckName(v.name) || !isRecord(v.from)) return null;
+  const { id, name } = v.from;
+  if (typeof id !== "string" || id === "" || typeof name !== "string") return null;
+  return { name: v.name, from: { id, name } };
+}
+
+/** The names alone, as a pull request shows them. */
+export const checkNames = (config: Config): Record<string, Record<string, string[]>> =>
+  Object.fromEntries(
+    Object.entries(config.updates).map(([domain, repos]) => [
+      domain,
+      Object.fromEntries(
+        Object.entries(repos).map(([repo, checks]) => [repo, checks.map((one) => one.name)]),
+      ),
+    ]),
+  );
 
 /** A check's name as a pull request shows it. */
 export function isCheckName(v: unknown): v is string {
@@ -102,7 +132,7 @@ export function consented(config: Config): Config {
     // On the approval alone: an update has nothing to do with incidents.
     updates: Object.fromEntries(
       Object.entries(config.updates)
-        .map(([domain, repos]): [string, Record<string, string[]>] => [
+        .map(([domain, repos]): [string, Record<string, NamedCheck[]>] => [
           domain,
           Object.fromEntries(
             Object.entries(repos).filter(([repo]) => repoApproved(config, domain, repo)),

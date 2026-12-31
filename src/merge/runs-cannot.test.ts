@@ -293,11 +293,17 @@ describe("wakectl", () => {
       "merge/updates.ts",
     ]);
     expect(await importing(/from "(\.\/|.*merge\/)github"/)).toEqual([
-      "merge/github-update.ts",
       "merge/listener.ts",
       "merge/merges.ts",
       "test-merge.ts",
     ]);
+    // Who asks GitHub with the owner's sign-in at all: the listener, and the consent, which only reads.
+    expect(await importing(/\bghIn\b/)).toEqual([
+      "commands/merge-updates.ts",
+      "merge/gh.ts",
+      "merge/listener.ts",
+    ]);
+    expect(await importing(/"--method"/)).toEqual(["merge/github-update.ts", "merge/github.ts"]);
     expect(await importing(/from ".*\/merge\/listener"/)).toEqual(["listener.ts"]);
   });
 });

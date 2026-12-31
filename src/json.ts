@@ -3,6 +3,7 @@
 // follow the config and the state file; nothing here carries a key, and a
 // field keeps its meaning or gets a new name.
 import type { Config, PermissionMode, RunMode } from "./config";
+import { checkNames } from "./consent";
 import { AGENT_TOOLS, type Agent, type AgentTool, type Transport } from "./contract";
 import type { Check } from "./doctor";
 import type { Waiting } from "./herdr-waiting";
@@ -144,7 +145,7 @@ export function statusJson(input: {
     proofs: config.proofs,
     staging: config.staging,
     merges: config.merges,
-    updates: config.updates,
+    updates: checkNames(config),
     runs,
     settings: {
       run: config.run,

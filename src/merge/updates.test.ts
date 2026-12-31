@@ -5,13 +5,25 @@ import { describe, expect, test } from "bun:test";
 import { asLiveFixes, type LiveFix } from "../contract-merge";
 import { fakeApp, fakeGitHub, fix, HEAD, MADE } from "../test-merge";
 import { allowing, DOMAIN, MINUTE, machine, REPO } from "../test-merge-machine";
-import { fakeUpdates, MAJOR, passed, REFRESHED, SAFE, update } from "../test-merge-updates";
-import type { Check } from "./github-update";
+import {
+  check,
+  fakeAsked,
+  fakeUpdates,
+  MAJOR,
+  named,
+  OTHER,
+  passed,
+  REFRESHED,
+  SAFE,
+  update,
+} from "../test-merge-updates";
+import type { Asked } from "./asked";
+import { NoAnswer } from "./gh";
 import type { Pull } from "./judge";
 import { WAIT_MS } from "./merges";
-import { MOST_REFRESHED, standingOf } from "./updates";
+import { MOST_REFRESHED, REFRESH_MS } from "./updates";
 
-const updates = { [DOMAIN]: { [REPO]: ["web"] } };
+const updates = { [DOMAIN]: { [REPO]: named("web") } };
 /** Its owner allowed updates alone: no incidents, no live fixes. */
 const alone = allowing({ incidents: {}, merges: {}, updates });
 
@@ -83,11 +95,11 @@ describe("one is never the other", () => {
 
 test("what a person has to look at is said at once, while the checks still run", async () => {
   for (const [files, reason] of [
-    [[MAJOR], "major"],
-    [[SAFE, { path: "src/auth.ts", before: "a", after: "b" }], "diff"],
+    [MAJOR, "major"],
+    [[...SAFE, { path: "src/auth.ts", before: "a", after: "b", isPlain: true }], "diff"],
   ] as const) {
     const { hub, its, app, tick } = scene({ status: "BLOCKED" }, { files: [...files] });
-    its.at.checks = [{ name: "web", state: "runs" }];
+    its.at.checks = [check("web", "runs")];
     await tick();
     expect(app.told as unknown).toEqual(why(reason));
     expect(hub.made).toEqual([]);
@@ -100,26 +112,12 @@ test("what a person has to look at is said at once, while the checks still run",
 });
 
 describe("the checks", () => {
-  const web = (state: Check["state"]): Check => ({ name: "web", state });
-  test("each that was named has to pass, and none may fail", () => {
-    const cases: [Check[], string][] = [
-      [[web("passed")], "SUCCESS"],
-      // GitHub calls this one a failure as a whole.
-      [[web("skipped"), web("passed")], "SUCCESS"],
-      [[web("passed"), { name: "changelog", state: "skipped" }], "SUCCESS"],
-      [[web("passed"), { name: "e2e", state: "failed" }], "FAILURE"],
-      [[web("passed"), { name: "e2e", state: "failed" }, passed("e2e")], "SUCCESS"],
-      [[web("passed"), web("failed")], "FAILURE"],
-      [[web("passed"), { name: "e2e", state: "runs" }], "PENDING"],
-      [[web("skipped")], "PENDING"],
-      [[passed("e2e")], "PENDING"],
-      [[], "PENDING"],
-    ];
-    for (const [checks, stands] of cases) {
-      expect([checks, standingOf(checks, ["web"])]).toEqual([checks, stands]);
-    }
-    expect(standingOf([passed("web")], ["web", "types"])).toBe("PENDING");
-    expect(standingOf([passed("web")], [])).toBe("PENDING");
+  test("one reported by anybody else than who the owner named it from is the owner's to see", async () => {
+    const { its, hub, app, tick } = scene();
+    its.at.checks = [passed("web"), check("web", "passed", { from: OTHER })];
+    await tick();
+    expect(app.told as unknown).toEqual(why("checks"));
+    expect(hub.made).toEqual([]);
   });
 
   test("one that never comes is waited for, then it is the owner's", async () => {
@@ -145,14 +143,24 @@ describe("the checks", () => {
 });
 
 describe("behind the default branch", () => {
+  /** GitHub merges the default branch into it: another head, with the listed one in it. */
+  const refreshes = ({ hub, its }: ReturnType<typeof scene>, head = REFRESHED) => {
+    if (hub.at.pull) hub.at.pull = { ...hub.at.pull, head, status: "CLEAN" };
+    its.at.made = head;
+    its.at.refreshed += 1;
+  };
+  const asks = ({ its }: ReturnType<typeof scene>) =>
+    its.calls.filter((call) => call === "refresh").length;
+
   test("it is brought up to date first, and merged at the commit that made", async () => {
-    const { hub, its, app, one, tick } = scene({ status: "BEHIND" }, { behind: 3 });
+    const s = scene({ status: "BEHIND" }, { behind: 3 });
+    const { hub, its, app, one, tick } = s;
     its.hooks.refresh = () => {
-      if (hub.at.pull) hub.at.pull = { ...hub.at.pull, head: REFRESHED, status: "CLEAN" };
+      refreshes(s);
       its.at.behind = 0;
     };
     await tick();
-    expect(its.calls.filter((call) => call === "refresh")).toHaveLength(1);
+    expect(asks(s)).toBe(1);
     // The app hasn't heard of the new commit yet: nothing is said of the old one.
     await tick(MINUTE);
     expect([app.told, hub.made]).toEqual([[], []]);
@@ -163,19 +171,101 @@ describe("behind the default branch", () => {
     expect(app.told).toEqual([["up2", { merged: true, commit: MADE }]]);
   });
 
-  test("a default branch that never rests makes it the owner's", async () => {
-    const { hub, its, app, tick } = scene({}, { behind: 1 });
-    for (let i = 0; i <= MOST_REFRESHED; i += 1) {
-      const head = String(i).repeat(40);
-      if (hub.at.pull) hub.at.pull = { ...hub.at.pull, head };
-      app.list([{ ...update, id: `up${i}`, head }]);
-      await tick();
-    }
-    expect(its.calls.filter((call) => call === "refresh")).toHaveLength(MOST_REFRESHED);
-    expect(app.told).toEqual([[`up${MOST_REFRESHED}`, { merged: false, why: "behind" }]]);
+  test("the same when GitHub's answer got lost, or Wake was restarted since", async () => {
+    const lost = scene({}, { behind: 3 });
+    lost.its.hooks.refresh = () => {
+      refreshes(lost);
+      throw new NoAnswer("connection reset");
+    };
+    await lost.tick();
+    await lost.tick(MINUTE);
+    expect([asks(lost), lost.app.told]).toEqual([1, []]);
+
+    const restarted = scene({}, { behind: 3 });
+    refreshes(restarted);
+    await restarted.tick();
+    expect([asks(restarted), restarted.app.told]).toEqual([0, []]);
+    expect(restarted.one.notes.join()).toContain("waits for the app to list its new commit");
   });
 
-  test("another push to it isn't Wake's own", async () => {
+  /** Wake is started again on the same machine: its memory is gone, its disk is not. */
+  const restart = async (s: ReturnType<typeof scene>, asked: Asked, old?: typeof s.one) => {
+    await old?.tick({});
+    return machine(s.hub.github, alone, { updates: s.its.hub, asked });
+  };
+
+  test("asked once, it has ten minutes, also when Wake is restarted or its answer got lost", async () => {
+    const s = scene({}, { behind: 1 });
+    const asked = fakeAsked();
+    s.its.hooks.refresh = () => {
+      throw new NoAnswer("connection reset");
+    };
+    let one = await restart(s, asked);
+    for (let i = 0; i < 4; i += 1) {
+      await one.tick({ [DOMAIN]: s.app.place }, MINUTE);
+      const { now } = one.state;
+      one = await restart(s, asked, one);
+      one.state.now = now;
+    }
+    expect([asks(s), s.app.told]).toEqual([1, []]);
+    await one.tick({ [DOMAIN]: s.app.place }, REFRESH_MS);
+    expect(asks(s)).toBe(2);
+  });
+
+  test("it is written down before GitHub is asked, and not asked when it can't be", async () => {
+    const s = scene({}, { behind: 1 });
+    const asked = fakeAsked();
+    const kept: unknown[] = [];
+    s.its.hooks.refresh = () => void kept.push(...asked.all);
+    await (await restart(s, asked)).tick({ [DOMAIN]: s.app.place });
+    expect(kept).toEqual([[`${REPO}#${update.pull}`, [{ head: HEAD, at: expect.any(Number) }]]]);
+
+    const full = { ...fakeAsked(), add: () => Promise.reject(new Error("disk full")) };
+    const next = scene({}, { behind: 1 });
+    const one = await restart(next, full);
+    await one.tick({ [DOMAIN]: next.app.place });
+    expect([asks(next), next.hub.made, one.notes.join()]).toEqual([
+      ...[0, []],
+      expect.stringContaining("disk full"),
+    ]);
+  });
+
+  test("GitHub says yes and does nothing: asked five times, then it is the owner's", async () => {
+    for (const restarts of [false, true]) {
+      const s = scene({}, { behind: 1 });
+      const asked = fakeAsked();
+      let one = await restart(s, asked);
+      for (let i = 0; i < 12; i += 1) {
+        await one.tick({ [DOMAIN]: s.app.place }, 60 * MINUTE);
+        if (!restarts) continue;
+        const { now } = one.state;
+        one = await restart(s, asked, one);
+        one.state.now = now;
+      }
+      expect(asks(s)).toBe(MOST_REFRESHED);
+      expect(s.app.told.slice(0, 1) as unknown).toEqual(why("behind"));
+    }
+  });
+
+  test("a default branch that never rests makes it the owner's, also across restarts", async () => {
+    for (const restarts of [false, true]) {
+      const s = scene({}, { behind: 1 });
+      const asked = fakeAsked();
+      let one = await restart(s, asked);
+      for (let i = 0; i <= MOST_REFRESHED; i += 1) {
+        const head = String(i).repeat(40);
+        if (i > 0) refreshes(s, head);
+        else if (s.hub.at.pull) s.hub.at.pull = { ...s.hub.at.pull, head };
+        if (restarts) one = await restart(s, asked, one);
+        s.app.list([{ ...update, id: `up${i}`, head }]);
+        await one.tick({ [DOMAIN]: s.app.place });
+      }
+      expect(asks(s)).toBe(MOST_REFRESHED);
+      expect(s.app.told).toEqual([[`up${MOST_REFRESHED}`, { merged: false, why: "behind" }]]);
+    }
+  });
+
+  test("another push to it isn't that", async () => {
     const { app, tick } = scene({ head: REFRESHED });
     await tick();
     expect(app.told as unknown).toEqual(why("head"));
@@ -184,7 +274,7 @@ describe("behind the default branch", () => {
 
 test("the files are read once for the same two commits, however long the checks run", async () => {
   const { its, tick } = scene();
-  its.at.checks = [{ name: "web", state: "runs" }];
+  its.at.checks = [check("web", "runs")];
   for (let i = 0; i < 3; i += 1) await tick(MINUTE);
   expect(its.calls.filter((call) => call === "change")).toHaveLength(3);
   expect(its.calls.filter((call) => call === "file package.json")).toHaveLength(1);

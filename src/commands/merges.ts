@@ -29,16 +29,17 @@ function shownLines(one: Shown, now: number): string[] {
 
 export function mergesLines(config: Config, shown: readonly Shown[], now: number): string[] {
   const entries = Object.entries(config.merges);
+  const updates = updatesLines(config);
   const lines =
     entries.length === 0
       ? [
-          `Wake merges nothing here. ${dim("To let it merge a fix once it is live, one repository at a time:")} ${cyan("wakectl merges allow <owner/name>")}`,
+          `Wake merges ${updates.length > 0 ? "no live fixes" : "nothing"} here. ${dim("To let it merge a fix once it is live, one repository at a time:")} ${cyan("wakectl merges allow <owner/name>")}`,
         ]
       : entries.flatMap(([domain, repos]) => [
           bold(domain),
           ...repos.map((repo) => `  ${mark.ok()} ${repo}`),
         ]);
-  lines.push(...updatesLines(config));
+  lines.push(...updates);
   const last = shown.slice(-SHOWN).reverse();
   if (last.length > 0) lines.push("", bold("Last ones"));
   return [...lines, ...last.flatMap((one) => shownLines(one, now))];
@@ -72,7 +73,7 @@ export async function merges(
   if ((action !== "allow" && action !== "remove") || !repo) throw new Error(USAGE);
   if (!isRepo(repo)) throw new Error(`${repo} isn't owner/name, as on GitHub.`);
   const domain = domainOf(config, o.app);
-  if (o.updates) return mergeUpdates(action, domain, repo, o.check ?? []);
+  if (o.updates) return mergeUpdates(config, action, domain, repo, o.check ?? []);
   if (o.check) throw new Error(`--check is for dependency updates: add --updates.\n${USAGE}`);
   changeConfig((now) => nextMerges(now, action, domain, repo));
   const name = bold(repo.toLowerCase());

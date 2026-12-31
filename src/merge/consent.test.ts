@@ -9,6 +9,7 @@ import { consented, readUpdates, updateChecks } from "../consent";
 import { NOT_MERGED } from "../contract-merge";
 import { statusJson } from "../json";
 import { MADE } from "../test-merge";
+import { named } from "../test-merge-updates";
 import type { Shown } from "./shown";
 
 const colour = process.env.NO_COLOR;
@@ -66,13 +67,13 @@ describe("consent", () => {
 
 describe("consent to dependency updates", () => {
   const allow = (config: Config, repo: string, ...checks: string[]) =>
-    nextUpdates(config, "allow", APP, repo, checks);
+    nextUpdates(config, "allow", APP, repo, named(...checks));
 
   test("is its own: it needs the approval and a check, not incidents", () => {
     expect(defaults().updates).toEqual({});
-    const next = allow(running, "Acme/Gadgets", "web", "web", "types");
-    expect(next.updates).toEqual({ [APP]: { "acme/gadgets": ["web", "types"] } });
-    expect(updateChecks(next, APP, "acme/GADGETS")).toEqual(["web", "types"]);
+    const next = allow(running, "Acme/Gadgets", "web", "types");
+    expect(next.updates).toEqual({ [APP]: { "acme/gadgets": named("web", "types") } });
+    expect(updateChecks(next, APP, "acme/GADGETS")).toEqual(named("web", "types"));
     expect(updateChecks(next, "other.dev", "acme/gadgets")).toBeNull();
     expect([mergesAllowed(next, APP, "acme/gadgets"), next.merges]).toEqual([false, {}]);
     expect(
@@ -86,26 +87,38 @@ describe("consent to dependency updates", () => {
   test("goes one by one, and with the approval", () => {
     const both = allow(allow(running, "acme/widgets", "web"), "acme/gadgets", "ci");
     const one = nextUpdates(both, "remove", APP, "acme/widgets", []);
-    expect(one.updates).toEqual({ [APP]: { "acme/gadgets": ["ci"] } });
+    expect(one.updates).toEqual({ [APP]: { "acme/gadgets": named("ci") } });
     expect(nextUpdates(one, "remove", APP, "acme/gadgets", []).updates).toEqual({});
     const without = { ...both, repos: withoutRepo(both.repos, APP, "acme/widgets") };
     expect(updateChecks(without, APP, "acme/widgets")).toBeNull();
-    expect(consented(without).updates).toEqual({ [APP]: { "acme/gadgets": ["ci"] } });
+    expect(consented(without).updates).toEqual({ [APP]: { "acme/gadgets": named("ci") } });
   });
 
-  test("a line of the file that can't be read allows nothing", () => {
+  test("a line of the file that can't be read allows nothing, and not less than was said", () => {
+    const web = named("web");
+    const [one] = web;
     expect(
       readUpdates({
-        [APP]: { "Acme/Widgets": ["web"], "acme/gadgets": [], "../x": ["web"], "acme/a": [7] },
+        [APP]: {
+          "Acme/Widgets": web,
+          ...{ "acme/gadgets": [], "../x": web, "acme/a": [7], "acme/b": ["web"] },
+          // One of two: with the other left out, less would have to pass.
+          "acme/c": [one, "types"],
+          "acme/d": [one, { name: "types" }],
+          "acme/e": [one, { name: "types", from: { id: "", name: "CI" } }],
+        },
         "other.dev": ["acme/widgets"],
       }),
-    ).toEqual({ [APP]: { "acme/widgets": ["web"] } });
+    ).toEqual({ [APP]: { "acme/widgets": web } });
     expect(readUpdates("yes")).toEqual({});
   });
 
   test("is shown with what has to pass", () => {
     const config = allow(running, "acme/widgets", "web");
-    expect(mergesLines(config, [], 0).join("\n")).toContain("acme/widgets once passed: web");
+    const lines = mergesLines(config, [], 0).join("\n");
+    expect(lines).toContain("acme/widgets once passed: web (CI, GitHub Actions)");
+    // It merges those, so not "nothing".
+    expect(lines).toContain("Wake merges no live fixes here. To let it merge a fix");
     const input = { config, paused: false, state: null };
     expect(statusLines({ ...input, now: 0 }).join("\n")).toContain("Wake merges safe updates in");
     expect(statusJson(input).updates).toEqual({ [APP]: { "acme/widgets": ["web"] } });

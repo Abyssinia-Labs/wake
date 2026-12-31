@@ -1,10 +1,11 @@
 // A listener's Merges on a machine of the test's own, for the merge tests:
 // its clock, its config and what `wakectl merges` would show there.
 import { type Config, defaults } from "./config";
-import { type MergePlace, Merges, type MergesDeps } from "./merge/merges";
+import type { MergePlace } from "./merge/lists";
+import { Merges, type MergesDeps } from "./merge/merges";
 import type { Shown } from "./merge/shown";
 import { fix, MADE } from "./test-merge";
-import { fakeUpdates } from "./test-merge-updates";
+import { fakeAsked, fakeUpdates, published } from "./test-merge-updates";
 
 export const DOMAIN = "acme.dev";
 export const REPO = fix.repo;
@@ -36,6 +37,8 @@ export function machine(
   const merges = new Merges({
     github,
     updates: fakeUpdates().hub,
+    asked: fakeAsked(),
+    registry: published,
     readConfig: async () => state.config,
     isPaused: () => state.paused,
     show: async (one) => void shown.push(one),

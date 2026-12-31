@@ -2,9 +2,11 @@
 // any pull request (github.ts): each check by its name, what the change
 // brings and how far it is behind, and to bring it up to date. With the
 // owner's gh sign-in, from Wake's own process.
-import { lastLine, type Spawned } from "../clean-git";
 import type { LiveFix } from "../contract-merge";
+import { asksFor, type Check, checksAt, repositoryIn } from "./checks";
+import type { Changed } from "./files/judge-files";
 import {
+  askWith,
   commitId,
   type Gh,
   HOST,
@@ -12,134 +14,128 @@ import {
   list,
   NoAnswer,
   orNull,
+  reading,
   record,
   text,
   Unread,
-} from "./github";
-import type { Changed } from "./update-diff";
+} from "./gh";
 
-/** One check of a commit, by the name its pull request shows. */
-export type Check = { name: string; state: "passed" | "failed" | "runs" | "skipped" };
 /** What a pull request's head has that its base hasn't, and how many commits it lacks of it. */
 export type Change = {
   behind: number;
   /** The commit both come from: what the change is measured against. */
   from: string;
+  /** How often the base was merged into it, by whomever. */
+  refreshed: number;
   files: { path: string; status: string }[];
 };
 
 /** Each throws NoAnswer when GitHub didn't say. */
 export type GitHubUpdates = {
   checks(fix: LiveFix): Promise<Check[]>;
-  change(fix: LiveFix): Promise<Change>;
-  /** Both sides of one changed file. */
+  /** Against `base`, the commit the default branch is at. */
+  change(fix: LiveFix, base: string): Promise<Change>;
+  /** Whether there is a file in its newest commit. */
+  has(fix: LiveFix, path: string): Promise<boolean>;
+  /** Both sides of one file. */
   file(fix: LiveFix, from: string, path: string): Promise<Changed>;
-  /** Merges the base into the pull request's branch, as GitHub's own button does. */
+  /** Asks GitHub to merge the base into the pull request's branch, as its own button does. It does so later. */
   refresh(fix: LiveFix): Promise<void>;
+  /** Whether `head` is what GitHub itself made of that: a commit that `base` has, merged into the listed one. */
+  isRefreshed(fix: LiveFix, head: string, base: string): Promise<boolean>;
 };
-
-const CHECKS = `query($owner: String!, $name: String!, $head: GitObjectID!) {
-  repository(owner: $owner, name: $name, followRenames: false) {
-    object(oid: $head) {
-      ... on Commit {
-        statusCheckRollup {
-          contexts(first: 100) {
-            totalCount
-            nodes {
-              __typename
-              ... on CheckRun { name status conclusion }
-              ... on StatusContext { context state }
-            }
-          }
-        }
-      }
-    }
-  }
-}`;
-
-/** Skipped, or stopped for a newer run of the same: it says nothing either way. */
-const NOTHING_SAID = ["SKIPPED", "NEUTRAL", "CANCELLED", "STALE"];
-
-function checkOf(v: unknown): Check {
-  const one = record(v);
-  const kind = text(one.__typename);
-  if (kind === "StatusContext") {
-    const state = text(one.state);
-    const runs = state === "PENDING" || state === "EXPECTED";
-    return {
-      name: text(one.context),
-      state: state === "SUCCESS" ? "passed" : runs ? "runs" : "failed",
-    };
-  }
-  if (kind !== "CheckRun") throw new NoAnswer("GitHub named a kind of check Wake doesn't know");
-  const name = text(one.name);
-  if (text(one.status) !== "COMPLETED") return { name, state: "runs" };
-  const ended = text(one.conclusion);
-  if (ended === "SUCCESS") return { name, state: "passed" };
-  return { name, state: NOTHING_SAID.includes(ended) ? "skipped" : "failed" };
-}
 
 /** The files GitHub names in one comparison, at most: with as many there may be more. */
 const MOST_FILES = 300;
 
+/** A number of commits. */
+function countOf(v: unknown): number {
+  if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 0) {
+    throw new NoAnswer("GitHub didn't say how the two commits differ");
+  }
+  return v;
+}
+
 function changeOf(answer: unknown): Change {
   const compared = record(answer);
-  const { behind_by: behind } = compared;
+  const behind = countOf(compared.behind_by);
+  const total = countOf(compared.total_commits);
   const files = list(compared.files).map((v) => {
     const one = record(v);
     return { path: text(one.filename), status: text(one.status) };
   });
-  if (typeof behind !== "number" || !Number.isSafeInteger(behind) || behind < 0) {
-    throw new NoAnswer("GitHub didn't say how far it is behind");
-  }
-  if (files.length >= MOST_FILES) throw new TooMany();
-  return { behind, from: commitId(record(compared.merge_base_commit).sha), files };
+  const commits = list(compared.commits);
+  // Not all of them in the answer: how often it was brought up to date can't be told.
+  if (files.length >= MOST_FILES || total !== commits.length) throw new TooMany();
+  const refreshed = commits.filter((one) => parentsOf(one).length > 1).length;
+  return { behind, from: commitId(record(compared.merge_base_commit).sha), refreshed, files };
 }
 
-/** More files than GitHub lists: no dependency update, whatever they are. */
+const parentsOf = (commit: unknown): string[] =>
+  list(record(commit).parents).map((one) => commitId(record(one).sha));
+
+/** More files or commits than GitHub lists: no dependency update, whatever they are. */
 export class TooMany extends Error {}
 
 const pathOf = (path: string): string => path.split("/").map(encodeURIComponent).join("/");
 
+/** What a file is at both commits: its contents alone don't say that it is a link, or that it may be run. */
+const KINDS = `query($owner: String!, $name: String!, $from: GitObjectID!, $head: GitObjectID!, $path: String!) {
+  repository(owner: $owner, name: $name, followRenames: false) {
+    from: object(oid: $from) { ... on Commit { file(path: $path) { mode type } } }
+    head: object(oid: $head) { ... on Commit { file(path: $path) { mode type } } }
+  }
+}`;
+const PLAIN = 0o100644;
+const RUNS = 0o100755;
+
+function isPlain(answer: unknown): boolean {
+  const both = record(repositoryIn(answer));
+  const [was, is] = [both.from, both.head].map((commit) => {
+    const { mode, type } = record(record(commit).file);
+    if (typeof mode !== "number") throw new Unread();
+    return text(type) === "blob" ? mode : null;
+  });
+  return (was === PLAIN && is === PLAIN) || (was === RUNS && (is === PLAIN || is === RUNS));
+}
+
+/** By its expression: GitHub answers a `file` that isn't there with an error, and gh takes that for no answer. */
+const IS_THERE = `query($owner: String!, $name: String!, $head: GitObjectID!, $file: String!) {
+  repository(owner: $owner, name: $name, followRenames: false) {
+    head: object(oid: $head) { oid }
+    file: object(expression: $file) { oid }
+  }
+}`;
+
+/** GitHub couldn't look at a signature just then, which says nothing about it. */
+const UNSEEN = ["gpgverify_unavailable", "gpgverify_error"];
+function isSigned(verification: unknown): boolean {
+  const { verified, reason } = record(verification);
+  if (typeof verified !== "boolean" || UNSEEN.includes(text(reason))) {
+    throw new NoAnswer("GitHub didn't say who signed its newest commit");
+  }
+  return verified;
+}
+
 export function githubUpdates(gh: Gh): GitHubUpdates {
-  const ask = async (args: string[]): Promise<Spawned> => {
-    const done = await gh(["api", ...args]);
-    if (!done) throw new NoAnswer("gh isn't installed");
-    if (done.code !== 0) throw new NoAnswer(lastLine(done.stderr));
-    return done;
-  };
-  /** An answer with a part missing is none. */
-  const read = <T>(of: () => T): T => {
-    try {
-      return of();
-    } catch (error) {
-      if (!(error instanceof Unread)) throw error;
-      throw new NoAnswer("GitHub's answer has a part missing that Wake goes by");
-    }
-  };
+  const ask = askWith(gh);
+  const compare = (fix: LiveFix, base: string, head: string) =>
+    ask([...HOST, `repos/${fix.repo}/compare/${commitId(base)}...${commitId(head)}`]);
   return {
-    checks: async (fix) => {
-      const [owner = "", name = ""] = fix.repo.split("/");
-      const asked = ["-f", `owner=${owner}`, "-f", `name=${name}`, "-f", `head=${fix.head}`];
-      const done = await ask(["graphql", ...HOST, "-f", `query=${CHECKS}`, ...asked]);
-      return read(() => {
-        const answer = record(jsonOf(done));
-        if (answer.errors !== undefined)
-          throw new NoAnswer("GitHub couldn't say how its checks stand");
-        const commit = record(record(record(answer.data).repository).object);
-        const contexts = orNull(commit.statusCheckRollup, (one) => record(record(one).contexts));
-        if (!contexts) return [];
-        const checks = list(contexts.nodes).map(checkOf);
-        // One more than fits in the answer could be the one that failed.
-        if (contexts.totalCount !== checks.length)
-          throw new NoAnswer("it has more than 100 checks");
-        return checks;
-      });
+    checks: (fix) => checksAt(gh, fix),
+    change: async (fix, base) => {
+      const done = await compare(fix, base, fix.head);
+      return reading(() => changeOf(jsonOf(done)));
     },
-    change: async (fix) => {
-      const range = `${encodeURIComponent(fix.base)}...${fix.head}`;
-      const done = await ask([...HOST, `repos/${fix.repo}/compare/${range}`]);
-      return read(() => changeOf(jsonOf(done)));
+    has: async (fix, path) => {
+      const its = asksFor(fix.repo, { head: fix.head, file: `${fix.head}:${path}` });
+      const done = await ask(["graphql", ...HOST, "-f", `query=${IS_THERE}`, ...its]);
+      return reading(() => {
+        const { head, file } = record(repositoryIn(jsonOf(done)));
+        // Without the commit, a file that isn't there says nothing.
+        commitId(record(head).oid);
+        return orNull(file, (one) => commitId(record(one).oid)) !== null;
+      });
     },
     file: async (fix, from, path) => {
       const at = async (commit: string): Promise<string> => {
@@ -147,7 +143,10 @@ export function githubUpdates(gh: Gh): GitHubUpdates {
         const where = `repos/${fix.repo}/contents/${pathOf(path)}?ref=${commit}`;
         return (await ask([...HOST, ...raw, where])).stdout.toString("utf8");
       };
-      return { path, before: await at(from), after: await at(fix.head) };
+      const its = asksFor(fix.repo, { from, head: fix.head, path });
+      const kinds = await ask(["graphql", ...HOST, "-f", `query=${KINDS}`, ...its]);
+      const plain = reading(() => isPlain(jsonOf(kinds)));
+      return { path, before: await at(from), after: await at(fix.head), isPlain: plain };
     },
     refresh: async (fix) => {
       await ask([
@@ -155,6 +154,21 @@ export function githubUpdates(gh: Gh): GitHubUpdates {
         // Refused when the branch has moved since: then it isn't the commit Wake judged.
         ...["-f", `expected_head_sha=${fix.head}`],
       ]);
+    },
+    isRefreshed: async (fix, head, base) => {
+      const done = await ask([...HOST, `repos/${fix.repo}/commits/${commitId(head)}`]);
+      const { by, parents } = reading(() => {
+        const made = record(jsonOf(done));
+        // Signed by GitHub, so nobody made it elsewhere and pushed it.
+        const signed = isSigned(record(made.commit).verification);
+        const by = orNull(made.committer, (one) => record(one).login);
+        return { by: signed ? by : null, parents: parentsOf(made) };
+      });
+      const [from, brought] = parents;
+      if (by !== "web-flow" || parents.length !== 2 || from !== fix.head || !brought) return false;
+      const compared = await compare(fix, base, brought);
+      // Nothing in it that the base hasn't.
+      return reading(() => countOf(record(jsonOf(compared)).ahead_by)) === 0;
     },
   };
 }

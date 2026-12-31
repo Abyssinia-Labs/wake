@@ -82,6 +82,27 @@ test("a listener that stops as the last run ends leaves the next one unclaimed",
   expect(sch.isIdle).toBe(true);
 });
 
+test("it is told once a refusal was given, too", async () => {
+  let told = 0;
+  const refused: Outcome[] = [];
+  const sch = scheduler({
+    onIdle: () => {
+      told += 1;
+    },
+    incidents: {
+      is: () => true,
+      slots: () => 0,
+      perAppPerDay: () => 5,
+      refusal: () => "Not here.",
+      refuseAfterMs: 1,
+    },
+  });
+  sch.offer(place({ finish: async (outcome) => void refused.push(outcome) }), [s("a", 1)]);
+  await Bun.sleep(20);
+  expect(refused).toEqual([{ id: "a", outcome: "failed", reason: "Not here." }]);
+  expect(told).toBe(1);
+});
+
 test("it isn't told while another run goes on", async () => {
   const slow = gate<Outcome>();
   let told = 0;

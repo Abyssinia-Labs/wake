@@ -75,6 +75,7 @@ test("status: the listener, each pairing's connection, the runs and the settings
     startedAt: 100,
     version: null,
     next: null,
+    renews: null,
   });
   expect(out.paused).toBe(true);
   expect(out.apps.map((one) => [one.key, one.connection, one.tool])).toEqual([

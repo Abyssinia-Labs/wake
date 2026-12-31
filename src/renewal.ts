@@ -4,8 +4,7 @@
 // systemd service that keeps it running then starts the new one. Whoever put
 // the new one there needn't know what is going on in here, and can't: a
 // claim, a refusal or a merge under way is in no file. (WAK-42)
-import { readFileSync } from "node:fs";
-import { stat } from "node:fs/promises";
+import { readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Exec } from "./exec";
 import type { InstallKind } from "./install-kind";
@@ -16,8 +15,11 @@ import { UNIT } from "./systemd";
 
 /** The copy of Wake on this machine's disk that the listener was started from. */
 export type Program = {
-  /** Another value once it is another copy, cheap enough for every look; null while there is none. */
-  mark: () => Promise<string | null>;
+  /**
+   * Another value once it is another copy; null while there is none. Not
+   * awaited, so the listener can ask it in the very step it ends in.
+   */
+  mark: () => string | null;
   /** What it answers when asked its version; null when it doesn't start. */
   version: () => Promise<string | null>;
 };
@@ -37,9 +39,13 @@ export function programOnDisk(
   const file = kind === "global" && script ? join(dirname(script), "..", "package.json") : execPath;
   const command = programArguments(execPath, script).slice(0, -1);
   return {
-    mark: async () => {
-      const found = await stat(file).catch(() => null);
-      return found ? `${found.ino}:${found.size}:${found.mtimeMs}` : null;
+    mark: () => {
+      try {
+        const found = statSync(file);
+        return `${found.ino}:${found.size}:${found.mtimeMs}`;
+      } catch {
+        return null;
+      }
     },
     version: async () => {
       const said = await run([...command, "--version"], { timeoutMs: ANSWER_MS }).catch(() => null);
@@ -71,11 +77,12 @@ function ownCgroup(): string {
 }
 
 export class Renewal {
-  /** The copy this listener is, as far as its version goes. */
+  /** The copy this listener is, once it was asked its version: it may have been replaced before the first look. */
   private own: string | null = null;
-  /** Another copy, seen on the last look: taken only when the next look finds the same. */
+  /** Another copy, seen on the last look: asked only when the next look finds the same. */
   private seen: string | null = null;
-  private ready: string | null = null;
+  /** The copy that waits to take over, and its version. */
+  private ready: { mark: string; version: string } | null = null;
   private looking = false;
   private refused: string | null = null;
 
@@ -90,7 +97,13 @@ export class Renewal {
 
   /** The version that waits to take over; null while there is none. */
   get next(): string | null {
-    return this.ready;
+    return this.ready?.version ?? null;
+  }
+
+  /** The same, if that very copy is still there: asked before the listener ends for it. */
+  confirm(): string | null {
+    if (this.ready && this.o.program?.mark() !== this.ready.mark) this.ready = null;
+    return this.next;
   }
 
   /** What `wakectl status` and `doctor` read of it (state.ts). */
@@ -98,18 +111,17 @@ export class Renewal {
     return {
       version: this.o.current,
       renews: this.o.renews && this.o.program !== null,
-      ...(this.ready ? { next: this.ready } : {}),
+      ...(this.ready ? { next: this.ready.version } : {}),
     };
   }
 
-  /** At the start, and on each of the listener's ticks. */
+  /** On each of the listener's ticks. */
   async look(): Promise<void> {
     const { program } = this.o;
     if (!program || this.looking) return;
     this.looking = true;
     try {
-      const mark = await program.mark();
-      this.own ??= mark;
+      const mark = program.mark();
       const isSame = mark !== null && mark === this.seen;
       if (!isSame) this.ready = null;
       this.seen = mark === this.own ? null : mark;
@@ -124,9 +136,13 @@ export class Renewal {
   private async meet(program: Program, mark: string): Promise<void> {
     const say = this.o.note ?? note;
     const version = await program.version();
+    // Replaced again while it was asked: the next look begins anew.
+    if (program.mark() !== mark) return;
     if (version === null) {
       if (this.refused !== mark) {
-        say("Another copy of Wake is installed but doesn't start, so this one goes on.");
+        say(
+          "The Wake installed now doesn't answer with its version, so this listener goes on as it is.",
+        );
       }
       this.refused = mark;
       return;
@@ -136,7 +152,7 @@ export class Renewal {
       this.seen = null;
       return;
     }
-    this.ready = version;
+    this.ready = { mark, version };
     say(
       this.o.renews
         ? `Wake ${version} is installed: this listener, ${this.o.current}, starts again as that once no run is going.`

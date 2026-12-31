@@ -190,12 +190,14 @@ export function wakeChecks(config: Config, probe: Probe): Check[] {
           },
     );
   }
+  const version = probe.versions?.version;
+  const listening = `Listening (pid ${probe.listener}${version ? `, Wake ${version}` : ""})`;
   if (probe.appAgent) {
     const detail = `${appRunsIt(probe.appAgent)}; start at login is its setting.`;
     checks.push(
       probe.listener === null
         ? { level: "fail", what: "Run by an app, but not running", detail }
-        : { level: "ok", what: `Listening (pid ${probe.listener})`, detail },
+        : { level: "ok", what: listening, detail },
     );
   } else if (!probe.exists(probe.plist)) {
     checks.push({
@@ -207,7 +209,7 @@ export function wakeChecks(config: Config, probe: Probe): Check[] {
   } else if (probe.listener === null) {
     checks.push({ level: "fail", what: "Installed but not running", fix: "wakectl logs" });
   } else {
-    checks.push({ level: "ok", what: `Listening (pid ${probe.listener})` });
+    checks.push({ level: "ok", what: listening });
   }
   if (probe.versions) checks.push(...versionChecks(probe.versions, probe.appAgent !== null));
   if (probe.paused) {

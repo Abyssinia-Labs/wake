@@ -199,6 +199,7 @@ export class Scheduler {
         );
       } finally {
         this.busy.delete(key);
+        if (this.isIdle) this.o.onIdle?.();
       }
     })();
   }

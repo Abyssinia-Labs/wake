@@ -3,6 +3,7 @@
 // shows them. None of it may fail a run, and the listener doesn't start
 // again as a newer version while any is being written (renewal.ts).
 import { activityIn } from "./activity";
+import { recordAsked } from "./asked";
 import type { Paths } from "./config";
 import { type RunRecord, readHistory, recordRun } from "./history";
 import { messageOf, note } from "./log";
@@ -13,10 +14,16 @@ export type Records = {
   /** The same for a run that ended; an older run's steps go when the history lets it go. */
   end: (run: RunRecord) => void;
   step: (app: string, summons: string, line: string) => void;
+  /** Which repositories an app asks for, so setup offers those first. */
+  asked: (domain: string, repos: string[]) => void;
   readonly isIdle: boolean;
 };
 
-export function listenerRecords(p: Pick<Paths, "history" | "activity">): Records {
+/** `onIdle` is told when the last of them is written. */
+export function listenerRecords(
+  p: Pick<Paths, "history" | "activity" | "asked">,
+  onIdle: () => void,
+): Records {
   const activity = activityIn(p.activity);
   let writing = 0;
   const write = async (work: () => Promise<unknown>, failed: string): Promise<void> => {
@@ -27,6 +34,7 @@ export function listenerRecords(p: Pick<Paths, "history" | "activity">): Records
       note(`${failed}: ${messageOf(e)}`);
     } finally {
       writing -= 1;
+      if (writing === 0) onIdle();
     }
   };
   const keep = (run: RunRecord): Promise<void> =>
@@ -40,6 +48,11 @@ export function listenerRecords(p: Pick<Paths, "history" | "activity">): Records
       }, "Could not prune run steps"),
     step: (app, summons, line) =>
       void write(() => activity.append(app, summons, line), `Could not keep a step of ${summons}`),
+    asked: (domain, repos) =>
+      void write(
+        () => recordAsked(p.asked, domain, repos),
+        "Could not record the repositories asked for",
+      ),
     get isIdle() {
       return writing === 0;
     },

@@ -4,7 +4,6 @@
 // restart.
 import { existsSync } from "node:fs";
 import pkg from "../package.json";
-import { recordAsked } from "./asked";
 import { type Config, keepPrivate, loadConfig, paths } from "./config";
 import { isIncidentKind } from "./contract";
 import { dailyLedger } from "./daily-ledger";
@@ -24,7 +23,7 @@ import { endAll, endLeftovers } from "./run-groups";
 import { type Place, Scheduler } from "./scheduler";
 import { keychain } from "./secrets";
 import { type ListenerState, type RunState, writeState } from "./state";
-import { takeStops } from "./stop";
+import { stopAsked } from "./stop";
 import { programOf, TOOL_NAMES, toolInstalled, toolOf } from "./tools";
 import { waitingTeller, withWaiting } from "./waiting";
 
@@ -42,7 +41,6 @@ export async function listen(): Promise<void> {
     current: pkg.version,
     renews,
   });
-  await renewal.look();
   await keepPrivate(p);
   const left = await endLeftovers(p.groups).catch((e) => {
     note(`Could not end the runs an earlier listener left: ${messageOf(e)}`);
@@ -68,17 +66,8 @@ export async function listen(): Promise<void> {
   let config: Config = await loadConfig();
   let stopping = false;
 
-  const takeStopRequests = async (): Promise<void> => {
-    for (const id of await takeStops(p.stops)) {
-      const stopper = stoppers.get(id);
-      if (!stopper) continue;
-      note(`Stopping ${runs.get(id)?.name ?? id}: its owner asked (wakectl stop).`);
-      stopper.abort();
-    }
-  };
-  const stopRequested = (): void => {
-    takeStopRequests().catch((e) => note(`Could not take stop requests: ${messageOf(e)}`));
-  };
+  const stopRequested = (): void =>
+    void stopAsked(p.stops, stoppers, (id) => runs.get(id)?.name ?? id);
 
   const save = async (): Promise<void> => {
     const apps: ListenerState["apps"] = {};
@@ -101,7 +90,7 @@ export async function listen(): Promise<void> {
     await writeState(p.state, state).catch((e) => note(`Could not write state: ${messageOf(e)}`));
   };
 
-  const records = listenerRecords(p);
+  const records = listenerRecords(p, () => leaveForNew());
 
   const scheduler = new Scheduler({
     // The config is read again every half minute (reconcile).
@@ -197,8 +186,16 @@ export async function listen(): Promise<void> {
     },
   });
 
-  const merges = listenerMerges(p, () => stopping);
-  const tidy = keepTidy(p, () => [...runs.values()].map((run) => run.cwd));
+  const merges = listenerMerges(
+    p,
+    () => stopping,
+    () => leaveForNew(),
+  );
+  const tidy = keepTidy(p, {
+    inUse: () => [...runs.values()].map((run) => run.cwd),
+    isStopping: () => stopping,
+    onIdle: () => leaveForNew(),
+  });
 
   const disconnect = async (domain: string): Promise<void> => {
     scheduler.drop(domain);
@@ -257,9 +254,7 @@ export async function listen(): Promise<void> {
             onList: (place, summonses) => {
               // What the app asks for, so setup offers those repositories first.
               const repos = summonses.flatMap((s) => (s.repo ? [s.repo] : []));
-              void recordAsked(p.asked, app.domain, repos).catch((e) =>
-                note(`Could not record the repositories asked for: ${messageOf(e)}`),
-              );
+              records.asked(app.domain, repos);
               scheduler.offer(place, summonses);
             },
             onUnpaired: (d) => {
@@ -282,20 +277,31 @@ export async function listen(): Promise<void> {
 
   /**
    * Ends this listener when a newer one waits and nothing at all is under
-   * way. It looks and stops in one go, with nothing awaited between, so no
-   * claim can begin after the look (`isPaused` holds from then on). Work
-   * that is already listed stays the app's until the new one claims it.
+   * way: on each tick, and whenever something ends. It looks, asks whether
+   * that copy is still there and stops in one go, with nothing awaited
+   * between, so no claim can begin after the look (`isPaused` holds from
+   * then on). Work that is already listed stays the app's until the new one
+   * claims it.
    */
   const leaveForNew = (): void => {
-    const idle = scheduler.isIdle && merges.isIdle && records.isIdle && tidy.isIdle;
-    if (!renews || renewal.next === null || !idle) return;
-    void stop(`to start again as Wake ${renewal.next}`);
+    if (stopping || !renews || renewal.next === null) return;
+    if (!(scheduler.isIdle && merges.isIdle && records.isIdle && tidy.isIdle)) return;
+    const next = renewal.confirm();
+    if (next !== null) void stop(`to start again as Wake ${next}`);
+  };
+
+  const lookForNew = async (): Promise<void> => {
+    const before = renewal.next;
+    await renewal.look();
+    // Said to `wakectl status` first: the state is all it has to go by.
+    if (renewal.next !== before) await save();
+    leaveForNew();
   };
 
   const tick = (): void => {
     leaveForNew();
     if (stopping) return;
-    renewal.look().catch((e) => note(`Could not look for a newer Wake: ${messageOf(e)}`));
+    lookForNew().catch((e) => note(`Could not look for a newer Wake: ${messageOf(e)}`));
     reconcile().catch((e) => note(`Could not reload: ${messageOf(e)}`));
     // A request made while no signal reached the listener is taken here.
     stopRequested();

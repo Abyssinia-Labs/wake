@@ -60,8 +60,10 @@ export type StatusJson = {
         startedAt: number;
         /** The Wake it runs as; null in the state of an older one. */
         version: string | null;
-        /** Another version that is installed and takes over once no run is going; null for none. */
+        /** Another version that is installed and doesn't run yet; null for none. */
         next: string | null;
+        /** Whether it takes over by itself, once no run is going; null in the state of an older one. */
+        renews: boolean | null;
       }
     | { running: false };
   paused: boolean;
@@ -152,6 +154,7 @@ export function statusJson(input: {
           startedAt: state.startedAt,
           version: state.version ?? null,
           next: state.next ?? null,
+          renews: state.renews ?? null,
         }
       : { running: false },
     paused,

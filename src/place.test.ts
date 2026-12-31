@@ -62,6 +62,7 @@ describe("a Convex app's incidents", () => {
       ) => {
         heard.set(getFunctionName(ref), { value, error });
       },
+      close: async () => {},
     } as unknown as AppClient;
     const lists: Summons[][] = [];
     const notes: string[] = [];
@@ -72,7 +73,7 @@ describe("a Convex app's incidents", () => {
         throw new ConvexError("UNPAIRED");
       },
     } as unknown as Direct;
-    const { place, merges } = connectPlace(
+    const { place, merges, close } = connectPlace(
       app,
       "ak_secret",
       {
@@ -87,7 +88,7 @@ describe("a Convex app's incidents", () => {
         return direct;
       },
     );
-    return { asked, calls, heard, lists, notes, unpaired, place, merges };
+    return { asked, calls, heard, lists, notes, unpaired, place, merges, close };
   }
 
   test("join the rest, the app hears once that this Wake takes them, and each is claimed as what it is", async () => {
@@ -103,6 +104,16 @@ describe("a Convex app's incidents", () => {
       ["wake:claimIncident", { key: "ak_secret", id: "i1" }],
       ["wake:claim", { key: "ak_secret", id: "s1" }],
     ]);
+  });
+
+  test("once its connection is closed, a call fails instead of waiting for good", async () => {
+    const { place, close } = connected(() => new Promise(() => {}));
+    const under = place.finish({ id: "s1", outcome: "done" });
+    await close();
+    await expect(under).rejects.toThrow("closed");
+    await expect(place.finish({ id: "s1", outcome: "done" })).rejects.toThrow("closed");
+    await expect(place.claim("s1")).rejects.toThrow("closed");
+    expect(await place.waiting("s1", true)).toBe(false);
   });
 
   test("an app without them says nothing, and its other work goes on", () => {

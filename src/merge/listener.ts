@@ -11,7 +11,7 @@ import { Merges } from "./merges";
 import { npmRegistry } from "./registry";
 import { mergesFile, show } from "./shown";
 
-export function listenerMerges(p: Paths, stopping: () => boolean): Merges {
+export function listenerMerges(p: Paths, stopping: () => boolean, onIdle: () => void): Merges {
   return new Merges({
     github: github(ghIn(p.home)),
     updates: githubUpdates(ghIn(p.home)),
@@ -21,5 +21,6 @@ export function listenerMerges(p: Paths, stopping: () => boolean): Merges {
     isPaused: () => stopping() || existsSync(p.paused),
     show: (one) => show(mergesFile(p), one),
     note,
+    onIdle,
   });
 }

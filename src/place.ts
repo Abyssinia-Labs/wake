@@ -72,6 +72,15 @@ export function connectPlace(
   const client = clientFor(url);
   let unpaired = false;
 
+  // Convex's client leaves a call unanswered for good once it is closed, and a
+  // run may still want to say how it went when its pairing is replaced.
+  let hangUp: () => void = () => {};
+  const hungUp = new Promise<never>((_, reject) => {
+    hangUp = () => reject(new Error(`This connection to ${app.domain} is closed.`));
+  });
+  hungUp.catch(() => undefined);
+  const send: AppClient["mutation"] = (...call) => Promise.race([hungUp, client.mutation(...call)]);
+
   const refused = (error: unknown): boolean => {
     if (!isUnpairedError(error)) return false;
     if (!unpaired) {
@@ -90,7 +99,7 @@ export function connectPlace(
     claim: async (id) => {
       const ref = incidents.some((one) => one.id === id) ? claimIncidentRef : claimRef;
       try {
-        return asClaim(await client.mutation(ref, { key, id }));
+        return asClaim(await send(ref, { key, id }));
       } catch (error) {
         // A key that stopped working loses every race from here on.
         if (refused(error)) return { claimed: false };
@@ -99,14 +108,14 @@ export function connectPlace(
     },
     finish: async (outcome: Outcome) => {
       try {
-        await client.mutation(finishRef, { ...outcome, key });
+        await send(finishRef, { ...outcome, key });
       } catch (error) {
         if (!refused(error)) throw error;
       }
     },
     started: async (id: string, run: RunReport) => {
       try {
-        await client.mutation(startedRef, { key, id, run });
+        await send(startedRef, { key, id, run });
         return true;
       } catch (error) {
         // `wake:started` is optional, and a production deployment says only
@@ -119,7 +128,7 @@ export function connectPlace(
     // Optional as `wake:started` is, and failing the same way where it is missing.
     waiting: async (id: string, waiting: boolean) => {
       try {
-        await client.mutation(waitingRef, { key, id, waiting });
+        await send(waitingRef, { key, id, waiting });
         return true;
       } catch (error) {
         refused(error);
@@ -130,7 +139,7 @@ export function connectPlace(
     prove: async (id, proof, signal) => {
       try {
         // Convex's client has no way to take a call back: it is only not waited for.
-        const sent = client.mutation(proveRef, { key, id, proof }).then(asTaken);
+        const sent = send(proveRef, { key, id, proof }).then(asTaken);
         return await soon(sent, PROVE_MS, null, signal);
       } catch (error) {
         refused(error);
@@ -178,7 +187,7 @@ export function connectPlace(
     (value) => {
       if (!told) {
         told = true;
-        client.mutation(takesIncidentsRef, { key }).catch((error) => {
+        send(takesIncidentsRef, { key }).catch((error) => {
           told = false;
           refused(error);
         });
@@ -195,6 +204,9 @@ export function connectPlace(
     place,
     merges: convexMerges(client, () => directTo(url), key, refused),
     connected: () => client.connectionState().isWebSocketConnected && !unpaired,
-    close: () => client.close(),
+    close: () => {
+      hangUp();
+      return client.close();
+    },
   };
 }

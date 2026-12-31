@@ -65,9 +65,10 @@ under way: no run, no merge, no answer still to give to an app. It cuts
 nothing off, so a run that waits for you holds it back until you answer, and
 until then it goes on claiming work as the version it is. `wakectl status`
 and `wakectl doctor` say which version listens and which one waits. A copy
-that doesn't start is never taken up. A `wakectl listen` you started in a
-terminal, and one from a checkout, stay as they are until you start them
-again. Every release's notes are in [CHANGELOG.md](CHANGELOG.md).
+that doesn't answer when asked its version is never taken up. A `wakectl
+listen` you started in a terminal, and one from a checkout, stay as they are
+until you start them again. Every release's notes are in
+[CHANGELOG.md](CHANGELOG.md).
 
 Or from source: clone this repository, then `bun install` and `bun link`,
 which puts `wakectl` on your PATH.
@@ -527,8 +528,8 @@ sent anywhere, and a run's file goes when Wake forgets the run, after its
 last 200.
 
 **For a program.** `wakectl status --json` prints what `status` shows as
-JSON: the listener with its `version` (and `next`, one that waits to take
-over), each pairing's connection, the runs with their resume commands and any
+JSON: the listener with its `version` (and the `next` one, if another is
+installed, and whether it `renews` onto that by itself), each pairing's connection, the runs with their resume commands and any
 question they wait on, the approved repositories, those
 where incidents may start runs (`incidents`), Wake runs tests itself
 (`proofs`), looks at staging (`staging`) and merges a live fix (`merges`), and

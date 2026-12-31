@@ -9,7 +9,7 @@ import { type Program, programOnDisk, Renewal, startsAgain } from "./renewal";
 function disk(mark: string | null, version: string | null = "0.9.0") {
   const now = { mark, version, asked: 0 };
   const program: Program = {
-    mark: async () => now.mark,
+    mark: () => now.mark,
     version: async () => {
       now.asked += 1;
       return now.version;
@@ -34,8 +34,10 @@ describe("Renewal", () => {
     const { now, program } = disk("a");
     const { renewal, notes } = renewalOf(program);
     await renewal.look();
-    await renewal.look();
     expect(now.asked).toBe(0);
+    // Its own copy is asked once, too: it can have been replaced before the first look.
+    for (let i = 0; i < 3; i += 1) await renewal.look();
+    expect(now.asked).toBe(1);
     Object.assign(now, { mark: "b", version: "0.9.1" });
     await renewal.look();
     expect(renewal.next).toBeNull();
@@ -47,8 +49,47 @@ describe("Renewal", () => {
     expect(renewal.next).toBe("0.9.1");
     expect(renewal.state).toEqual({ version: "0.9.0", next: "0.9.1", renews: true });
     await renewal.look();
-    expect(now.asked).toBe(1);
+    expect(now.asked).toBe(2);
     expect(notes).toHaveLength(1);
+  });
+
+  test("one that was replaced before the first look is found, also when nothing was there", async () => {
+    for (const first of ["b", null]) {
+      const { now, program } = disk(first, "0.9.1");
+      const { renewal } = renewalOf(program);
+      await renewal.look();
+      now.mark = "b";
+      await renewal.look();
+      await renewal.look();
+      expect(renewal.next).toBe("0.9.1");
+    }
+  });
+
+  test("the listener ends only for the very copy that answered", async () => {
+    for (const after of ["c", null]) {
+      const { now, program } = disk("b", "0.9.1");
+      const { renewal } = renewalOf(program);
+      await renewal.look();
+      await renewal.look();
+      expect(renewal.confirm()).toBe("0.9.1");
+      now.mark = after;
+      expect(renewal.confirm()).toBeNull();
+      expect(renewal.next).toBeNull();
+    }
+  });
+
+  test("one replaced while it was asked is no answer", async () => {
+    const { now, program } = disk("b", "0.9.1");
+    const { renewal } = renewalOf({
+      ...program,
+      version: async () => {
+        now.mark = "c";
+        return "0.9.1";
+      },
+    });
+    await renewal.look();
+    await renewal.look();
+    expect(renewal.next).toBeNull();
   });
 
   test("one that is taken away or replaced again no longer waits", async () => {
@@ -146,13 +187,13 @@ describe("programOnDisk", () => {
     const file = join(await folder(), "wakectl");
     const { run, asked } = answers("0.9.1\n");
     const program = programOnDisk(run, "binary", file, "/$bunfs/root/wakectl");
-    expect(await program?.mark()).toBeNull();
+    expect(program?.mark()).toBeNull();
     await writeFile(file, "one");
-    const before = await program?.mark();
-    expect(await program?.mark()).toBe(before ?? "");
+    const before = program?.mark();
+    expect(program?.mark()).toBe(before ?? "");
     await writeFile(`${file}.new`, "two");
     await rename(`${file}.new`, file);
-    expect(await program?.mark()).not.toBe(before);
+    expect(program?.mark()).not.toBe(before);
     expect(await program?.version()).toBe("0.9.1");
     expect(asked).toEqual([[file, "--version"]]);
   });
@@ -163,9 +204,9 @@ describe("programOnDisk", () => {
     const script = join(dir, "src", "cli.ts");
     const { run, asked } = answers("0.9.1");
     const program = programOnDisk(run, "global", "/opt/bun", script);
-    expect(await program?.mark()).toBeNull();
+    expect(program?.mark()).toBeNull();
     await writeFile(join(dir, "package.json"), "{}");
-    expect(await program?.mark()).not.toBeNull();
+    expect(program?.mark()).not.toBeNull();
     await program?.version();
     expect(asked).toEqual([["/opt/bun", script, "--version"]]);
   });

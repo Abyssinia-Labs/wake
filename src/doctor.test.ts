@@ -116,6 +116,9 @@ test("the listener's version: an older Wake's, one that waits to take over, or n
     wakeChecks(defaults(), probe(over)).filter((check) => check.what.startsWith("The listener"));
   expect(about({})).toEqual([]);
   expect(about({ versions: { version: "0.9.1", renews: true } })).toEqual([]);
+  expect(
+    wakeChecks(defaults(), probe({ versions: { version: "0.9.1" } })).map((check) => check.what),
+  ).toContain("Listening (pid 42, Wake 0.9.1)");
   expect(about({ versions: {} })[0]).toMatchObject({ level: "warn", fix: "wakectl install" });
   expect(about({ versions: {}, appAgent: {} })[0]?.fix).toContain("launchctl kickstart");
   const waits = { version: "0.9.1", next: "0.9.2" };

@@ -37,6 +37,15 @@ export const INCIDENT_UNTAKEN =
   "No machine that takes incidents claimed it in an hour. Is Wake running and up to date?";
 export const PLACE_FORGOTTEN = "The machine was forgotten.";
 
+/** The `reason` of a summons that ended because a wait ran out, for a host that tells people. */
+export const LAPSED = {
+  unanswered: UNANSWERED,
+  untaken: UNTAKEN,
+  incidentUntaken: INCIDENT_UNTAKEN,
+  quiet: QUIET,
+  quietWaiting: QUIET_WAITING,
+} as const;
+
 /**
  * When a live summons's wait ends: `updatedAt` is its clock, moved by the
  * ask, the yes, the claim and each word from its run. Null for an ended one.

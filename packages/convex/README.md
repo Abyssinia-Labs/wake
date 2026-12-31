@@ -429,6 +429,10 @@ and deleted once claimed or ended.
    devices forgotten over 30 days ago, and expired codes. It runs once:
    a call while it runs or after it is done answers false and does
    nothing, and a call after a step failed resumes it there.
+   `wake.migrated(ctx)` says whether it is done. Old summonses that still
+   wait or run get your `onEnded`; those already past their deadline end now,
+   all at once, so pass another mutation as `migrate`'s second argument if
+   yours sends notifications.
 3. Call `wake.revokeAgent` again for every agent you revoked under 0.4:
    0.4 kept no revoked row, so a new code for one would still pair.
 

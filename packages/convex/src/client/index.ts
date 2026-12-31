@@ -22,6 +22,7 @@ import { CODE_TTL_MS, hashSecret, newPairCode, normalizeCode } from "../componen
 import { type ALERT_KINDS, APP } from "../component/shape.js";
 import type { EndedSummons } from "../component/views.js";
 
+export { LAPSED } from "../component/deadlines.js";
 export { DEFAULT_LIMITS, type Limit, type LimitRoute } from "../component/guards.js";
 export {
   type AnyProof,
@@ -42,6 +43,7 @@ export {
   proofFields,
   requestProofFields,
 } from "../component/views.js";
+export { discovery, pairCommand, watchLink } from "./links.js";
 export * from "./merges.js";
 export type { KeepPicture, PictureHooks } from "./pictures.js";
 export {
@@ -87,25 +89,6 @@ export type WakeOptions = {
 function checkApp(app: string): string {
   if (!APP.test(app)) throw new Error(`wake/v1 app names are ${APP}; "${app}" is not one.`);
   return app;
-}
-
-/** The discovery document, for `GET https://<domain>/.well-known/wake`. */
-export function discovery(o: { convexUrl: string; httpBase: string }): {
-  version: "wake/v1";
-  convexUrl: string;
-  httpBase: string;
-} {
-  return { version: "wake/v1", convexUrl: o.convexUrl, httpBase: o.httpBase };
-}
-
-/** What the agent tells its person to run. */
-export function pairCommand(domain: string, code: string): string {
-  return `wakectl pair ${domain} ${code}`;
-}
-
-/** What the host shows beside a watch code, as text and as a QR code, so a device takes it untyped. */
-export function watchLink(domain: string, code: string): string {
-  return `wake://watch?domain=${encodeURIComponent(domain)}&code=${encodeURIComponent(code)}`;
 }
 
 export class Wake {
@@ -271,10 +254,17 @@ export class Wake {
    * deletes at once what is past keeping (summonses ended over 90 days
    * ago, places and devices forgotten over 30). It runs once: true when it
    * started, or resumed one whose step died; false while it runs and once
-   * it is done.
+   * it is done (`migrated` says which). Old summonses that still wait or run
+   * end on their own from then on: `onEnded` is told, or your `Wake`'s own.
    */
-  async migrate(ctx: RunMutation): Promise<boolean> {
-    return await ctx.runMutation(this.component.migrate.run, {});
+  async migrate(ctx: RunMutation, onEnded = this.onEnded): Promise<boolean> {
+    const told = onEnded ? { onEnded: await createFunctionHandle(onEnded) } : {};
+    return await ctx.runMutation(this.component.migrate.run, told);
+  }
+
+  /** Whether `migrate` went through every old row. */
+  async migrated(ctx: RunQuery): Promise<boolean> {
+    return await ctx.runQuery(this.component.migrate.isDone, {});
   }
 }
 

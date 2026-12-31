@@ -119,7 +119,14 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
       >;
     };
     migrate: {
-      run: FunctionReference<"mutation", "internal", {}, boolean, Name>;
+      isDone: FunctionReference<"query", "internal", {}, boolean, Name>;
+      run: FunctionReference<
+        "mutation",
+        "internal",
+        { onEnded?: string },
+        boolean,
+        Name
+      >;
     };
     pictures: {
       uploadable: FunctionReference<

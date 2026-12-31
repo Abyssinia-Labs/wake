@@ -3,9 +3,11 @@
 // went quiet fails, an ask nobody answers and an open summons nobody takes
 // are dropped, each with a reason people read. The same numbers as
 // `@abyssinia-labs/wake-server`'s.
+import type { Infer } from "convex/values";
 import type { Doc } from "./_generated/dataModel.js";
 import type { Ended } from "./ends.js";
 import { isIncident } from "./incidents.js";
+import type { lapsed } from "./schema.js";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -37,15 +39,6 @@ export const INCIDENT_UNTAKEN =
   "No machine that takes incidents claimed it in an hour. Is Wake running and up to date?";
 export const PLACE_FORGOTTEN = "The machine was forgotten.";
 
-/** The `reason` of a summons that ended because a wait ran out, for a host that tells people. */
-export const LAPSED = {
-  unanswered: UNANSWERED,
-  untaken: UNTAKEN,
-  incidentUntaken: INCIDENT_UNTAKEN,
-  quiet: QUIET,
-  quietWaiting: QUIET_WAITING,
-} as const;
-
 /**
  * When a live summons's wait ends: `updatedAt` is its clock, moved by the
  * ask, the yes, the claim and each word from its run. Null for an ended one.
@@ -60,11 +53,21 @@ export function deadlineOf(row: Doc<"summonses">): number | null {
   return null;
 }
 
-/** How a live summons past its deadline ends. */
-export function endingOf(row: Doc<"summonses">): { state: Ended; reason: string } {
+/** How a live summons past its deadline ends, and which wait it was. */
+export function endingOf(row: Doc<"summonses">): {
+  state: Ended;
+  reason: string;
+  lapsed: Infer<typeof lapsed>;
+} {
   if (row.state === "claimed") {
-    return { state: "failed", reason: row.waiting ? QUIET_WAITING : QUIET };
+    return row.waiting
+      ? { state: "failed", reason: QUIET_WAITING, lapsed: "quietWaiting" }
+      : { state: "failed", reason: QUIET, lapsed: "quiet" };
   }
-  if (isIncident(row.kind)) return { state: "failed", reason: INCIDENT_UNTAKEN };
-  return { state: "dropped", reason: row.state === "asking" ? UNANSWERED : UNTAKEN };
+  if (isIncident(row.kind)) {
+    return { state: "failed", reason: INCIDENT_UNTAKEN, lapsed: "incidentUntaken" };
+  }
+  return row.state === "asking"
+    ? { state: "dropped", reason: UNANSWERED, lapsed: "unanswered" }
+    : { state: "dropped", reason: UNTAKEN, lapsed: "untaken" };
 }

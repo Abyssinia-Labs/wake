@@ -248,6 +248,12 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           at: number;
           id: string;
           kind: string;
+          lapsed?:
+            | "unanswered"
+            | "untaken"
+            | "incidentUntaken"
+            | "quiet"
+            | "quietWaiting";
           owner: string;
           reason?: string;
           run?: {
@@ -295,6 +301,12 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           at: number;
           id: string;
           kind: string;
+          lapsed?:
+            | "unanswered"
+            | "untaken"
+            | "incidentUntaken"
+            | "quiet"
+            | "quietWaiting";
           owner: string;
           reason?: string;
           run?: {

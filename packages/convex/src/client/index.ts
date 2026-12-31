@@ -22,7 +22,6 @@ import { CODE_TTL_MS, hashSecret, newPairCode, normalizeCode } from "../componen
 import { type ALERT_KINDS, APP } from "../component/shape.js";
 import type { EndedSummons } from "../component/views.js";
 
-export { LAPSED } from "../component/deadlines.js";
 export { DEFAULT_LIMITS, type Limit, type LimitRoute } from "../component/guards.js";
 export {
   type AnyProof,
@@ -254,8 +253,10 @@ export class Wake {
    * deletes at once what is past keeping (summonses ended over 90 days
    * ago, places and devices forgotten over 30). It runs once: true when it
    * started, or resumed one whose step died; false while it runs and once
-   * it is done (`migrated` says which). Old summonses that still wait or run
-   * end on their own from then on: `onEnded` is told, or your `Wake`'s own.
+   * it is done (`migrated` says which). Summonses made before it end on their
+   * own from then on, and `onEnded`, or your `Wake`'s own, is told of each end
+   * from this call on unless the summons has a mutation of its own. Call it
+   * again at any time to give another one: the last one given counts.
    */
   async migrate(ctx: RunMutation, onEnded = this.onEnded): Promise<boolean> {
     const told = onEnded ? { onEnded: await createFunctionHandle(onEnded) } : {};

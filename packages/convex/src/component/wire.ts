@@ -6,8 +6,8 @@
 import { ConvexError, type Infer, v } from "convex/values";
 import type { Doc } from "./_generated/dataModel.js";
 import { type MutationCtx, mutation, type QueryCtx, query } from "./_generated/server.js";
-import { deadlineOf, endingOf, LEASE_MS } from "./deadlines.js";
-import { endSummons, takePrompt } from "./ends.js";
+import { deadlineOf, LEASE_MS } from "./deadlines.js";
+import { endSummons, lapse, takePrompt } from "./ends.js";
 import { INCIDENT_KINDS, isIncident, outcomeOf } from "./incidents.js";
 import { hashSecret, KEY_SHAPE } from "./keys.js";
 import { proofFor } from "./proof.js";
@@ -169,8 +169,7 @@ async function take(
   const now = Date.now();
   // Past its time, though the job that ends it is late: it ends here, and nobody runs it.
   if ((deadlineOf(row) ?? now) < now) {
-    const { state, reason } = endingOf(row);
-    await endSummons(ctx, row, state, reason, now);
+    await lapse(ctx, row, now);
     return { claimed: false };
   }
   const prompt = await takePrompt(ctx, row);

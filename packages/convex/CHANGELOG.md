@@ -28,12 +28,16 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
   or `finish` goes by the machine that called: its id, name, tool and agent. A key that opens
   nothing throws `UNPAIRED`. If you told it from which `lastSeenAt` had changed, use this instead:
   since 0.5.0 that moves at most every five minutes.
-- **`migrate` gives old summonses your `onEnded`.** Those from before 0.5.0 now end on their own too,
-  and until now nobody was told. Pass another mutation as its second argument if yours sends
-  notifications: what is long past its deadline ends all at once. `wake.migrated(ctx)` says whether
-  the migration is done.
-- **`LAPSED` has the `reason` of each end that is a wait running out**, so that `onEnded` can tell it
-  from the owner's no or your own `settle`.
+- **`migrate` tells your `onEnded` of old summonses too.** Those from before 0.5.0 end on their own
+  since then, and nobody was told. Now every summons made before `migrate` that has no mutation of
+  its own is told to your `onEnded` when it ends. Pass another mutation as its second argument if
+  yours sends notifications: what is long past its deadline ends all at once. Ran `migrate` already?
+  Call it again, and the mutation is taken without a second migration. Keep that mutation deployed
+  until those summonses have ended. `wake.migrated(ctx)` says whether the migration is done.
+- **`lapsed` says that a wait ran out, and which:** `unanswered`, `untaken`, `incidentUntaken`,
+  `quiet` or `quietWaiting`, in what `onEnded` gets and in `forSubject` and `forOwner`. Only Wake's
+  own clock sets it, so it tells such an end from the owner's no, your `settle` or a run's finish,
+  whatever their `reason` says. If your `onEnded` lists its args by hand, use `endedArgs` or add it.
 - **An entry of `exposeMerges` can be a dependency update.** With `rule: "update"` Wake reads the
   change itself and merges it only when it is versions alone within their major and the checks that
   the machine's owner named passed. `why` can then also be `diff`, `major` or `behind`, so

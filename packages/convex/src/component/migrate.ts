@@ -7,31 +7,27 @@
 // Cost-safe to call again: `run` starts it only once (the `migrations`
 // row), it stops at rows made after it started (`cutoff`), which have
 // their own jobs, and a summons with a job (`dueAt`) is left alone. In
-// pages of 100 through the scheduler, table by table.
+// pages through the scheduler, table by table. The host's mutation for the
+// ends of old summonses stays on that row: migrated.ts says why.
 import { v } from "convex/values";
 import { internal } from "./_generated/api.js";
 import type { Doc } from "./_generated/dataModel.js";
-import {
-  internalMutation,
-  type MutationCtx,
-  mutation,
-  type QueryCtx,
-  query,
-} from "./_generated/server.js";
+import { internalMutation, type MutationCtx, mutation, query } from "./_generated/server.js";
 import { CODE_KEEP_MS, deadlineOf, ENDED_KEEP_MS, FORGOTTEN_KEEP_MS } from "./deadlines.js";
+import { migrationOf, NAME } from "./migrated.js";
 import { dropAt, scheduleDue } from "./upkeep.js";
 
-const NAME = "0.5.0";
-const PAGE = 100;
+/**
+ * One page: at most this many rows, and none after this many bytes. Both, as
+ * an old summons carries its prompt, up to 196 KB of it: a page of rows alone
+ * can pass what Convex reads and writes in one transaction (16 MiB each), and
+ * would fail the same way each time it is resumed.
+ */
+const PAGE = { numItems: 100, maximumBytesRead: 4 * 1024 * 1024 };
 const TABLES = ["summonses", "codes", "watchCodes", "places", "devices"] as const;
 type Page = { isDone: boolean; continueCursor: string };
 
-async function summons(
-  ctx: MutationCtx,
-  row: Doc<"summonses">,
-  now: number,
-  onEnded: string | undefined,
-): Promise<void> {
+async function summons(ctx: MutationCtx, row: Doc<"summonses">, now: number): Promise<void> {
   if (row.prompt !== undefined) {
     // A claimed or ended one needs its prompt no more; a waiting one keeps it, off the row.
     if (row.state === "asking" || row.state === "open") {
@@ -46,9 +42,7 @@ async function summons(
   if (row.dueAt !== undefined) return;
   const deadline = deadlineOf(row);
   if (deadline !== null) {
-    // From here it ends on its own, so the host hears of it as of a new one.
-    const told = onEnded === undefined || row.onEnded !== undefined ? {} : { onEnded };
-    await scheduleDue(ctx, row._id, Math.max(deadline, now), told);
+    await scheduleDue(ctx, row._id, Math.max(deadline, now));
     return;
   }
   const at = Math.max(row.updatedAt + ENDED_KEEP_MS, now);
@@ -61,17 +55,17 @@ async function page(
   ctx: MutationCtx,
   table: (typeof TABLES)[number],
   cursor: string | null,
-  { cutoff, onEnded }: Pick<Doc<"migrations">, "cutoff" | "onEnded">,
+  cutoff: number,
   now: number,
 ): Promise<Page> {
-  const opts = { numItems: PAGE, cursor };
+  const opts = { ...PAGE, cursor };
   const before = <R extends { _creationTime: number }>(rows: R[]) =>
     rows.filter((row) => row._creationTime < cutoff);
   const past = (rows: { _creationTime: number }[]) =>
     rows.some((row) => row._creationTime >= cutoff);
   if (table === "summonses") {
     const found = await ctx.db.query(table).paginate(opts);
-    for (const row of before(found.page)) await summons(ctx, row, now, onEnded);
+    for (const row of before(found.page)) await summons(ctx, row, now);
     return { ...found, isDone: found.isDone || past(found.page) };
   }
   if (table === "codes" || table === "watchCodes") {
@@ -98,13 +92,6 @@ async function next(ctx: MutationCtx, run: Doc<"migrations">, at: Progress): Pro
   await ctx.db.patch(run._id, { table: at.table, cursor: at.cursor, job });
 }
 
-async function runOf(ctx: QueryCtx): Promise<Doc<"migrations"> | null> {
-  return await ctx.db
-    .query("migrations")
-    .withIndex("by_name", (q) => q.eq("name", NAME))
-    .unique();
-}
-
 /**
  * One page of one table; schedules the next page, or the next table, or
  * marks it done. A step that throws changes nothing, its page included,
@@ -114,14 +101,14 @@ export const step = internalMutation({
   args: { table: v.number(), cursor: v.union(v.string(), v.null()), cutoff: v.number() },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const run = await runOf(ctx);
+    const run = await migrationOf(ctx);
     if (!run || run.doneAt !== undefined) return null;
     const table = TABLES[args.table];
     if (!table) {
       await ctx.db.patch(run._id, { doneAt: Date.now() });
       return null;
     }
-    const done = await page(ctx, table, args.cursor, run, Date.now());
+    const done = await page(ctx, table, args.cursor, args.cutoff, Date.now());
     await next(
       ctx,
       run,
@@ -137,13 +124,14 @@ export const step = internalMutation({
  * Starts bringing the rows of a release before 0.5.0 under upkeep; it
  * finishes on its own through the scheduler. True when it started, or
  * resumed one whose step died (where it was, with the same cutoff); false
- * while one runs and once it is done.
+ * while one runs and once it is done. `onEnded`, a function handle, is
+ * kept on every call, also then: the last one given is told of the ends.
  */
 export const run = mutation({
   args: { onEnded: v.optional(v.string()) },
   returns: v.boolean(),
   handler: async (ctx, { onEnded }) => {
-    const ran = await runOf(ctx);
+    const ran = await migrationOf(ctx);
     if (!ran) {
       // Through this millisecond: `_creationTime` has fractions of one.
       const cutoff = Date.now() + 1;
@@ -156,6 +144,7 @@ export const run = mutation({
       if (run) await next(ctx, run, { table: 0, cursor: null, cutoff });
       return true;
     }
+    if (onEnded !== undefined) await ctx.db.patch(ran._id, { onEnded });
     if (ran.doneAt !== undefined) return false;
     const job = ran.job ? await ctx.db.system.get(ran.job) : null;
     const kind = job?.state.kind;
@@ -169,5 +158,5 @@ export const run = mutation({
 export const isDone = query({
   args: {},
   returns: v.boolean(),
-  handler: async (ctx) => (await runOf(ctx))?.doneAt !== undefined,
+  handler: async (ctx) => (await migrationOf(ctx))?.doneAt !== undefined,
 });

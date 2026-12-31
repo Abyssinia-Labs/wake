@@ -6,6 +6,7 @@ import { convexTest } from "convex-test";
 import { afterEach, expect, test, vi } from "vitest";
 import { api } from "./_generated/api.js";
 import schema from "./schema.js";
+import { MAX_PROMPT } from "./shape.js";
 
 const modules = import.meta.glob(["./**/*.ts", "!./**/*.test.ts"]);
 const DAY = 24 * 3_600_000;
@@ -88,4 +89,44 @@ test("0.4's rows take the new upkeep after one migrate", async () => {
   expect(after.prompts).toEqual([expect.objectContaining({ summons: ids.open, text: "Read it." })]);
   expect(after.codes).toEqual([]);
   expect(after.places).toEqual([]);
+});
+
+test("a hundred of the largest prompts go through, a page of so many bytes at a time", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(1_800_000_000_000);
+  // As a deployment has them: 16 MiB read and 16 MiB written in one transaction.
+  const t = convexTest({ schema, modules, transactionLimits: true });
+  const now = Date.now();
+  const prompt = "\u6f22".repeat(MAX_PROMPT); // three bytes each
+  for (let from = 0; from < 100; from += 25) {
+    await t.run(async (ctx) => {
+      for (let i = from; i < from + 25; i++) {
+        await ctx.db.insert("summonses", {
+          agent: "agent-1",
+          owner: "ada",
+          askedBy: "ada",
+          subject: `t-${i}`,
+          kind: "assigned",
+          target: { kind: "ticket", ref: "ACME-1", url: "https://app.example.com/t/1" },
+          prompt,
+          state: "open",
+          at: now,
+          updatedAt: now,
+        });
+      }
+    });
+  }
+  await t.mutation(api.migrate.run, {});
+  for (let i = 0; i < 20; i++) {
+    vi.advanceTimersByTime(1);
+    await t.finishInProgressScheduledFunctions();
+  }
+  expect(await t.query(api.migrate.isDone, {})).toBe(true);
+  const left = await t.run(async (ctx) => {
+    const rows = await ctx.db.query("summonses").collect();
+    return rows.filter((row) => row.prompt !== undefined || row.dueAt === undefined).length;
+  });
+  expect(left).toBe(0);
+  const kept = await t.run(async (ctx) => (await ctx.db.query("prompts").take(5)).length);
+  expect(kept).toBe(5);
 });

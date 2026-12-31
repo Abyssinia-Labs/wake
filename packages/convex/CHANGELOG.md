@@ -24,6 +24,10 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
   of each (`mergeOutcome`, `takes`, `settles`). Wake merges at exactly the commit you name, on
   a machine whose owner allowed it. Leave them out and nothing changes. That needs the Wake release
   after 0.8.0.
+- **`components.wake.places.ofKey` says which machine a place key is.** For a host whose own `claim`
+  or `finish` goes by the machine that called: its id, name, tool and agent. A key that opens
+  nothing throws `UNPAIRED`. If you told it from which `lastSeenAt` had changed, use this instead:
+  since 0.5.0 that moves at most every five minutes.
 - **An entry of `exposeMerges` can be a dependency update.** With `rule: "update"` Wake reads the
   change itself and merges it only when it is versions alone within their major and the checks that
   the machine's owner named passed. `why` can then also be `diff`, `major` or `behind`, so

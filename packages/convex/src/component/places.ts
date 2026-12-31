@@ -2,12 +2,14 @@
 // hashed by the caller, in an action or HTTP action (keys.ts says why);
 // these store and compare hashes only.
 import { v } from "convex/values";
+import type { Doc } from "./_generated/dataModel.js";
 import { mutation, query } from "./_generated/server.js";
 import { answerOf, codeArgs, redeemed, spend, storeCodeIn } from "./codes.js";
 import { admit, limitArgs, rateLimited, wrongTry } from "./limits.js";
 import { isRevoked, revoke } from "./revoke.js";
 import { tool } from "./schema.js";
 import { forgetRow } from "./upkeep.js";
+import { placeOf } from "./wire.js";
 
 /** A host's pair code for its agent: the hash, kept ten minutes, one use. */
 export const storeCode = mutation({
@@ -100,14 +102,15 @@ export const forget = mutation({
   },
 });
 
-const placeView = v.object({
+const placeFields = {
   id: v.string(),
   machine: v.string(),
   platform: v.string(),
   tool: v.optional(tool),
   pairedAt: v.number(),
   lastSeenAt: v.optional(v.number()),
-});
+};
+const placeView = v.object(placeFields);
 
 /** The machines an agent can be started on, newest paired first, for the host's screens. */
 export const list = query({
@@ -121,14 +124,31 @@ export const list = query({
       )
       .order("desc")
       .take(100);
-    return places.map((place) => ({
-      id: place._id,
-      machine: place.machine,
-      platform: place.platform,
-      ...(place.tool === undefined ? {} : { tool: place.tool }),
-      pairedAt: place.pairedAt,
-      ...(place.lastSeenAt === undefined ? {} : { lastSeenAt: place.lastSeenAt }),
-    }));
+    return places.map(viewOf);
+  },
+});
+
+function viewOf(place: Doc<"places">) {
+  return {
+    id: place._id as string,
+    machine: place.machine,
+    platform: place.platform,
+    ...(place.tool === undefined ? {} : { tool: place.tool }),
+    pairedAt: place.pairedAt,
+    ...(place.lastSeenAt === undefined ? {} : { lastSeenAt: place.lastSeenAt }),
+  };
+}
+
+/**
+ * The one machine a place key is, and whose agent it runs, for a host that
+ * goes by which machine called. A key that opens nothing throws UNPAIRED.
+ */
+export const ofKey = query({
+  args: { key: v.string() },
+  returns: v.object({ ...placeFields, agent: v.string() }),
+  handler: async (ctx, args) => {
+    const place = await placeOf(ctx, args.key);
+    return { ...viewOf(place), agent: place.agent };
   },
 });
 

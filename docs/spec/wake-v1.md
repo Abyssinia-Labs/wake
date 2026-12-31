@@ -1261,9 +1261,11 @@ and by nothing that the app or the agent says of it:
   merge the default branch into the pull request's branch, and says nothing:
   the head is another one then, so the app SHOULD list that one, under a new
   `id`, when it hears of it. As long as the app lists the old one, a head that
-  is the default branch merged into it is waited for, and not `head`, whoever
-  asked for that merge. After five times it is `behind`: each such merge in the
-  pull request counts, and each time GitHub was asked and hasn't done it.
+  GitHub itself made by merging the default branch into it (its signature says
+  so) is waited for. Any other head is `head`. After five times it is `behind`:
+  each merge commit in the pull request counts, and each time GitHub was asked
+  and hasn't done it. That is written down before GitHub is asked, so a lost
+  answer or a restart changes nothing, and it isn't asked again for ten minutes.
 
 A new version can be a bad one, and a check only finds what it looks for. An
 app MUST NOT list an update where the merge deploys to production, unless its

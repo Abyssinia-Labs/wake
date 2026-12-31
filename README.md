@@ -465,7 +465,9 @@ for a fix:
 - It has all of your default branch in it. When it hasn't, Wake brings it up to
   date first, five times at most, and waits for the checks to run on that.
 
-Anything else stays yours, and the app and `wakectl merges` say why. What this
+Anything else stays yours, and the app and `wakectl merges` say why. That
+includes a lockfile that names any other address, such as a package's new
+funding page. What this
 can't tell is whether a new version is a good one: a package that was taken over
 an hour ago passes as well as any. A minimum age for new releases helps there,
 such as `minimumReleaseAge` in Bun's `bunfig.toml`. Leave a repository out where

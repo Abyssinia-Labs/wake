@@ -38,7 +38,7 @@ export type GitHubUpdates = {
   file(fix: LiveFix, from: string, path: string): Promise<Changed>;
   /** Asks GitHub to merge the base into the pull request's branch, as its own button does. It does so later. */
   refresh(fix: LiveFix): Promise<void>;
-  /** Whether `head` is what that makes of the listed commit: another one merged into it, and nothing else. */
+  /** Whether `head` is what GitHub itself made of that: the base merged into the listed commit. */
   isRefreshed(fix: LiveFix, head: string): Promise<boolean>;
 };
 
@@ -168,8 +168,19 @@ export function githubUpdates(gh: Gh): GitHubUpdates {
     },
     isRefreshed: async (fix, head) => {
       const done = await ask([...HOST, `repos/${fix.repo}/commits/${commitId(head)}`]);
-      const parents = read(() => parentsOf(jsonOf(done)));
-      return parents.length === 2 && parents[0] === fix.head;
+      const { by, parents } = read(() => {
+        const made = record(jsonOf(done));
+        // Signed by GitHub, so nobody made it elsewhere and pushed it.
+        const { verified } = record(record(made.commit).verification);
+        const by = orNull(made.committer, (one) => record(one).login);
+        return { by: verified === true ? by : null, parents: parentsOf(made) };
+      });
+      const [from, brought] = parents;
+      if (by !== "web-flow" || parents.length !== 2 || from !== fix.head || !brought) return false;
+      const range = `${encodeURIComponent(fix.base)}...${brought}`;
+      const compared = await ask([...HOST, `repos/${fix.repo}/compare/${range}`]);
+      // Nothing in it that the base hasn't.
+      return read(() => record(jsonOf(compared)).ahead_by) === 0;
     },
   };
 }

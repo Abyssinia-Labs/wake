@@ -1,5 +1,6 @@
 // A dependency update for the merge tests, and what GitHub says of it.
 import type { LiveFix } from "./contract-merge";
+import type { Asked } from "./merge/asked";
 import type { Change, Check, GitHubUpdates } from "./merge/github-update";
 import type { Changed } from "./merge/update-diff";
 import { fix, NEWER } from "./test-merge";
@@ -60,4 +61,14 @@ export function fakeUpdates(start: Partial<{ behind: number; files: Changed[] }>
     },
   };
   return { hub, at, calls, hooks };
+}
+
+/** What a machine keeps on its disk, also when Wake is restarted. */
+export function fakeAsked(): Asked & { all: Map<string, number[]> } {
+  const all = new Map<string, number[]>();
+  return {
+    all,
+    times: async (about) => all.get(about) ?? [],
+    add: async (about, at) => void all.set(about, [...(all.get(about) ?? []), at]),
+  };
 }

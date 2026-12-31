@@ -5,12 +5,21 @@ import { describe, expect, test } from "bun:test";
 import { asLiveFixes, type LiveFix } from "../contract-merge";
 import { fakeApp, fakeGitHub, fix, HEAD, MADE } from "../test-merge";
 import { allowing, DOMAIN, MINUTE, machine, REPO } from "../test-merge-machine";
-import { fakeUpdates, MAJOR, passed, REFRESHED, SAFE, update } from "../test-merge-updates";
+import {
+  fakeAsked,
+  fakeUpdates,
+  MAJOR,
+  passed,
+  REFRESHED,
+  SAFE,
+  update,
+} from "../test-merge-updates";
+import type { Asked } from "./asked";
 import { NoAnswer } from "./github";
 import type { Check } from "./github-update";
 import type { Pull } from "./judge";
 import { WAIT_MS } from "./merges";
-import { MOST_REFRESHED, standingOf } from "./updates";
+import { MOST_REFRESHED, REFRESH_MS, standingOf } from "./updates";
 
 const updates = { [DOMAIN]: { [REPO]: ["web"] } };
 /** Its owner allowed updates alone: no incidents, no live fixes. */
@@ -191,25 +200,74 @@ describe("behind the default branch", () => {
     expect(restarted.one.notes.join()).toContain("waits for the app to list its new commit");
   });
 
-  test("GitHub says yes and does nothing: asked five times, then it is the owner's", async () => {
+  /** Wake is started again on the same machine: its memory is gone, its disk is not. */
+  const restart = async (s: ReturnType<typeof scene>, asked: Asked, old?: typeof s.one) => {
+    await old?.tick({});
+    return machine(s.hub.github, alone, { updates: s.its.hub, asked });
+  };
+
+  test("asked once, it has ten minutes, also when Wake is restarted or its answer got lost", async () => {
     const s = scene({}, { behind: 1 });
-    for (let i = 0; i < 12; i += 1) await s.tick(60 * MINUTE);
-    expect(asks(s)).toBe(MOST_REFRESHED);
-    expect(s.app.told.slice(0, 1) as unknown).toEqual(why("behind"));
+    const asked = fakeAsked();
+    s.its.hooks.refresh = () => {
+      throw new NoAnswer("connection reset");
+    };
+    let one = await restart(s, asked);
+    for (let i = 0; i < 4; i += 1) {
+      await one.tick({ [DOMAIN]: s.app.place }, MINUTE);
+      const { now } = one.state;
+      one = await restart(s, asked, one);
+      one.state.now = now;
+    }
+    expect([asks(s), s.app.told]).toEqual([1, []]);
+    await one.tick({ [DOMAIN]: s.app.place }, REFRESH_MS);
+    expect(asks(s)).toBe(2);
+  });
+
+  test("it is written down before GitHub is asked, and not asked when it can't be", async () => {
+    const s = scene({}, { behind: 1 });
+    const asked = fakeAsked();
+    s.its.hooks.refresh = () => expect([...asked.all.values()]).toEqual([[expect.any(Number)]]);
+    await (await restart(s, asked)).tick({ [DOMAIN]: s.app.place });
+    expect(asks(s)).toBe(1);
+
+    const full = { ...fakeAsked(), add: () => Promise.reject(new Error("disk full")) };
+    const next = scene({}, { behind: 1 });
+    const one = await restart(next, full);
+    await one.tick({ [DOMAIN]: next.app.place });
+    expect([asks(next), next.hub.made, one.notes.join()]).toEqual([
+      ...[0, []],
+      expect.stringContaining("disk full"),
+    ]);
+  });
+
+  test("GitHub says yes and does nothing: asked five times, then it is the owner's", async () => {
+    for (const restarts of [false, true]) {
+      const s = scene({}, { behind: 1 });
+      const asked = fakeAsked();
+      let one = await restart(s, asked);
+      for (let i = 0; i < 12; i += 1) {
+        await one.tick({ [DOMAIN]: s.app.place }, 60 * MINUTE);
+        if (!restarts) continue;
+        const { now } = one.state;
+        one = await restart(s, asked, one);
+        one.state.now = now;
+      }
+      expect(asks(s)).toBe(MOST_REFRESHED);
+      expect(s.app.told.slice(0, 1) as unknown).toEqual(why("behind"));
+    }
   });
 
   test("a default branch that never rests makes it the owner's, also across restarts", async () => {
     for (const restarts of [false, true]) {
       const s = scene({}, { behind: 1 });
-      let { one } = s;
+      const asked = fakeAsked();
+      let one = await restart(s, asked);
       for (let i = 0; i <= MOST_REFRESHED; i += 1) {
         const head = String(i).repeat(40);
         if (i > 0) refreshes(s, head);
         else if (s.hub.at.pull) s.hub.at.pull = { ...s.hub.at.pull, head };
-        if (restarts) {
-          await one.tick({});
-          one = machine(s.hub.github, alone, { updates: s.its.hub });
-        }
+        if (restarts) one = await restart(s, asked, one);
         s.app.list([{ ...update, id: `up${i}`, head }]);
         await one.tick({ [DOMAIN]: s.app.place });
       }

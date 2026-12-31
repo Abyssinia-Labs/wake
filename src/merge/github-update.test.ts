@@ -132,12 +132,39 @@ test("bringing it up to date names the one commit it may be at", async () => {
   expect(hub.refresh(update)).rejects.toBeInstanceOf(NoAnswer);
 });
 
-test("a head is that one brought up to date when it is a merge into it, and nothing else", async () => {
-  const at = (...parents: string[]) => ran({ parents: parents.map((sha) => ({ sha })) });
-  const { hub, asked } = gh(at(HEAD, FROM), at(FROM, HEAD), at(HEAD), at(), ran({}));
-  const isRefreshed = () => hub.isRefreshed(update, REFRESHED);
-  expect(await isRefreshed()).toBe(true);
-  expect(asked[0]?.at(-1)).toBe(`repos/acme/widgets/commits/${REFRESHED}`);
-  for (let i = 0; i < 3; i += 1) expect(await isRefreshed()).toBe(false);
-  expect(isRefreshed()).rejects.toBeInstanceOf(NoAnswer);
+describe("a head is the listed one brought up to date", () => {
+  const made = { committer: { login: "web-flow" }, commit: { verification: { verified: true } } };
+  const parents = [{ sha: HEAD }, { sha: FROM }];
+  const isRefreshed = (commit: unknown, ahead_by: unknown = 0) => {
+    const { hub, asked } = gh(ran(commit), ran({ ahead_by }));
+    return { asked, answer: hub.isRefreshed(update, REFRESHED) };
+  };
+
+  test("when GitHub itself merged a commit of the base into it", async () => {
+    const { asked, answer } = isRefreshed({ ...made, parents });
+    expect(await answer).toBe(true);
+    expect(asked.map((args) => args.at(-1))).toEqual([
+      `repos/acme/widgets/commits/${REFRESHED}`,
+      `repos/acme/widgets/compare/main...${FROM}`,
+    ]);
+  });
+
+  test("and nothing else is", async () => {
+    const unsigned = { ...made, commit: { verification: { verified: false } } };
+    for (const commit of [
+      { ...made, committer: { login: "ada" }, parents },
+      { ...made, committer: null, parents },
+      { ...unsigned, parents },
+      { ...made, parents: [...parents].reverse() },
+      { ...made, parents: parents.slice(0, 1) },
+      { ...made, parents: [...parents, { sha: REFRESHED }] },
+    ]) {
+      expect([commit, await isRefreshed(commit).answer]).toEqual([commit, false]);
+    }
+    // Merged from a branch with something the base hasn't.
+    expect(await isRefreshed({ ...made, parents }, 1).answer).toBe(false);
+    for (const unclear of [{}, { ...made }, { parents, committer: made.committer }]) {
+      expect(isRefreshed(unclear).answer).rejects.toBeInstanceOf(NoAnswer);
+    }
+  });
 });

@@ -3,6 +3,7 @@
 import { existsSync } from "node:fs";
 import { loadConfig, type Paths } from "../config";
 import { note } from "../log";
+import { askedIn } from "./asked";
 import { ghIn, github } from "./github";
 import { githubUpdates } from "./github-update";
 import { Merges } from "./merges";
@@ -12,6 +13,7 @@ export function listenerMerges(p: Paths, stopping: () => boolean): Merges {
   return new Merges({
     github: github(ghIn(p.home)),
     updates: githubUpdates(ghIn(p.home)),
+    asked: askedIn(p),
     readConfig: loadConfig,
     isPaused: () => stopping() || existsSync(p.paused),
     show: (one) => show(mergesFile(p), one),

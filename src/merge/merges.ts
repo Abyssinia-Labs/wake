@@ -13,6 +13,7 @@ import { asLiveFixes, type LiveFix, type MergeOutcome } from "../contract-merge"
 import { messageOf } from "../log";
 import { soon } from "../proc-end";
 import { ownTurns } from "../turns";
+import type { Asked } from "./asked";
 import { CALL_MS, type MergeCalls } from "./calls";
 import { type GitHub, NoAnswer } from "./github";
 import type { GitHubUpdates } from "./github-update";
@@ -25,6 +26,7 @@ export type MergesDeps = {
   github: GitHub;
   /** What a dependency update needs beside it. */
   updates: GitHubUpdates;
+  asked: Asked;
   /** Read again before each merge, so taking the consent back holds at once. */
   readConfig: () => Promise<Config>;
   isPaused: () => boolean;
@@ -71,7 +73,7 @@ export class Merges {
   private readonly updates: Updates;
 
   constructor(private readonly o: MergesDeps) {
-    this.updates = new Updates(o.updates);
+    this.updates = new Updates(o.updates, o.asked, () => this.now());
   }
 
   private now(): number {

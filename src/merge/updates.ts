@@ -4,16 +4,19 @@
 // versions alone (update-diff.ts), and all of it on top of the default branch
 // as it is now, since two updates that pass apart can break each other.
 import type { LiveFix } from "../contract-merge";
+import type { Asked } from "./asked";
 import { type Check, type GitHubUpdates, TooMany } from "./github-update";
 import { type Judged, judge, type Pull } from "./judge";
 import { isUpdateFile, judgeDiff } from "./update-diff";
 
 /**
  * How often one pull request is brought up to date before it is a person's.
- * What GitHub has done of it is counted there, so a lost answer or a restart
- * forgets none.
+ * What GitHub has done of it is counted there and what it was asked for here,
+ * so a lost answer or a restart forgets none.
  */
 export const MOST_REFRESHED = 5;
+/** How long GitHub has for it before it is asked again. It takes seconds, when it does it. */
+export const REFRESH_MS = 10 * 60_000;
 
 /**
  * How the checks stand, as GitHub's own words for all of them together.
@@ -36,10 +39,12 @@ const no = (why: "diff" | "major" | "behind"): Judged => ({ outcome: { merged: f
 export class Updates {
   /** What was found of a change between two commits, which is that for good. */
   private readonly judged = new Map<string, "diff" | "major" | null>();
-  /** How often GitHub was asked to bring a commit up to date. It says yes first, and does it later or never. */
-  private readonly asked = new Map<string, number>();
 
-  constructor(private readonly hub: GitHubUpdates) {}
+  constructor(
+    private readonly hub: GitHubUpdates,
+    private readonly asked: Asked,
+    private readonly now: () => number,
+  ) {}
 
   /** `named`: the checks that have to pass, from this machine's owner. */
   async judge(
@@ -86,11 +91,15 @@ export class Updates {
       throw error;
     }
     if (behind === 0) return judged;
-    const key = `${fix.repo}#${fix.pull} ${fix.head}`;
-    const asked = this.asked.get(key) ?? 0;
-    if (refreshed + asked >= MOST_REFRESHED) return no("behind");
-    // Counted before GitHub answers: an answer that gets lost was asked for all the same.
-    this.asked.set(key, asked + 1);
+    const about = `${fix.repo}#${fix.pull} ${fix.head}`;
+    const times = await this.asked.times(about);
+    if (this.now() - (times.at(-1) ?? Number.NEGATIVE_INFINITY) < REFRESH_MS) {
+      return {
+        later: "not merged yet, because GitHub still has to bring it up to date as Wake asked",
+      };
+    }
+    if (refreshed + times.length >= MOST_REFRESHED) return no("behind");
+    await this.asked.add(about, this.now());
     await this.hub.refresh(fix);
     return {
       later: "not merged yet, because Wake brings it up to date with the default branch first",

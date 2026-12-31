@@ -6,6 +6,8 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
 
 ## Unreleased
 
+## 0.7.0 — 2026-12-30
+
 ### Added
 
 - **Take a picture of a fix on staging.** Write one `PictureHooks` object and give it to both

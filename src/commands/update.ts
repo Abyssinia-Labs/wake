@@ -8,24 +8,13 @@ import pkg from "../../package.json";
 import { paths } from "../config";
 import { appRunsIt, daemonFor } from "../daemon";
 import { type Exec, exec } from "../exec";
+import { installKindOf, PACKAGE } from "../install-kind";
 import { say } from "../log";
-import { isAlive, readState } from "../state";
+import { isAlive, type ListenerState, readState } from "../state";
 import { bold, cyan, dim, mark, spin, tildify } from "../ui";
 import { installedNotes, whatsNew } from "../whats-new";
 
-const PACKAGE = "@abyssinia-labs/wake";
-const GLOBAL_MARK = `/install/global/node_modules/${PACKAGE}/`;
 const VERSION = /^\d+\.\d+\.\d+$/;
-
-/**
- * A global Bun install, a checkout of the repository, or a single binary
- * (`bun build --compile`), whose script lives in Bun's embedded files:
- * `/$bunfs/` on macOS and Linux.
- */
-export function installKindOf(script: string | undefined): "global" | "source" | "binary" {
-  if (script?.startsWith("/$bunfs/")) return "binary";
-  return script?.includes(GLOBAL_MARK) ? "global" : "source";
-}
 
 /** Whether `latest` is newer than `current`, part by part. */
 export function isNewer(latest: string, current: string): boolean {
@@ -48,6 +37,14 @@ export async function latestVersion(fetcher: typeof fetch = fetch): Promise<stri
   if (typeof latest !== "string" || !VERSION.test(latest))
     throw new Error("npm named no latest version.");
   return latest;
+}
+
+/** When a listener that starts again by itself does so, in words; null for one that doesn't. */
+export function renewsWhen(state: ListenerState | null): string | null {
+  if (!state?.renews) return null;
+  const going = state.runs.length;
+  if (going === 0) return "The listener starts again as the new version in a minute or two.";
+  return `The listener starts again as the new version by itself, once ${going === 1 ? "the run" : `the ${going} runs`} going now ${going === 1 ? "is" : "are"} done.`;
 }
 
 /** Restarts the listener when it runs this install and nothing is running; says what it did. */
@@ -74,8 +71,15 @@ async function restartListener(run: Exec, script: string): Promise<void> {
     );
     return;
   }
-  const state = await readState(paths().state);
-  const busy = state && isAlive(state.pid) ? state.runs.length : 0;
+  const last = await readState(paths().state);
+  const state = last && isAlive(last.pid) ? last : null;
+  // It alone knows what is under way, a claim just being made for one.
+  const itself = renewsWhen(state);
+  if (itself) {
+    say(`${mark.ok()} ${itself}`);
+    return;
+  }
+  const busy = state?.runs.length ?? 0;
   if (busy > 0) {
     say(
       dim(

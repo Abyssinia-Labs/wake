@@ -8,7 +8,8 @@ import { AGENT_TOOLS, type AgentTool } from "./contract";
 import { appRunsIt } from "./daemon";
 import { linuxChecks } from "./doctor-linux";
 import type { Exec } from "./exec";
-import type { AppAgent } from "./launchd";
+import { type AppAgent, LABEL } from "./launchd";
+import type { ListenerState } from "./state";
 import { SIGN_IN, toolSignedIn } from "./tool-signin";
 import { programOf, TOOL_NAMES, toolInstalled } from "./tools";
 import { someOf, tildify } from "./ui";
@@ -26,6 +27,8 @@ export type Probe = {
   appAgent: AppAgent | null;
   /** The running listener's pid, or null. */
   listener: number | null;
+  /** What it says of its own version (state.ts); absent when it doesn't run. */
+  versions?: Pick<ListenerState, "version" | "next" | "renews">;
   paused: boolean;
 };
 
@@ -130,6 +133,28 @@ export async function machineChecks(run: Exec, probe: Probe): Promise<Check[]> {
   return checks;
 }
 
+/** Whether the listener is the Wake that is installed, or waits to become it (renewal.ts). */
+function versionChecks(
+  { version, next, renews }: NonNullable<Probe["versions"]>,
+  byApp: boolean,
+): Check[] {
+  if (version === undefined) {
+    return [
+      {
+        level: "warn",
+        what: "The listener runs an older Wake",
+        detail: "Start it again once, while no run is going; from then on it does so by itself.",
+        fix: byApp ? `launchctl kickstart -k gui/$(id -u)/${LABEL}` : "wakectl install",
+      },
+    ];
+  }
+  if (!next) return [];
+  const what = `The listener is Wake ${version}, and ${next} is installed`;
+  return renews
+    ? [{ level: "info", what, detail: "It takes over by itself once no run is going." }]
+    : [{ level: "warn", what, detail: "Start the listener again to run it." }];
+}
+
 export function wakeChecks(config: Config, probe: Probe): Check[] {
   const checks: Check[] = [];
   const roots = config.roots.filter((root) => probe.exists(root));
@@ -184,6 +209,7 @@ export function wakeChecks(config: Config, probe: Probe): Check[] {
   } else {
     checks.push({ level: "ok", what: `Listening (pid ${probe.listener})` });
   }
+  if (probe.versions) checks.push(...versionChecks(probe.versions, probe.appAgent !== null));
   if (probe.paused) {
     checks.push({
       level: "warn",

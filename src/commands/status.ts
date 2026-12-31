@@ -21,9 +21,14 @@ export function statusLines({ config, state, paused, now }: StatusInput): string
   const lines: string[] = [];
   lines.push(
     state
-      ? `${bold("Wake")}  ${mark.on()} listening ${dim(`· pid ${state.pid} · up ${ago(state.startedAt, now)}`)}`
+      ? `${bold("Wake")}  ${mark.on()} listening ${dim(`· pid ${state.pid} · up ${ago(state.startedAt, now)}${state.version ? ` · ${state.version}` : ""}`)}`
       : `${bold("Wake")}  ${mark.off()} not running ${dim("·")} ${cyan("wakectl install")} ${dim("to start it")}`,
   );
+  if (state?.next) {
+    lines.push(
+      `      ${mark.half()} Wake ${state.next} is installed ${dim("·")} ${state.renews ? "takes over once no run is going" : "start the listener again to run it"}`,
+    );
+  }
   if (paused) {
     lines.push(
       `      ${mark.warn()} ${yellow("paused")}: nothing new is claimed ${dim("·")} ${cyan("wakectl resume")}`,

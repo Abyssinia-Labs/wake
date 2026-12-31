@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { installKindOf, isNewer, latestVersion } from "./commands/update";
+import { isNewer, latestVersion, renewsWhen } from "./commands/update";
+import { installKindOf } from "./install-kind";
 
 test("a global Bun install is told from a checkout", () => {
   expect(
@@ -28,4 +29,17 @@ test("npm's latest is read, and anything else is refused", async () => {
   expect(await latestVersion(answer({ latest: "0.1.6", next: "0.2.0-next" }))).toBe("0.1.6");
   await expect(latestVersion(answer({ latest: "../../etc" }))).rejects.toThrow("no latest");
   await expect(latestVersion(answer({}, 500))).rejects.toThrow("500");
+});
+
+test("a listener that starts again by itself is left to it, and one that doesn't isn't", () => {
+  const state = { pid: 1, startedAt: 0, updatedAt: 0, apps: {}, runs: [] };
+  const run = { app: "a", ref: "A-1", sessionId: "s", cwd: "/w", startedAt: 0 };
+  expect(renewsWhen(null)).toBeNull();
+  expect(renewsWhen(state)).toBeNull();
+  expect(renewsWhen({ ...state, renews: false })).toBeNull();
+  expect(renewsWhen({ ...state, renews: true })).toContain("in a minute or two");
+  expect(renewsWhen({ ...state, renews: true, runs: [run] })).toContain(
+    "once the run going now is",
+  );
+  expect(renewsWhen({ ...state, renews: true, runs: [run, run] })).toContain("the 2 runs");
 });

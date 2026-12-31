@@ -110,3 +110,18 @@ test("Wake's own state: unpaired, unapproved, not installed, paused", () => {
     true,
   );
 });
+
+test("the listener's version: an older Wake's, one that waits to take over, or nothing to say", () => {
+  const about = (over: Partial<Probe>) =>
+    wakeChecks(defaults(), probe(over)).filter((check) => check.what.startsWith("The listener"));
+  expect(about({})).toEqual([]);
+  expect(about({ versions: { version: "0.9.1", renews: true } })).toEqual([]);
+  expect(about({ versions: {} })[0]).toMatchObject({ level: "warn", fix: "wakectl install" });
+  expect(about({ versions: {}, appAgent: {} })[0]?.fix).toContain("launchctl kickstart");
+  const waits = { version: "0.9.1", next: "0.9.2" };
+  expect(about({ versions: { ...waits, renews: true } })[0]).toMatchObject({
+    level: "info",
+    what: "The listener is Wake 0.9.1, and 0.9.2 is installed",
+  });
+  expect(about({ versions: { ...waits, renews: false } })[0]?.level).toBe("warn");
+});

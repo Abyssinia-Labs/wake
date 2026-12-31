@@ -45,7 +45,8 @@ Or without Bun: each release on GitHub has `wakectl` as a single file for
 macOS and Linux (`wakectl-darwin-arm64`, `-darwin-x64`, `-linux-x64`,
 `-linux-arm64`), each beside its SHA-256. Put it on your PATH as `wakectl`;
 `wakectl install` starts the listener from that file, and `wakectl update`
-says when a newer one is out, since whatever put it there updates it.
+says when a newer one is out, since whatever put it there updates it. The
+listener takes the new file up by itself (see [below](#updating)).
 
 The standalone Mac builds use ad hoc signing. You can check a download
 before installing it with `codesign --verify --strict --verbose=2 wakectl-darwin-arm64`
@@ -54,9 +55,19 @@ containing both files. For Intel Macs, substitute `x64` for `arm64`.
 These builds have no Developer ID signature or Apple notarization.
 
 `wake` is the same command, shorter to type (`wake status`, `wake logs -f`).
-`wakectl update` installs the newest version from npm, restarts the
-listener onto it, and lists what changed since yours. Every release's notes
-are in [CHANGELOG.md](CHANGELOG.md).
+
+<a id="updating"></a>
+**Updating.** `wakectl update` installs the newest version from npm and
+lists what changed since yours. The listener sees within a minute that its
+program was replaced, by `wakectl update`, by an app that carries Wake or by
+a new file in its place, and starts again as the new version once nothing is
+under way: no run, no merge, no answer still to give to an app. It cuts
+nothing off, so a run that waits for you holds it back until you answer, and
+until then it goes on claiming work as the version it is. `wakectl status`
+and `wakectl doctor` say which version listens and which one waits. A copy
+that doesn't start is never taken up. A `wakectl listen` you started in a
+terminal, and one from a checkout, stay as they are until you start them
+again. Every release's notes are in [CHANGELOG.md](CHANGELOG.md).
 
 Or from source: clone this repository, then `bun install` and `bun link`,
 which puts `wakectl` on your PATH.
@@ -516,8 +527,9 @@ sent anywhere, and a run's file goes when Wake forgets the run, after its
 last 200.
 
 **For a program.** `wakectl status --json` prints what `status` shows as
-JSON: the listener, each pairing's connection, the runs with their resume
-commands and any question they wait on, the approved repositories, those
+JSON: the listener with its `version` (and `next`, one that waits to take
+over), each pairing's connection, the runs with their resume commands and any
+question they wait on, the approved repositories, those
 where incidents may start runs (`incidents`), Wake runs tests itself
 (`proofs`), looks at staging (`staging`) and merges a live fix (`merges`), and
 the settings. `repos`, `model`,

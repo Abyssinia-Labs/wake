@@ -32,6 +32,12 @@ export type ListenerState = {
   pid: number;
   startedAt: number;
   updatedAt: number;
+  /** The Wake it runs as; absent in the state of one older than this field. */
+  version?: string;
+  /** Another version that is installed by now and hasn't taken over yet (renewal.ts). */
+  next?: string;
+  /** Whether it starts again as that by itself, once no run is going. */
+  renews?: boolean;
   /** Keyed like the config's apps: by domain, or domain and agent (pair.ts). */
   apps: Record<
     string,

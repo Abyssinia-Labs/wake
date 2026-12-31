@@ -92,6 +92,11 @@ export class Merges {
     });
   }
 
+  /** No fix is being looked at or merged. */
+  get isIdle(): boolean {
+    return this.busy.size === 0;
+  }
+
   private now(): number {
     return this.o.now?.() ?? Date.now();
   }

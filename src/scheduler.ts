@@ -53,6 +53,8 @@ export type SchedulerOptions = {
   perAppPerDay?: () => number;
   /** What sets incidents apart (incidents.ts); without it every summons is ordinary. */
   incidents?: IncidentRules;
+  /** Told when the last thing under way here has ended, before anything else is claimed. */
+  onIdle?: () => void;
   /** Where the day's count is kept (daily-ledger.ts); in memory when absent. */
   ledger?: Ledger;
 };
@@ -94,6 +96,11 @@ export class Scheduler {
 
   get active(): number {
     return this.running;
+  }
+
+  /** Nothing is being claimed, refused, run or reported. */
+  get isIdle(): boolean {
+    return this.busy.size === 0;
   }
 
   /** The app's latest list for one place, from its subscription. */
@@ -242,6 +249,7 @@ export class Scheduler {
       this.running -= 1;
       if (!urgent) this.ordinary -= 1;
       this.busy.delete(key);
+      if (this.isIdle) this.o.onIdle?.();
       this.pump();
     }
   }

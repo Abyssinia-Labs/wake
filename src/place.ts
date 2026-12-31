@@ -74,12 +74,22 @@ export function connectPlace(
 
   // Convex's client leaves a call unanswered for good once it is closed, and a
   // run may still want to say how it went when its pairing is replaced.
-  let hangUp: () => void = () => {};
-  const hungUp = new Promise<never>((_, reject) => {
-    hangUp = () => reject(new Error(`This connection to ${app.domain} is closed.`));
-  });
-  hungUp.catch(() => undefined);
-  const send: AppClient["mutation"] = (...call) => Promise.race([hungUp, client.mutation(...call)]);
+  let isClosed = false;
+  const unanswered = new Set<(why: Error) => void>();
+  const closed = (): Error => new Error(`This connection to ${app.domain} is closed.`);
+  const send: AppClient["mutation"] = async (...call) => {
+    if (isClosed) throw closed();
+    let hangUp: (why: Error) => void = () => {};
+    const hungUp = new Promise<never>((_, reject) => {
+      hangUp = reject;
+    });
+    unanswered.add(hangUp);
+    try {
+      return await Promise.race([client.mutation(...call), hungUp]);
+    } finally {
+      unanswered.delete(hangUp);
+    }
+  };
 
   const refused = (error: unknown): boolean => {
     if (!isUnpairedError(error)) return false;
@@ -205,7 +215,8 @@ export function connectPlace(
     merges: convexMerges(client, () => directTo(url), key, refused),
     connected: () => client.connectionState().isWebSocketConnected && !unpaired,
     close: () => {
-      hangUp();
+      isClosed = true;
+      for (const hangUp of unanswered) hangUp(closed());
       return client.close();
     },
   };

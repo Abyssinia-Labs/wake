@@ -32,7 +32,7 @@ export type TidyOptions = {
 
 export function keepTidy(p: Paths, o: TidyOptions): { readonly isIdle: boolean } {
   const bounded: Exec = (cmd, options) => exec(cmd, { timeoutMs: COMMAND_MS, ...options });
-  let tidying = 0;
+  let tidying = false;
   const tidy = async (): Promise<void> => {
     await sweepFolders(bounded, p.desks);
     const done = await tidyWorktrees(
@@ -48,20 +48,21 @@ export function keepTidy(p: Paths, o: TidyOptions): { readonly isIdle: boolean }
     for (const { path, why } of done.removed) note(`Removed the worktree ${path}: ${why}.`);
   };
   const tidyNow = (): void => {
-    if (o.isStopping()) return;
-    tidying += 1;
+    // One at a time: passes that overlap would never leave it idle.
+    if (o.isStopping() || tidying) return;
+    tidying = true;
     void tidy()
       .catch((e) => note(`Could not tidy worktrees: ${messageOf(e)}`))
       .finally(() => {
-        tidying -= 1;
-        if (tidying === 0) o.onIdle();
+        tidying = false;
+        o.onIdle();
       });
   };
   setTimeout(tidyNow, TIDY_FIRST_MS);
   setInterval(tidyNow, TIDY_MS);
   return {
     get isIdle() {
-      return tidying === 0;
+      return !tidying;
     },
   };
 }

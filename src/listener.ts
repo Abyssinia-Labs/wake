@@ -25,6 +25,7 @@ import { keychain } from "./secrets";
 import { type ListenerState, type RunState, writeState } from "./state";
 import { stopAsked } from "./stop";
 import { programOf, TOOL_NAMES, toolInstalled, toolOf } from "./tools";
+import { ownTurns } from "./turns";
 import { waitingTeller, withWaiting } from "./waiting";
 
 const RECONCILE_MS = 30_000;
@@ -69,7 +70,7 @@ export async function listen(): Promise<void> {
   const stopRequested = (): void =>
     void stopAsked(p.stops, stoppers, (id) => runs.get(id)?.name ?? id);
 
-  const save = async (): Promise<void> => {
+  const saveNow = async (): Promise<void> => {
     const apps: ListenerState["apps"] = {};
     for (const [domain, app] of Object.entries(config.apps)) {
       apps[domain] = {
@@ -89,6 +90,9 @@ export async function listen(): Promise<void> {
     };
     await writeState(p.state, state).catch((e) => note(`Could not write state: ${messageOf(e)}`));
   };
+  // One after the other, so the last one is what stays, and what `stop` waits for.
+  const inTurn = ownTurns();
+  const save = (): Promise<void> => inTurn(p.state, saveNow);
 
   const records = listenerRecords(p, () => leaveForNew());
 
@@ -244,6 +248,7 @@ export async function listen(): Promise<void> {
         unpaired.set(domain, app.pairedAt);
         continue;
       }
+      if (stopping) return;
       pairings.set(domain, app.pairedAt);
       live.set(
         domain,
@@ -252,6 +257,8 @@ export async function listen(): Promise<void> {
           key,
           {
             onList: (place, summonses) => {
+              // From a connection that is just being closed.
+              if (stopping) return;
               // What the app asks for, so setup offers those repositories first.
               const repos = summonses.flatMap((s) => (s.repo ? [s.repo] : []));
               records.asked(app.domain, repos);
@@ -293,9 +300,8 @@ export async function listen(): Promise<void> {
   const lookForNew = async (): Promise<void> => {
     const before = renewal.next;
     await renewal.look();
-    // Said to `wakectl status` first: the state is all it has to go by.
-    if (renewal.next !== before) await save();
     leaveForNew();
+    if (renewal.next !== before) await save();
   };
 
   const tick = (): void => {
@@ -326,7 +332,7 @@ export async function listen(): Promise<void> {
     ]);
     // Nobody ends a listener that stops by itself, so a connection that won't close can't hold it.
     await Promise.race([
-      Promise.allSettled([...live.keys()].map(disconnect)),
+      Promise.allSettled([...[...live.keys()].map(disconnect), save()]),
       Bun.sleep(LAST_GRACE_MS),
     ]);
     process.exit(0);

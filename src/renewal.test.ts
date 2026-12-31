@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Exec } from "./exec";
@@ -186,29 +186,38 @@ describe("programOnDisk", () => {
   test("a single file is another once it is replaced, and is asked itself", async () => {
     const file = join(await folder(), "wakectl");
     const { run, asked } = answers("0.9.1\n");
+    const mode = { mode: 0o755 };
     const program = programOnDisk(run, "binary", file, "/$bunfs/root/wakectl");
     expect(program?.mark()).toBeNull();
-    await writeFile(file, "one");
+    await writeFile(file, "one", mode);
     const before = program?.mark();
     expect(program?.mark()).toBe(before ?? "");
-    await writeFile(`${file}.new`, "two");
+    await writeFile(`${file}.new`, "two", mode);
     await rename(`${file}.new`, file);
     expect(program?.mark()).not.toBe(before);
     expect(await program?.version()).toBe("0.9.1");
     expect(asked).toEqual([[file, "--version"]]);
+    // One that nobody may start is none.
+    await chmod(file, 0o644);
+    expect(program?.mark()).toBeNull();
   });
 
-  test("an installed package goes by its package.json, and is asked through Bun", async () => {
+  test("an installed package needs Bun, its script and its package.json, and is asked through Bun", async () => {
     const dir = await folder();
     await mkdir(join(dir, "src"));
     const script = join(dir, "src", "cli.ts");
     const { run, asked } = answers("0.9.1");
-    const program = programOnDisk(run, "global", "/opt/bun", script);
+    const bun = join(dir, "bun");
+    await writeFile(bun, "", { mode: 0o755 });
+    await writeFile(script, "");
+    const program = programOnDisk(run, "global", bun, script);
     expect(program?.mark()).toBeNull();
     await writeFile(join(dir, "package.json"), "{}");
     expect(program?.mark()).not.toBeNull();
     await program?.version();
-    expect(asked).toEqual([["/opt/bun", script, "--version"]]);
+    expect(asked).toEqual([[bun, script, "--version"]]);
+    await rm(script);
+    expect(program?.mark()).toBeNull();
   });
 
   test("anything but a version is no answer", async () => {

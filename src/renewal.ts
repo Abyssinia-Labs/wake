@@ -4,7 +4,7 @@
 // systemd service that keeps it running then starts the new one. Whoever put
 // the new one there needn't know what is going on in here, and can't: a
 // claim, a refusal or a merge under way is in no file. (WAK-42)
-import { readFileSync, statSync } from "node:fs";
+import { accessSync, constants, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Exec } from "./exec";
 import type { InstallKind } from "./install-kind";
@@ -35,14 +35,21 @@ export function programOnDisk(
   script: string | undefined,
 ): Program | null {
   if (kind === "source") return null;
-  // A single file is its own mark; an installed package's is its package.json.
-  const file = kind === "global" && script ? join(dirname(script), "..", "package.json") : execPath;
+  // All that has to be there for it to start: the single file, or Bun, the
+  // script it runs and the package around that.
+  const files =
+    kind === "global" && script
+      ? [execPath, script, join(dirname(script), "..", "package.json")]
+      : [execPath];
   const command = programArguments(execPath, script).slice(0, -1);
   return {
     mark: () => {
       try {
-        const found = statSync(file);
-        return `${found.ino}:${found.size}:${found.mtimeMs}`;
+        accessSync(execPath, constants.X_OK);
+        return files
+          .map((file) => statSync(file))
+          .map((found) => `${found.ino}:${found.size}:${found.mtimeMs}`)
+          .join(" ");
       } catch {
         return null;
       }

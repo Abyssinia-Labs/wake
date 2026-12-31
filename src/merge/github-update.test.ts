@@ -74,6 +74,18 @@ describe("the change", () => {
     await expect(missing.hub.file(update, FROM, path)).rejects.toBeInstanceOf(NoAnswer);
   });
 
+  test("whether there is a file in its newest commit", async () => {
+    const answer = (head: unknown, file?: unknown) => ran({ data: { repository: { head, file } } });
+    const commit = { oid: HEAD };
+    const { hub, asked } = gh(answer(commit, { oid: FROM }), answer(commit, null));
+    expect(await hub.has(update, "bun.lock")).toBe(true);
+    expect(await hub.has(update, "bun.lock")).toBe(false);
+    expect(asked[0]).toEqual(expect.arrayContaining([`head=${HEAD}`, `file=${HEAD}:bun.lock`]));
+    for (const unclear of [answer(null, null), answer({}, null), answer(commit)]) {
+      await expect(gh(unclear).hub.has(update, "bun.lock")).rejects.toBeInstanceOf(NoAnswer);
+    }
+  });
+
   test("a link isn't a file, nor is one that can be run since", async () => {
     const cases: [unknown, unknown, boolean][] = [
       [kind(PLAIN), kind(PLAIN), true],

@@ -44,6 +44,10 @@ export function step(before: string | null, after: string | null): Verdict {
   return promised < 0 || at <= promised ? "major" : "ok";
 }
 
+/** Whether a range lets that version in, where it is one of the three kinds an update may write. */
+export const allows = (range: string | null, version: string | null): boolean =>
+  !versionOf(range) || (version !== null && Bun.semver.satisfies(version, range ?? ""));
+
 /** One list of a manifest on both sides: the same names, each a step on at most. */
 export function listStep(was: JsonObject, is: JsonObject): Verdict {
   if (was.has.size !== is.has.size) return "diff";

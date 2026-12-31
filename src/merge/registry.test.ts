@@ -70,6 +70,9 @@ describe("an entry of a lockfile is what is published", () => {
         but(bun, { os: ["!win32"], cpu: ["!arm", "!x64"] }),
         { ...zod, os: ["!win32"], cpu: ["!x64", "!riscv64", "!arm"] },
       ],
+      // "any" is every machine, however it is written.
+      [but(bun, { cpu: undefined }), { ...zod, cpu: ["any"] }],
+      [but(bun, { cpu: "any" }), { ...zod, cpu: "any" }],
       [{ by: "npm", ...claim, says: {} }, plain],
       [
         { by: "bun", ...claim, says: { bin: "./x.js" } },
@@ -107,6 +110,8 @@ describe("an entry of a lockfile is what is published", () => {
       but(npm, { cpu: "none" }),
     ];
     for (const one of cases) expect([one, isAsPublished(one, zod)]).toEqual([one, false]);
+    // For no machine, where it is for any.
+    expect(isAsPublished(bun, { ...zod, cpu: ["any"] })).toBe(false);
     expect(isAsPublished(but(npm, {}), { ...zod, scripts: undefined })).toBe(false);
   });
 

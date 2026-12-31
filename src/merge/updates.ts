@@ -7,8 +7,8 @@ import type { NamedCheck } from "../consent";
 import type { LiveFix } from "../contract-merge";
 import { type Ask, type Asked, HistoryUnread } from "./asked";
 import { standingOf } from "./checks";
-import { type Files, isUpdateFile, judgeFiles } from "./files/judge-files";
-import { type GitHubUpdates, TooMany } from "./github-update";
+import { besideOf, type Files, isUpdateFile, judgeFiles } from "./files/judge-files";
+import { type Change, type GitHubUpdates, TooMany } from "./github-update";
 import { type Judged, judge, type Pull } from "./judge";
 import { nameOf } from "./named";
 import { Published, type Registry } from "./registry";
@@ -114,7 +114,7 @@ export class Updates {
           (one) => one.status === "modified" && isUpdateFile(one.path),
         );
         // Read only when all of them may change at all.
-        const files: Files = its ? judgeFiles(await this.files(fix, change)) : { why: "diff" };
+        const files: Files = its ? await this.read(fix, change) : { why: "diff" };
         if ("why" in files) found = files.why;
         else found = (await this.published.areTrue(files.claims)) ? null : "diff";
         this.judged.set(key, found);
@@ -157,7 +157,19 @@ export class Updates {
     };
   }
 
-  private async files(fix: LiveFix, change: { from: string; files: { path: string }[] }) {
-    return await Promise.all(change.files.map(({ path }) => this.hub.file(fix, change.from, path)));
+  private async read(fix: LiveFix, { from, files }: Change): Promise<Files> {
+    const paths = files.map((one) => one.path);
+    const { manifests, lockfiles } = besideOf(paths);
+    const whole = (all: string[]) => Promise.all(all.map((path) => this.hub.file(fix, from, path)));
+    const there = async (all: string[]) => {
+      const has = await Promise.all(all.map((path) => this.hub.has(fix, path)));
+      return all.filter((_, i) => has[i]);
+    };
+    const [changed, unchanged, left] = await Promise.all([
+      whole(paths),
+      there(manifests).then(whole),
+      there(lockfiles),
+    ]);
+    return judgeFiles(changed, { manifests: unchanged, lockfiles: left });
   }
 }

@@ -35,7 +35,9 @@ export type GitHubUpdates = {
   checks(fix: LiveFix): Promise<Check[]>;
   /** Against `base`, the commit the default branch is at. */
   change(fix: LiveFix, base: string): Promise<Change>;
-  /** Both sides of one changed file. */
+  /** Whether there is a file in its newest commit. */
+  has(fix: LiveFix, path: string): Promise<boolean>;
+  /** Both sides of one file. */
   file(fix: LiveFix, from: string, path: string): Promise<Changed>;
   /** Asks GitHub to merge the base into the pull request's branch, as its own button does. It does so later. */
   refresh(fix: LiveFix): Promise<void>;
@@ -97,6 +99,14 @@ function isPlain(answer: unknown): boolean {
   return (was === PLAIN && is === PLAIN) || (was === RUNS && (is === PLAIN || is === RUNS));
 }
 
+/** By its expression: GitHub answers a `file` that isn't there with an error, and gh takes that for no answer. */
+const IS_THERE = `query($owner: String!, $name: String!, $head: GitObjectID!, $file: String!) {
+  repository(owner: $owner, name: $name, followRenames: false) {
+    head: object(oid: $head) { oid }
+    file: object(expression: $file) { oid }
+  }
+}`;
+
 /** GitHub couldn't look at a signature just then, which says nothing about it. */
 const UNSEEN = ["gpgverify_unavailable", "gpgverify_error"];
 function isSigned(verification: unknown): boolean {
@@ -116,6 +126,16 @@ export function githubUpdates(gh: Gh): GitHubUpdates {
     change: async (fix, base) => {
       const done = await compare(fix, base, fix.head);
       return reading(() => changeOf(jsonOf(done)));
+    },
+    has: async (fix, path) => {
+      const its = asksFor(fix.repo, { head: fix.head, file: `${fix.head}:${path}` });
+      const done = await ask(["graphql", ...HOST, "-f", `query=${IS_THERE}`, ...its]);
+      return reading(() => {
+        const { head, file } = record(repositoryIn(jsonOf(done)));
+        // Without the commit, a file that isn't there says nothing.
+        commitId(record(head).oid);
+        return orNull(file, (one) => commitId(record(one).oid)) !== null;
+      });
     },
     file: async (fix, from, path) => {
       const at = async (commit: string): Promise<string> => {

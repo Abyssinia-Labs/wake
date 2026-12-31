@@ -83,7 +83,10 @@ function isForSame(claim: Claim, published: Record<string, unknown>): boolean {
   // Bun began to write that down only later.
   if (!isLibc && !(by === "bun" && says.libc === undefined)) return false;
   return (["os", "cpu"] as const).every((what) => {
-    const [said, is] = [wordsOf(says[what]), wordsOf(published[what])];
+    const [said, words] = [wordsOf(says[what]), wordsOf(published[what])];
+    if (sameWords(said, words)) return true;
+    // "any" is what saying nothing means, too.
+    const is = words.includes("any") ? [] : words;
     if (sameWords(said, is)) return true;
     if (by !== "bun" || said.length === 0) return false;
     const known = BUN_KNOWS[what];

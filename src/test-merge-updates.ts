@@ -61,6 +61,8 @@ export function fakeUpdates(start: Partial<{ behind: number; files: Changed[] }>
     made: null as string | null,
     files: SAFE,
     status: "modified",
+    /** Lockfiles that are there and don't change. */
+    there: [] as string[],
     ...start,
   };
   const calls: string[] = [];
@@ -74,6 +76,10 @@ export function fakeUpdates(start: Partial<{ behind: number; files: Changed[] }>
       calls.push("change");
       const files = at.files.map(({ path }) => ({ path, status: at.status }));
       return { behind: at.behind, from: at.from, refreshed: at.refreshed, files };
+    },
+    has: async (_fix, path) => {
+      calls.push(`has ${path}`);
+      return at.there.includes(path);
     },
     file: async (_fix, _from, path) => {
       calls.push(`file ${path}`);

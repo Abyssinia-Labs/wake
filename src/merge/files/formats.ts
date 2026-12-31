@@ -36,6 +36,10 @@ export type Format = {
   parts: readonly string[];
   /** What it says of the package at `key`, when that is one from npm's registry under its own name. */
   known(key: string, one: Json, workspaces: ReadonlyMap<string, Json>): Claim | null;
+  /** The name that the package at `key` is found by. */
+  nameAt(key: string): string;
+  /** Whether what stands there is said to be something else than npm's own package of that name. */
+  isOther(key: string, one: Json): boolean;
   /** `name@version`, however unusual the package is; null when it says none. */
   idOf(key: string, one: Json): string | null;
   /** What of it may not change while its version stays. */
@@ -118,6 +122,13 @@ export const BUN: Format = {
     if (!isOwn || info?.kind !== "object" || !fits(info.has, BUN_INFO)) return null;
     return { by: "bun", name, version, hash: stringOf(hash) ?? "", says: plainOf(info) };
   },
+  nameAt: lastName,
+  isOther: (key, one) => {
+    if (one.kind !== "array") return true;
+    const [id, registry] = one.has.map(stringOf);
+    const at = `${lastName(key)}@`;
+    return !(id?.startsWith(at) && VERSION.test(id.slice(at.length)) && registry === "");
+  },
   idOf: (_key, one) => (one.kind === "array" ? stringOf(one.has[0]) : null),
   weighs: (one) =>
     one.kind === "array" ? { ...one, has: one.has.map((part) => but(part, ["bundled"])) } : one,
@@ -126,6 +137,10 @@ export const BUN: Format = {
     return own ? [`${own}/${name}`, name] : [name];
   },
 };
+
+const npmName = (key: string): string => key.slice(key.lastIndexOf(IN_NPM) + IN_NPM.length);
+const npmAddress = (name: string, version: string): string =>
+  `https://registry.npmjs.org/${name}/-/${name.split("/").at(-1)}-${version}.tgz`;
 
 const NPM_NOTES = ["dev", "optional", "devOptional", "peer", "license", "funding", "deprecated"];
 const splitNpm = (all: ReadonlyMap<string, Json> | null, installed: boolean) =>
@@ -142,22 +157,29 @@ export const NPM: Format = {
     if (one.kind !== "object" || !fits(one.has, NPM_INFO)) return null;
     const at = key.indexOf(IN_NPM);
     const workspace = key.slice(0, Math.max(at - 1, 0));
-    const name = key.slice(key.lastIndexOf(IN_NPM) + IN_NPM.length);
+    const name = npmName(key);
     const version = stringOf(one.has.get("version")) ?? "";
-    const address = `https://registry.npmjs.org/${name}/-/${name.split("/").at(-1)}-${version}.tgz`;
     const hash = stringOf(one.has.get("integrity")) ?? "";
     const isOwn =
       workspaces.has(workspace) &&
       (at === 0 || key[at - 1] === "/") &&
       NPM_KEY.test(key.slice(at)) &&
       VERSION.test(version) &&
-      stringOf(one.has.get("resolved")) === address &&
+      stringOf(one.has.get("resolved")) === npmAddress(name, version) &&
       HASH.test(hash);
     return isOwn ? { by: "npm", name, version, hash, says: plainOf(one) } : null;
   },
+  nameAt: npmName,
+  isOther: (key, one) => {
+    const its = objectOf(one);
+    if (!its || its.has("link") || its.has("name")) return true;
+    const [version, resolved] = [its.get("version"), its.get("resolved")].map(stringOf);
+    // One that is packed inside another says no address.
+    return Boolean(resolved) && resolved !== npmAddress(npmName(key), version ?? "");
+  },
   idOf: (key, one) => {
     const version = stringOf(objectOf(one)?.get("version"));
-    return version && `${key.slice(key.lastIndexOf(IN_NPM) + IN_NPM.length)}@${version}`;
+    return version && `${npmName(key)}@${version}`;
   },
   weighs: (one) => but(one, NPM_NOTES),
   // Its own folder first, then each one above it.

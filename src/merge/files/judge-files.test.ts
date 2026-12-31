@@ -1,7 +1,7 @@
 // What counts as a dependency update that Wake may merge by itself.
 import { describe, expect, test } from "bun:test";
 import { hash } from "../../test-lockfiles";
-import { type Changed, isUpdateFile, judgeFiles } from "./judge-files";
+import { besideOf, type Changed, isUpdateFile, judgeFiles } from "./judge-files";
 
 const base = {
   name: "widgets",
@@ -59,8 +59,13 @@ const lockFor = (
   return { path, isPlain: true, before: side("before"), after: side("after") };
 };
 /** What the change of one manifest comes to, with the lockfile that goes with it. */
+const besides = (files: Changed[], lockfiles: string[] = []) => {
+  const { manifests } = besideOf(files.map((one) => one.path));
+  const plain = JSON.stringify({ name: "widgets" });
+  return { manifests: manifests.map((path) => ({ ...text(plain, plain), path })), lockfiles };
+};
 const whyOf = (...files: Changed[]) => {
-  const found = judgeFiles(files);
+  const found = judgeFiles(files, besides(files));
   return "why" in found ? found.why : null;
 };
 const withLock = (...manifests: Changed[]) => whyOf(...manifests, lockFor(manifests));
@@ -70,16 +75,16 @@ test("versions that go up within their major, with the lockfile beside them", ()
     deps({ zod: "^4.6.7", hono: "0.4.9" }),
     {
       ...text(
-        '{ "devDependencies": { "vite": "~8.2.2" } }',
-        '{ "devDependencies": { "vite": "~8.4.6" } }',
+        '{ "devDependencies": { "ky": "~8.2.2" } }',
+        '{ "devDependencies": { "ky": "~8.4.6" } }',
       ),
       path: "packages/web/package.json",
     },
   ];
-  const found = judgeFiles([...files, lockFor(files)]);
+  const found = judgeFiles([...files, lockFor(files)], besides(files));
   // What the lockfile says of each of them is still to be compared with npm's registry.
   const claims = "claims" in found ? found.claims.map((one) => `${one.name}@${one.version}`) : [];
-  expect(claims.sort()).toEqual(["hono@0.4.9", "vite@8.4.6", "zod@4.6.7"]);
+  expect(claims.sort()).toEqual(["hono@0.4.9", "ky@8.4.6", "zod@4.6.7"]);
 });
 
 test("a new major is a person's to decide, and so is what counts as one below 1.0", () => {
@@ -116,6 +121,63 @@ describe("a manifest and its lockfile say the same", () => {
     expect(whyOf(raised, inWeb, lockFor([raised, inWeb]))).toBeNull();
     expect(whyOf(raised, lockFor([raised, inWeb]))).toBe("diff");
     expect(whyOf(raised, inWeb, lockFor([raised]))).toBe("diff");
+  });
+
+  test("with two lockfiles beside it, both go along", () => {
+    const files = [raised, lockFor([raised])];
+    const left = (path: string) => judgeFiles(files, besides(files, [path]));
+    expect(left("package-lock.json")).toEqual({ why: "diff" });
+    // Of a project of its own, further down.
+    expect(left("docs/package-lock.json")).toHaveProperty("claims");
+    expect(besideOf(["packages/web/package.json", "bun.lock"])).toEqual({
+      manifests: ["package.json"],
+      lockfiles: [
+        ...["packages/web/package-lock.json", "packages/web/bun.lock"],
+        "package-lock.json",
+      ],
+    });
+    // Both on their way, and no range raised: a lockfile alone may be refreshed.
+    const web = { ...raised, path: "packages/web/package.json" };
+    const root = [web, lockFor([web])];
+    expect(judgeFiles(root, besides(root, ["package-lock.json"]))).toEqual({ why: "diff" });
+    expect(judgeFiles(root, besides(root, ["packages/web/bun.lock"]))).toEqual({ why: "diff" });
+    expect(judgeFiles(root, besides(root))).toHaveProperty("claims");
+  });
+
+  test("what the manifest beside it overrides stays as it is", () => {
+    const lock = [lockFor([raised])];
+    // The lockfile alone, for something its manifests don't list.
+    const own = (tiny: string) =>
+      JSON.stringify({
+        lockfileVersion: 1,
+        workspaces: { "": { name: "widgets" } },
+        packages: { "zod/tiny": [`tiny@${tiny}`, "", {}, hash(tiny === "1.0.1" ? "a" : "b")] },
+      });
+    const refresh = { ...text(own("1.0.1"), own("9.0.0")), path: "bun.lock" };
+    const by = (fields: object) => {
+      const root = JSON.stringify({ name: "widgets", ...fields });
+      return judgeFiles([refresh], { manifests: [text(root, root)], lockfiles: [] });
+    };
+    expect(by({})).toHaveProperty("claims");
+    expect(by({ overrides: { other: "1.0.0" } })).toHaveProperty("claims");
+    for (const fields of [
+      { overrides: { tiny: "1.0.1" } },
+      { overrides: { "tiny@^1.0.0": "1.0.1" } },
+      { overrides: { zod: { tiny: "1.0.1" } } },
+      { overrides: { zod: { ".": "4.6.7", "tiny@1": { ".": "1.0.1" } } } },
+      { overrides: { other: "npm:tiny@1.0.1" } },
+      { resolutions: { "zod/tiny": "1.0.1" } },
+      { resolutions: { "**/tiny": "1.0.1" } },
+    ]) {
+      expect([fields, by(fields)]).toEqual([fields, { why: "diff" }]);
+    }
+    // Without a manifest to read it can't be told, also where it changes itself.
+    for (const manifests of [[], [text("{", "{")], [{ ...text("{}", "{}"), isPlain: false }]]) {
+      expect(judgeFiles(lock, { manifests, lockfiles: [] })).toEqual({ why: "diff" });
+    }
+    const pinned = manifest({ overrides: { zod: "4.5.4" } });
+    const both = text(pinned.after, pinned.after.replace('"zod":"^4.5.4"', '"zod":"^4.6.7"'));
+    expect(whyOf(both, lockFor([both]))).toBe("diff");
   });
 
   test("the lockfile's copy of a range doesn't change alone, nor to another one", () => {

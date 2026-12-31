@@ -62,7 +62,7 @@ describe("package-lock.json", () => {
               funding: { url: "https://x.dev" },
             };
             is.packages[`${ZOD}/node_modules/@a/b`] = { ...packed("@a/b", "1.0.0", "e"), ...notes };
-            is.packages[`packages/ui/${ZOD}`] = packed("zod", "4.6.6", "f");
+            is.packages[`packages/ui/${ZOD}`] = packed("zod", "4.6.8", "f");
           },
           "ok",
         ],
@@ -131,6 +131,63 @@ describe("package-lock.json", () => {
     );
   });
 
+  describe("npm's own package under a name that means another one there", () => {
+    const asks = (lock: Npm, need: string) =>
+      of(lock, "node_modules/hono", { dependencies: { fresh: need } });
+    const comes = (is: Npm) => {
+      is.packages["node_modules/hono/node_modules/fresh"] = packed("fresh", "5.1.1", "x");
+    };
+    const both = (need: string) => (is: Npm, was: Npm) => {
+      asks(is, need);
+      asks(was, need);
+      comes(is);
+    };
+    hold<Npm>(
+      [
+        ["asked for under its own name it may come", both("^5.0.0"), "ok"],
+        ["a package asks for another under it", both("npm:tiny@^1.0.0")],
+        ["however that is spelled", both("NPM:tiny@^1.0.0")],
+        [
+          "one that is new does",
+          (is) => {
+            of(is, ZOD, { dependencies: { fresh: "npm:tiny@^1.0.0" } });
+            comes(is);
+          },
+        ],
+        [
+          "one did until now",
+          (is, was) => {
+            of(was, ZOD, { dependencies: { fresh: "npm:tiny@^1.0.0" } });
+            comes(is);
+          },
+        ],
+        [
+          "the repository does",
+          (is, was) => {
+            for (const one of [is, was])
+              of(one, "packages/ui", { dependencies: { fresh: "npm:tiny@^1.0.0" } });
+            comes(is);
+          },
+        ],
+        ...[
+          { ...packed("tiny", "1.0.0", "t"), name: "tiny" },
+          { version: "1.0.0", resolved: tarball("tiny", "1.0.0"), integrity: hash("t") },
+          { resolved: "packages/ui", link: true },
+        ].map(
+          (other, i): Case<Npm> => [
+            `another one stands there already (${i + 1})`,
+            (is, was) => {
+              is.packages["node_modules/fresh"] = other;
+              was.packages["node_modules/fresh"] = other;
+              comes(is);
+            },
+          ],
+        ),
+      ],
+      judge,
+    );
+  });
+
   describe("what may not change", () => {
     hold<Npm>(
       [
@@ -157,6 +214,28 @@ describe("package-lock.json", () => {
           (is) => {
             is.packages["node_modules/hono"] = packed("hono", "4.0.9", "x");
           },
+        ],
+        [
+          "a direct dependency goes up past what its range allows",
+          (is, was) => {
+            for (const one of [is, was]) of(one, "", { dependencies: { zod: "4.5.4" } });
+          },
+        ],
+        [
+          "or not as far as its range asks",
+          (is) => {
+            is.packages[`packages/ui/${ZOD}`] = packed("zod", "4.6.6", "f");
+          },
+        ],
+        [
+          "a new major is one, also past a pin",
+          (is, was) => {
+            for (const one of [is, was]) of(one, "", { dependencies: { zod: "4.5.4" } });
+            of(is, ZOD, packed("zod", "5.0.0", "e"));
+            of(is, "packages/ui", { dependencies: { zod: "^4.5.4" } });
+            of(was, "packages/ui", { dependencies: { zod: "^4.5.4" } });
+          },
+          "major",
         ],
         [
           "it goes down for one workspace alone",

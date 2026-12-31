@@ -6,7 +6,8 @@
 import { BUN, but, type Format, NPM, objectOf, VERSION } from "./formats";
 import type { Claim } from "./published";
 import { type Json, type JsonObject, readObject, same, stringOf } from "./read-json";
-import { LISTS, listStep, type Range, step, type Verdict, worst } from "./versions";
+import { spokenFor } from "./spoken-for";
+import { allows, LISTS, listStep, type Range, step, type Verdict, worst } from "./versions";
 
 /** Its own version may be another: what the lockfile has of it often lags behind. */
 function isOwnVersion(before: JsonObject, after: JsonObject): boolean {
@@ -59,7 +60,12 @@ export function changedRanges(before: JsonObject, after: JsonObject): Range[] {
 }
 
 /** Null when it is a person's to look at. */
-function lockfile(format: Format, before: string, after: string): Lock | null {
+function lockfile(
+  format: Format,
+  before: string,
+  after: string,
+  overridden: readonly string[],
+): Lock | null {
   const [was, is] = [readObject(before, format.trailing), readObject(after, format.trailing)];
   if (!was || !is) return null;
   const known = was.has.get("lockfileVersion");
@@ -70,6 +76,11 @@ function lockfile(format: Format, before: string, after: string): Lock | null {
   const [had, has] = [format.packages(was), format.packages(is)];
   if (!wasFor || !isFor || !had || !has) return null;
 
+  const others = new Set([
+    ...overridden,
+    ...spokenFor(format, wasFor, had),
+    ...spokenFor(format, isFor, has),
+  ]);
   const claims = new Map<string, Claim>();
   const ids = new Map<string, Json>();
   for (const [key, one] of had) {
@@ -83,7 +94,8 @@ function lockfile(format: Format, before: string, after: string): Lock | null {
     // What stood there wasn't from the registry, a workspace of the repository for one.
     if (old && !format.known(key, old, wasFor)) return "diff";
     const its = format.known(key, one, isFor);
-    if (!its) return "diff";
+    // Real as it may be, something else is meant by that name here.
+    if (!its || others.has(its.name)) return "diff";
     // The same version is the same package: its address, its hash and what it needs.
     const before = ids.get(`${its.name}@${its.version}`);
     if (before) return same(before, format.weighs(one)) ? "ok" : "diff";
@@ -99,13 +111,16 @@ function lockfile(format: Format, before: string, after: string): Lock | null {
     const version = place && one && format.known(place, one, its)?.version;
     return { one, version: version || null };
   };
-  /** Of one that a manifest here lists: it is the same, or a step on as in the manifest. */
+  /** Of one that a manifest here lists: it is the same, or a step on that its range allows. */
   const direct = ([key, itself]: [string, Json]): Verdict => {
-    const names = LISTS.flatMap((list) => [...(objectOf(objectOf(itself)?.get(list)) ?? [])]);
+    const needs = LISTS.flatMap((list) => [...(objectOf(objectOf(itself)?.get(list)) ?? [])]);
     return worst(
-      names.map(([name]) => {
+      needs.map(([name, range]) => {
         const [from, to] = [at(had, wasFor, key, itself, name), at(has, isFor, key, itself, name)];
-        return same(from.one, to.one) ? "ok" : step(from.version, to.version);
+        if (same(from.one, to.one)) return "ok";
+        const verdict = step(from.version, to.version);
+        // A new major is one, whatever the range says of it.
+        return verdict === "ok" && !allows(stringOf(range), to.version) ? "diff" : verdict;
       }),
     );
   };
@@ -131,5 +146,11 @@ function lockfile(format: Format, before: string, after: string): Lock | null {
   };
 }
 
-export const bunLock = (before: string, after: string): Lock | null => lockfile(BUN, before, after);
-export const npmLock = (before: string, after: string): Lock | null => lockfile(NPM, before, after);
+/** `overridden`: the names for which the manifest beside it says what to use instead. */
+export type ReadLock = (
+  before: string,
+  after: string,
+  overridden?: readonly string[],
+) => Lock | null;
+export const bunLock: ReadLock = (before, after, names = []) => lockfile(BUN, before, after, names);
+export const npmLock: ReadLock = (before, after, names = []) => lockfile(NPM, before, after, names);

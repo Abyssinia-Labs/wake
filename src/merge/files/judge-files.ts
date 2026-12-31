@@ -3,10 +3,11 @@
 // approved its commit, so Wake reads the change itself: what the app or the
 // agent says of it counts for nothing. Pure: github-update.ts fetches it.
 // Whatever isn't clearly such an update is a person's to look at.
-import { bunLock, changedRanges, type Lock, npmLock } from "./lockfiles";
+import { bunLock, changedRanges, npmLock, type ReadLock } from "./lockfiles";
 import type { Claim } from "./published";
 import { type JsonObject, readObject } from "./read-json";
-import { areTogether, type LockAt, type ManifestAt } from "./together";
+import { overridden } from "./spoken-for";
+import { areTogether, folderOf, type LockAt, type ManifestAt } from "./together";
 import { LISTS, type Range, step, type Verdict, worst } from "./versions";
 
 /** One file the pull request changes, whole, on both sides. `isPlain`: no link and nothing that became executable. */
@@ -19,7 +20,7 @@ export type Changed = { path: string; before: string; after: string; isPlain: bo
 export type Files = { why: "diff" | "major" } | { claims: Claim[] };
 
 /** Who reads each lockfile. Another one is a person's to look at until it has a reader of its own here. */
-const LOCKFILES: Record<string, (before: string, after: string) => Lock | null> = {
+const LOCKFILES: Record<string, ReadLock> = {
   "package-lock.json": npmLock,
   "bun.lock": bunLock,
 };
@@ -29,6 +30,27 @@ const nameOf = (path: string): string => path.split("/").at(-1) ?? "";
 export const isUpdateFile = (path: string): boolean =>
   !path.split("/").includes("node_modules") &&
   (nameOf(path) === "package.json" || Object.hasOwn(LOCKFILES, nameOf(path)));
+
+/** What the change leaves as it is, and still says something about it. */
+export type Beside = {
+  /** The manifest in the folder of each lockfile that changes. */
+  manifests: readonly Changed[];
+  /** Each lockfile in the folder of a file that changes. */
+  lockfiles: readonly string[];
+};
+
+/** The unchanged files to ask for: manifests to read, and lockfiles there may be. */
+export function besideOf(paths: readonly string[]): { manifests: string[]; lockfiles: string[] } {
+  const in_ = (folders: string[], names: string[]) =>
+    [...new Set(folders.flatMap((folder) => names.map((name) => `${folder}${name}`)))].filter(
+      (path) => !paths.includes(path),
+    );
+  const locks = paths.filter((path) => Object.hasOwn(LOCKFILES, nameOf(path)));
+  return {
+    manifests: in_(locks.map(folderOf), ["package.json"]),
+    lockfiles: in_(paths.map(folderOf), Object.keys(LOCKFILES)),
+  };
+}
 
 type Listed = { value: string; from: number; to: number };
 
@@ -72,19 +94,35 @@ function manifest(before: string, after: string): { verdict: Verdict; ranges: Ra
 }
 
 /** What the files of a change come to together. */
-export function judgeFiles(files: readonly Changed[]): Files {
+export function judgeFiles(files: readonly Changed[], beside: Beside): Files {
+  /** What the manifest in a lockfile's folder overrides; null when that can't be told. */
+  const overriddenAt = (path: string): string[] | null => {
+    const root = `${folderOf(path)}package.json`;
+    const its = [...files, ...beside.manifests].find((one) => one.path === root);
+    const read = its?.isPlain ? readObject(its.after) : null;
+    return read && overridden(read);
+  };
   const manifests: ManifestAt[] = [];
   const locks: LockAt[] = [];
   const found: Verdict[] = files.map(({ path, before, after, isPlain }) => {
     if (!isUpdateFile(path) || !isPlain) return "diff";
-    const lock = LOCKFILES[nameOf(path)]?.(before, after);
+    const read = LOCKFILES[nameOf(path)];
+    if (!read) {
+      const its = manifest(before, after);
+      if (its) manifests.push({ path, ranges: its.ranges });
+      return its?.verdict ?? "diff";
+    }
+    const names = overriddenAt(path);
+    const lock = names && read(before, after, names);
     if (lock) locks.push({ path, lock });
-    const its = lock === undefined ? manifest(before, after) : null;
-    if (its) manifests.push({ path, ranges: its.ranges });
-    return lock?.verdict ?? its?.verdict ?? "diff";
+    return lock?.verdict ?? "diff";
   });
   const verdict = worst(found);
-  if (files.length === 0 || verdict === "diff" || !areTogether(manifests, locks)) {
+  if (
+    files.length === 0 ||
+    verdict === "diff" ||
+    !areTogether(manifests, locks, beside.lockfiles)
+  ) {
     return { why: "diff" };
   }
   if (verdict === "major") return { why: "major" };

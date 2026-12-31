@@ -468,15 +468,20 @@ what holds for a fix:
   override. pnpm's and Yarn's lockfiles and `npm-shrinkwrap.json` stay yours to
   look at.
 - A version raised in a `package.json` is raised in its lockfile too, and what
-  that installs for it comes from npm's registry. So a repository without one
-  of those lockfiles is always yours.
+  that installs for it comes from npm's registry and is one the range asks
+  for. Where npm's and Bun's lockfile stand beside each other, both have to
+  follow. So a repository without one of those lockfiles is always yours.
 - What a lockfile says of each new package is what npm's registry has published
   under that name and version: Wake asks it for every one, with nothing about
   you in it. While it doesn't answer, Wake waits.
 - The versions in `package.json` only go up, and none to a new major. Below 1.0
-  a new minor counts as one. What they bring along isn't held to that: a
-  lockfile can bring in any package that npm has, also a new major or an older
-  one.
+  a new minor counts as one. What they bring along isn't held to that: the
+  lockfile can move to other versions of what your dependencies need, also to
+  a new major or an older one.
+- Nothing changes under a name you gave another meaning: one in `overrides`
+  or `resolutions`, or an alias (`npm:…`). An update whose packages carry
+  others inside them, or bring an alias along, is yours each time: Tailwind 4
+  with npm, for one.
 - It has all of your default branch in it. When it hasn't, Wake brings it up to
   date first and waits for the checks to run on that, up to five times from
   each of your machines. The default branch can still move between that look

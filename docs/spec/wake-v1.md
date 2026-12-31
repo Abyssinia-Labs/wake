@@ -1258,15 +1258,21 @@ and by nothing that the app or the agent says of it:
   can't read for certain is a change like any other. Else it is `diff`.
 - A range that is raised in a manifest is the same one in its lockfile, in the
   same update, and what the lockfile installs for it is a package from npm's
-  registry that satisfies it. A lockfile's copy of a range doesn't change
-  without its manifest. Else it is `diff`, also where there is no such
-  lockfile.
+  registry that satisfies it. That holds for every dependency a manifest
+  lists, changed there or not. A lockfile's copy of a range doesn't change
+  without its manifest, and where `package-lock.json` and `bun.lock` stand in
+  one folder, neither is left behind. Else it is `diff`, also where there is
+  no such lockfile.
 - Each package that is new or changed in a lockfile is there as npm's registry
   has it published under that name and version: its hash, what it needs, its
   commands and the machines it is for. Else it is `diff`. When the registry
   doesn't answer, or not in a way Wake can read, nothing is said and Wake asks
   again later. An entry that nothing needs isn't refused: neither npm nor Bun
   installs it.
+- Nothing is new or changed in a lockfile under a name that means something
+  else there: one that the manifest beside it has in `overrides` or
+  `resolutions`, one asked for as another package (`npm:…`), or one that
+  stands there as anything but npm's own package. Else it is `diff`.
 - No version in a `package.json` leaves its major, nor what a lockfile
   installs for it. Below 1.0 the minor counts as one, and below 0.1 every step
   does. Else it is `major`. What those packages bring along isn't held to a

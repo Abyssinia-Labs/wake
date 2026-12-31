@@ -133,7 +133,68 @@ describe("bun.lock", () => {
     );
   });
 
+  describe("npm's own package under a name that means another one there", () => {
+    const comes = (is: Bun) => {
+      is.packages["hono/fresh"] = ["fresh@5.1.1", "", {}, hash("x")];
+    };
+    const both = (need: string) => (is: Bun, was: Bun) => {
+      for (const one of [is, was]) set(one, "hono", 2, { dependencies: { fresh: need } });
+      comes(is);
+    };
+    hold<Bun>(
+      [
+        ["asked for under its own name it may come", both("^5.0.0"), "ok"],
+        ["a package asks for another under it", both("npm:tiny@^1.0.0")],
+        [
+          "one from elsewhere does",
+          (is, was) => {
+            for (const one of [is, was])
+              set(one, "old", 1, { dependencies: { fresh: "npm:tiny@1" } });
+            comes(is);
+          },
+        ],
+        [
+          "its own entry goes for it",
+          (is, was) => {
+            was.packages.fresh = ["tiny@1.0.0", "", {}, hash("t")];
+            comes(is);
+          },
+        ],
+        [
+          "a package of the repository has it",
+          (is) => {
+            is.packages["hono/ui"] = ["ui@1.0.0", "", {}, hash("x")];
+          },
+        ],
+        [
+          "one of another registry has it",
+          (is, was) => {
+            for (const one of [is, was]) {
+              one.packages.fresh = ["fresh@5.1.1", "https://npm.acme.dev/", {}, hash("x")];
+            }
+            comes(is);
+          },
+        ],
+      ],
+      judge,
+    );
+  });
+
   describe("what may not change", () => {
+    hold<Bun>(
+      [
+        [
+          "a direct dependency goes up past what its range allows",
+          (is, was) => {
+            for (const one of [is, was]) {
+              Object.assign(one.workspaces[""]?.dependencies ?? {}, { zod: "4.5.4" });
+            }
+          },
+        ],
+      ],
+      judge,
+    );
+
     hold<Bun>(
       [
         ["the hash of a version that was there", (is) => set(is, "hono", 3, hash("x"))],

@@ -182,6 +182,20 @@ describe("what was kept of it can't be read, or is of an earlier Wake", () => {
   });
 });
 
+test("a second lockfile that the update leaves behind: a person looks at it", async () => {
+  const s = scene(0);
+  s.its.at.there = ["package-lock.json"];
+  await s.tick();
+  expect([s.hub.made, s.app.told]).toEqual([[], [["up1", { merged: false, why: "diff" }]]]);
+});
+
+test("a lockfile with no manifest beside it: a person looks at it, and nothing waits", async () => {
+  const s = scene(0);
+  s.its.at.files = s.its.at.files.filter((one) => one.path !== "package.json");
+  await s.tick();
+  expect([s.hub.made, s.app.told]).toEqual([[], [["up1", { merged: false, why: "diff" }]]]);
+});
+
 describe("npm's registry", () => {
   test("says something else than the lockfile: a person looks at it", async () => {
     const s = scene(0, fakeAsked(), async (name, version) => {

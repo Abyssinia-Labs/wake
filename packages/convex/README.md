@@ -142,12 +142,19 @@ after ours ended:
 import { endedArgs } from "@abyssinia-labs/wake-convex";
 
 export const onWakeEnded = internalMutation({
-  args: endedArgs, // { id, subject, agent, state, reason? }
+  args: endedArgs, // { id, subject, agent, state, reason?, lapsed? }
   handler: async (ctx, ended) => {
     // e.g. clear the task for `ended.subject`
   },
 });
 ```
+
+`lapsed` is there only when a wait ran out ("What it keeps" below has each):
+`unanswered`, `untaken`, `incidentUntaken`, `quiet` or `quietWaiting`. Only
+Wake's own clock sets it, never a `settle` or a run's finish, so go by it and
+not by the words of `reason`. `forSubject` and `forOwner` answer it too. A
+later release may add to the five (the type `Lapsed` stays open), so treat a
+value you don't know as: it ended by itself.
 
 It is kept on each summons as a function handle when `summon` makes it,
 so summonses made before you passed it learn it the next time they are
@@ -424,11 +431,13 @@ and deleted once claimed or ended.
 2. Once, run a mutation of yours that calls `await wake.migrate(ctx)`. It
    moves old prompts off their summonses (until then, `forOwner` over old
    rows can still pass Convex's 16 MB read limit) and gives old rows their
-   deadlines and deletions, 100 rows a page through the scheduler. It
+   deadlines and deletions, up to 100 rows a page through the scheduler. It
    deletes at once summonses that ended over 90 days ago, places and
    devices forgotten over 30 days ago, and expired codes. It runs once:
    a call while it runs or after it is done answers false and does
    nothing, and a call after a step failed resumes it there.
+   `wake.migrated(ctx)` says whether it is done. Summonses from before the
+   upgrade that end by themselves are told to nobody, so let them end first.
 3. Call `wake.revokeAgent` again for every agent you revoked under 0.4:
    0.4 kept no revoked row, so a new code for one would still pair.
 

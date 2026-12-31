@@ -6,8 +6,8 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api.js";
 import type { Doc, Id } from "./_generated/dataModel.js";
 import { internalMutation, type MutationCtx } from "./_generated/server.js";
-import { deadlineOf, endingOf, FORGOTTEN_KEEP_MS, PLACE_FORGOTTEN } from "./deadlines.js";
-import { endSummons } from "./ends.js";
+import { deadlineOf, FORGOTTEN_KEEP_MS, PLACE_FORGOTTEN } from "./deadlines.js";
+import { endSummons, lapse } from "./ends.js";
 
 /** Runs a place could have at once, and more: Wake runs two at a time. */
 const RUNS_PER_PLACE = 100;
@@ -88,8 +88,7 @@ export const due = internalMutation({
       await scheduleDue(ctx, row._id, at);
       return null;
     }
-    const { state, reason } = endingOf(row);
-    await endSummons(ctx, row, state, reason, now);
+    await lapse(ctx, row, now);
     return null;
   },
 });

@@ -7,16 +7,28 @@
 // Cost-safe to call again: `run` starts it only once (the `migrations`
 // row), it stops at rows made after it started (`cutoff`), which have
 // their own jobs, and a summons with a job (`dueAt`) is left alone. In
-// pages of 100 through the scheduler, table by table.
+// pages through the scheduler, table by table.
 import { v } from "convex/values";
 import { internal } from "./_generated/api.js";
 import type { Doc } from "./_generated/dataModel.js";
-import { internalMutation, type MutationCtx, mutation } from "./_generated/server.js";
+import {
+  internalMutation,
+  type MutationCtx,
+  mutation,
+  type QueryCtx,
+  query,
+} from "./_generated/server.js";
 import { CODE_KEEP_MS, deadlineOf, ENDED_KEEP_MS, FORGOTTEN_KEEP_MS } from "./deadlines.js";
 import { dropAt, scheduleDue } from "./upkeep.js";
 
 const NAME = "0.5.0";
-const PAGE = 100;
+/**
+ * One page: at most this many rows, and none after this many bytes. Both, as
+ * an old summons carries its prompt, up to 196 KB of it: a page of rows alone
+ * can pass what Convex reads and writes in one transaction (16 MiB each), and
+ * would fail the same way each time it is resumed.
+ */
+const PAGE = { numItems: 100, maximumBytesRead: 4 * 1024 * 1024 };
 const TABLES = ["summonses", "codes", "watchCodes", "places", "devices"] as const;
 type Page = { isDone: boolean; continueCursor: string };
 
@@ -51,7 +63,7 @@ async function page(
   cutoff: number,
   now: number,
 ): Promise<Page> {
-  const opts = { numItems: PAGE, cursor };
+  const opts = { ...PAGE, cursor };
   const before = <R extends { _creationTime: number }>(rows: R[]) =>
     rows.filter((row) => row._creationTime < cutoff);
   const past = (rows: { _creationTime: number }[]) =>
@@ -85,7 +97,7 @@ async function next(ctx: MutationCtx, run: Doc<"migrations">, at: Progress): Pro
   await ctx.db.patch(run._id, { table: at.table, cursor: at.cursor, job });
 }
 
-async function runOf(ctx: MutationCtx): Promise<Doc<"migrations"> | null> {
+async function runOf(ctx: QueryCtx): Promise<Doc<"migrations"> | null> {
   return await ctx.db
     .query("migrations")
     .withIndex("by_name", (q) => q.eq("name", NAME))
@@ -146,4 +158,11 @@ export const run = mutation({
     await next(ctx, ran, { table: ran.table ?? 0, cursor: ran.cursor ?? null, cutoff: ran.cutoff });
     return true;
   },
+});
+
+/** Whether it went through every old row. Before `run`, and while it works, false. */
+export const isDone = query({
+  args: {},
+  returns: v.boolean(),
+  handler: async (ctx) => (await runOf(ctx))?.doneAt !== undefined,
 });

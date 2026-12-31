@@ -66,6 +66,35 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+test("work an app called so before there were incidents stays ordinary work", async () => {
+  const { t, key } = await ready();
+  const { prompt, target, ...rest } = ask({ kind: "incident" });
+  const now = Date.now();
+  const ids = await t.run(async (ctx) => {
+    const row = { ...rest, target, state: "open" as const, at: now, updatedAt: now };
+    const make = async (kind: string, subject: string) => {
+      const id = await ctx.db.insert("summonses", { ...row, kind, subject });
+      await ctx.db.insert("prompts", { summons: id, text: prompt });
+      return id;
+    };
+    // More of them than one list of incidents holds.
+    for (let i = 0; i < 10; i += 1) await make("incident", `old-${i}`);
+    return [await make("incident", "a"), await make("incident-check", "b")] as const;
+  });
+  const real = await t.mutation(api.summonses.summon, fix());
+  expect((await t.query(api.wire.incidents, { key, app })).map((one) => one.id)).toEqual([real]);
+  expect((await t.query(api.wire.pending, { key, app })).map((one) => one.id)).toHaveLength(12);
+  expect(await t.mutation(api.wire.claimIncident, { key, id: ids[0] })).toEqual({ claimed: false });
+  expect(await t.mutation(api.wire.claim, { key, id: ids[1] })).toMatchObject({ claimed: true });
+  // No answer for a commit is asked of it, and an hour doesn't end it.
+  await t.mutation(api.wire.finish, { key, id: ids[1], outcome: "done", reason: "Looked." });
+  const about = async (subject: string) =>
+    (await t.query(api.summonses.forSubject, { subject })).map((one) => [one.state, one.reason]);
+  expect(await about("b")).toEqual([["done", "Looked."]]);
+  vi.advanceTimersByTime(2 * 3_600_000);
+  expect(await t.mutation(api.wire.claim, { key, id: ids[0] })).toMatchObject({ claimed: true });
+});
+
 test("a fix and a check reach the place whole, in a list of their own", async () => {
   const { t, key } = await ready();
   const ordinary = await t.mutation(api.summonses.summon, ask());

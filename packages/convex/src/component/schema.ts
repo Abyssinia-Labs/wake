@@ -13,6 +13,14 @@ export const state = v.union(
   v.literal("failed"),
   v.literal("dropped"),
 );
+/** Which wait ran out, on a summons that ended for that and nothing else (deadlines.ts). */
+export const lapsed = v.union(
+  v.literal("unanswered"),
+  v.literal("untaken"),
+  v.literal("incidentUntaken"),
+  v.literal("quiet"),
+  v.literal("quietWaiting"),
+);
 export const target = v.object({ kind: v.string(), ref: v.string(), url: v.string() });
 /** What `wake:started` says about a claimed summons's run. */
 export const run = v.object({
@@ -185,6 +193,8 @@ export default defineSchema({
     at: v.number(),
     updatedAt: v.number(),
     reason: v.optional(v.string()),
+    /** Set only where a deadline ends it (`lapse` in ends.ts), so no caller can claim it. */
+    lapsed: v.optional(lapsed),
     /** Set when an open one has waited thirty minutes unclaimed. */
     noticedAt: v.optional(v.number()),
     place: v.optional(v.id("places")),

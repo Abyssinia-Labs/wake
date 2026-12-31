@@ -12,9 +12,9 @@ import {
   type QueryCtx,
   query,
 } from "./_generated/server.js";
-import { ASK_MS, deadlineOf, endingOf, INCIDENT_OPEN_MS, OPEN_MS } from "./deadlines.js";
-import { endSummons } from "./ends.js";
-import { incidentInfo, isIncident } from "./incidents.js";
+import { ASK_MS, deadlineOf, INCIDENT_OPEN_MS, OPEN_MS } from "./deadlines.js";
+import { endSummons, lapse } from "./ends.js";
+import { hasIncident, incidentInfo, isIncident } from "./incidents.js";
 import { isRevoked } from "./revoke.js";
 import { target } from "./schema.js";
 import { checkSummons } from "./shape.js";
@@ -115,8 +115,7 @@ export const summon = mutation({
     if (live && deadline !== null && deadline <= now) {
       // Past its wait (a claim made before leases, or one whose job is
       // late): it ends now, so it can't block this ask.
-      const { state, reason } = endingOf(live);
-      await endSummons(ctx, live, state, reason, now);
+      await lapse(ctx, live, now);
       live = undefined;
     }
     if (live) {
@@ -198,7 +197,8 @@ export const settle = mutation({
     for (const row of await liveFor(ctx, args.subject, args.agent)) {
       if (row.state === "claimed" || (args.kind !== undefined && row.kind !== args.kind)) continue;
       // Only its own run answers a check, so the host ends one without an answer.
-      const state = row.kind === "incident-check" ? "dropped" : args.state;
+      const isCheck = hasIncident(row) && row.kind === "incident-check";
+      const state = isCheck ? "dropped" : args.state;
       await endSummons(ctx, row, state, args.reason, now);
       ended += 1;
     }

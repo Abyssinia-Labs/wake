@@ -5,7 +5,7 @@
 import { v } from "convex/values";
 import { endedArgs, Wake } from "../../src/client/index.js";
 import { components, internal } from "./_generated/api.js";
-import { internalMutation, mutation } from "./_generated/server.js";
+import { internalMutation, internalQuery, mutation } from "./_generated/server.js";
 
 const wake = new Wake(components.wake, { app: "example", onEnded: internal.tasks.onEnded });
 
@@ -36,4 +36,17 @@ export const onEnded = internalMutation({
     await ctx.db.insert("ended", args);
     return null;
   },
+});
+
+/** Once, after upgrading from a release before 0.5.0. */
+export const upgrade = internalMutation({
+  args: {},
+  returns: v.boolean(),
+  handler: async (ctx) => await wake.migrate(ctx),
+});
+
+export const upgraded = internalQuery({
+  args: {},
+  returns: v.boolean(),
+  handler: async (ctx) => await wake.migrated(ctx),
 });

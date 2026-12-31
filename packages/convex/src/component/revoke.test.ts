@@ -45,6 +45,25 @@ async function watchKey(t: T, agent = "agent-1"): Promise<string> {
 }
 
 describe("a revoked agent", () => {
+  test("none of its devices is told anything from that moment, also past the first hundred", async () => {
+    const t = convexTest(schema, modules);
+    await t.run(async (ctx) => {
+      const push = {
+        kinds: ["ask" as const],
+        apns: { token: "ab", environment: "production" as const },
+      };
+      for (let i = 0; i < 101; i += 1) {
+        const row = { agent: "agent-1", owner: "ada", keyHash: `d-${i}`, agentName: "Claude" };
+        await ctx.db.insert("devices", { ...row, name: "d", platform: "ios", madeAt: 1, push });
+      }
+    });
+    const targets = () => t.query(api.devices.alertTargets, { agent: "agent-1", kind: "ask" });
+    expect(await targets()).toHaveLength(100);
+    await t.mutation(api.places.revokeAgent, { agent: "agent-1" });
+    // Before the step that forgets the last one.
+    expect(await targets()).toEqual([]);
+  });
+
   test("its keys open nothing, even past 500 forgotten places and devices", async () => {
     const t = convexTest(schema, modules);
     await t.run(async (ctx) => {

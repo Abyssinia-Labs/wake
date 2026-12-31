@@ -136,6 +136,8 @@ export const alertTargets = query({
     }),
   ),
   handler: async (ctx, args) => {
+    // Past a hundred devices, the rest of a revoked agent's are forgotten a moment later.
+    if (await isRevoked(ctx, args.agent)) return [];
     // Newest first, so a new device is never crowded out by old ones.
     const devices = await ctx.db
       .query("devices")

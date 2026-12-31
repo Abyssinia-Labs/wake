@@ -3,9 +3,13 @@
 // went quiet fails, an ask nobody answers and an open summons nobody takes
 // are dropped, each with a reason people read. The same numbers as
 // `@abyssinia-labs/wake-server`'s.
+import type { Infer } from "convex/values";
 import type { Doc } from "./_generated/dataModel.js";
 import type { Ended } from "./ends.js";
-import { isIncident } from "./incidents.js";
+import { hasIncident } from "./incidents.js";
+import type { lapsed } from "./schema.js";
+
+export type Lapse = Infer<typeof lapsed>;
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -46,16 +50,25 @@ export function deadlineOf(row: Doc<"summonses">): number | null {
     return row.updatedAt + (row.waiting ? WAITING_LEASE_MS : LEASE_MS);
   }
   if (row.state === "asking") return row.updatedAt + ASK_MS;
-  if (row.state === "open")
-    return row.updatedAt + (isIncident(row.kind) ? INCIDENT_OPEN_MS : OPEN_MS);
+  if (row.state === "open") return row.updatedAt + (hasIncident(row) ? INCIDENT_OPEN_MS : OPEN_MS);
   return null;
 }
 
-/** How a live summons past its deadline ends. */
-export function endingOf(row: Doc<"summonses">): { state: Ended; reason: string } {
+/** How a live summons past its deadline ends, and which wait it was. */
+export function endingOf(row: Doc<"summonses">): {
+  state: Ended;
+  reason: string;
+  lapsed: Lapse;
+} {
   if (row.state === "claimed") {
-    return { state: "failed", reason: row.waiting ? QUIET_WAITING : QUIET };
+    return row.waiting
+      ? { state: "failed", reason: QUIET_WAITING, lapsed: "quietWaiting" }
+      : { state: "failed", reason: QUIET, lapsed: "quiet" };
   }
-  if (isIncident(row.kind)) return { state: "failed", reason: INCIDENT_UNTAKEN };
-  return { state: "dropped", reason: row.state === "asking" ? UNANSWERED : UNTAKEN };
+  if (hasIncident(row)) {
+    return { state: "failed", reason: INCIDENT_UNTAKEN, lapsed: "incidentUntaken" };
+  }
+  return row.state === "asking"
+    ? { state: "dropped", reason: UNANSWERED, lapsed: "unanswered" }
+    : { state: "dropped", reason: UNTAKEN, lapsed: "untaken" };
 }

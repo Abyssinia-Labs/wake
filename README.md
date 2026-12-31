@@ -441,6 +441,34 @@ what else a fix waits for.
   and two to the app for each fix, one more a minute at most while its checks
   run, and one or two an hour for one that can't be merged and stays listed.
 
+**Updates: let Wake merge safe dependency updates.** An app can have your agent
+update dependencies and list the pull request. Nobody looks at it before the
+merge, so this is a consent of its own, and you name what has to pass:
+
+```bash
+wakectl merges allow acme/widgets --updates --check web   # once for each check: --check web --check types
+wakectl merges remove acme/widgets --updates              # take it back
+```
+
+`acme/widgets` has to be approved (`wakectl repos allow`), and its incidents
+don't have to be. Wake reads the change on GitHub itself, whatever the app or
+the agent says of it, and merges only when all of it holds, beside what holds
+for a fix:
+
+- Each check you named passed, nothing else failed, and nothing still runs.
+- Only `package.json` files and lockfiles change. No script, no new or removed
+  dependency, no override, and nothing from outside npm's registry.
+- Versions only go up, and none to a new major. Below 1.0 a new minor counts as
+  one.
+- It has all of your default branch in it. When it hasn't, Wake brings it up to
+  date first, and waits for the checks to run on that.
+
+Anything else stays yours, and the app and `wakectl merges` say why. What this
+can't tell is whether a new version is a good one: a package that was taken over
+an hour ago passes as well as any. A minimum age for new releases helps there,
+such as `minimumReleaseAge` in Bun's `bunfig.toml`. Leave a repository out where
+the merge deploys to production, unless you want exactly that.
+
 **Worktrees are tidied.** The listener removes the run worktrees it made
 once they are finished with: a day after their branch is merged (squash
 merges included, through `gh`), or a week after their last run once
@@ -661,8 +689,9 @@ What Wake refuses on its own:
   proofs`), or where the sandbox doesn't hold.
 - To ask any address for a fix but a staging you listed (`wakectl staging`),
   or that one while it leads into a private network.
-- To merge anything but an incident's live fix at exactly its commit, where
-  you allowed it (`wakectl merges`), and that one too while GitHub's checks,
+- To merge anything but an incident's live fix at exactly its commit, or a
+  dependency update that changes versions alone within their major, each where
+  you allowed it (`wakectl merges`), and those too while GitHub's checks,
   reviews or rules hold it.
 - Any run, while Wake can't read or keep the day's count of them.
 - A summons for the default branch in any case (`Main`), for a branch

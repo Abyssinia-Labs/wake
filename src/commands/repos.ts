@@ -38,6 +38,11 @@ export function mergesLine(domain: string, repo: string): string {
   return `wakectl merges allow ${repo.toLowerCase()} --app ${domainKey(domain)}`;
 }
 
+/** The command that lets Wake merge an app's dependency updates in a repository (merge/updates.ts). */
+export function updatesLine(domain: string, repo: string): string {
+  return `${mergesLine(domain, repo)} --updates --check "<a check's name>"`;
+}
+
 export function reposLines(config: Config): string[] {
   const entries = Object.entries(config.repos);
   if (entries.length === 0) {

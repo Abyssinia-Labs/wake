@@ -286,7 +286,14 @@ describe("wakectl", () => {
       return found.sort();
     };
     expect(await importing(/pulls\/\$\{[^}]+\}\/merge/)).toEqual(["merge/github.ts"]);
+    // Nor to what a merge of an update needs: a push to its branch, made on GitHub.
+    expect(await importing(/\/update-branch/)).toEqual(["merge/github-update.ts"]);
+    expect(await importing(/import \{ .*from "(\.\/|.*merge\/)github-update"/)).toEqual([
+      "merge/listener.ts",
+      "merge/updates.ts",
+    ]);
     expect(await importing(/from "(\.\/|.*merge\/)github"/)).toEqual([
+      "merge/github-update.ts",
       "merge/listener.ts",
       "merge/merges.ts",
       "test-merge.ts",

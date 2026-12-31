@@ -7,19 +7,24 @@
 // each try looks at GitHub anew and says what it finds. So a lost answer, a
 // restart or another machine of the same owner never leads to a second merge
 // or to a wrong word about the first.
-import { mergesLine } from "../commands/repos";
 import { type Config, mergesAllowed } from "../config";
+import { mergesAny, updateChecks } from "../consent";
 import { asLiveFixes, type LiveFix, type MergeOutcome } from "../contract-merge";
 import { messageOf } from "../log";
 import { soon } from "../proc-end";
 import { ownTurns } from "../turns";
 import { CALL_MS, type MergeCalls } from "./calls";
 import { type GitHub, NoAnswer } from "./github";
+import type { GitHubUpdates } from "./github-update";
 import { type Judged, judge } from "./judge";
+import { fixKey, has, nameOf, notAllowed } from "./named";
 import { type Found, type Shown, wordsOf } from "./shown";
+import { Updates } from "./updates";
 
 export type MergesDeps = {
   github: GitHub;
+  /** What a dependency update needs beside it. */
+  updates: GitHubUpdates;
   /** Read again before each merge, so taking the consent back holds at once. */
   readConfig: () => Promise<Config>;
   isPaused: () => boolean;
@@ -55,10 +60,6 @@ type Tried = {
  */
 type Step = Found & { waits?: true; ours?: true };
 
-/** A fix by all that the app listed of it: another pull request under the same id is another fix. */
-const fixKey = (domain: string, f: LiveFix): string =>
-  [domain, f.id, f.repo, f.pull, f.head, f.branch, f.base].join(" ");
-
 export class Merges {
   private readonly watched = new Map<string, Watched>();
   private readonly tried = new Map<string, Tried>();
@@ -67,7 +68,11 @@ export class Merges {
   private readonly noted = new Set<string>();
   private readonly inTurn = ownTurns();
 
-  constructor(private readonly o: MergesDeps) {}
+  private readonly updates: Updates;
+
+  constructor(private readonly o: MergesDeps) {
+    this.updates = new Updates(o.updates);
+  }
 
   private now(): number {
     return this.o.now?.() ?? Date.now();
@@ -76,14 +81,14 @@ export class Merges {
   /** On the listener's tick: asks the places whose owner allows a merge, and no others. */
   look(config: Config, live: ReadonlyMap<string, MergePlace>): void {
     for (const [key, one] of this.watched) {
-      const allowed = (config.merges[one.domain]?.length ?? 0) > 0;
-      if (allowed && live.get(key)?.merges === one.merges && config.apps[key]) continue;
+      if (mergesAny(config, one.domain) && live.get(key)?.merges === one.merges && config.apps[key])
+        continue;
       one.stop();
       this.watched.delete(key);
     }
     for (const [key, { merges }] of live) {
       const domain = config.apps[key]?.domain;
-      if (!domain || this.watched.has(key) || !config.merges[domain]?.length) continue;
+      if (!domain || this.watched.has(key) || !mergesAny(config, domain)) continue;
       const one: Watched = { domain, merges, stop: () => undefined, fixes: [] };
       this.watched.set(key, one);
       one.stop = merges.watch(
@@ -210,7 +215,17 @@ export class Merges {
   }
 
   private async allowed(domain: string, fix: LiveFix): Promise<boolean> {
-    return mergesAllowed(await this.o.readConfig(), domain, fix.repo);
+    const config = await this.o.readConfig();
+    if (fix.rule === "update") return updateChecks(config, domain, fix.repo) !== null;
+    return mergesAllowed(config, domain, fix.repo);
+  }
+
+  /** What GitHub says of it now, by the rule it is listed under. */
+  private async judged(domain: string, fix: LiveFix): Promise<Judged | { later: string }> {
+    const seen = await this.o.github.look(fix);
+    if (fix.rule !== "update") return judge(fix, seen);
+    const checks = updateChecks(await this.o.readConfig(), domain, fix.repo) ?? [];
+    return await this.updates.judge(fix, seen, checks);
   }
 
   /**
@@ -226,14 +241,11 @@ export class Merges {
     const { domain } = one;
     if (!this.wanted(one, fix)) return null;
     if (!(await this.allowed(domain, fix))) {
-      this.once(
-        key,
-        `${nameOf(fix)} is live on ${domain}, and Wake may not merge there: ${mergesLine(domain, fix.repo)}`,
-      );
+      this.once(key, notAllowed(domain, fix));
       return null;
     }
     try {
-      const judged = judge(fix, await this.o.github.look(fix));
+      const judged = await this.judged(domain, fix);
       if (!("merge" in judged)) return this.found(judged, key);
       // Asked anew: the list last heard can be from before the app took the fix back.
       const listed = await this.answer(one.merges.list().then((v) => asLiveFixes(v).fixes));
@@ -247,7 +259,7 @@ export class Merges {
       const made = await this.o.github.merge(fix, judged.merge);
       if ("commit" in made) return { outcome: { merged: true, commit: made.commit }, ours: true };
       // Refused, or the answer got lost: only what GitHub has now says which.
-      const now = judge(fix, await this.o.github.look(fix));
+      const now = await this.judged(domain, fix);
       if (!("merge" in now)) {
         const step = this.found(now, key);
         const ours = made.refused === "unsure" && "outcome" in step && step.outcome.merged;
@@ -266,8 +278,11 @@ export class Merges {
   }
 
   /** A verdict that may still change waits for a while; any other is the answer. */
-  private found(judged: Exclude<Judged, { merge: unknown }>, key: string): Step {
-    if ("outcome" in judged) return judged;
+  private found(
+    judged: Exclude<Judged, { merge: unknown }> | { later: string },
+    key: string,
+  ): Step {
+    if ("outcome" in judged || "later" in judged) return judged;
     if ("rule" in judged) {
       return {
         later: `not merged yet, because this branch has a rule Wake doesn't know: ${judged.rule}`,
@@ -281,7 +296,3 @@ export class Merges {
     return { later: `not merged yet, because ${why}`, waits: true };
   }
 }
-
-const has = (fixes: readonly LiveFix[], fix: LiveFix): boolean =>
-  fixes.some((one) => fixKey("", one) === fixKey("", fix));
-const nameOf = (fix: Pick<LiveFix, "repo" | "pull">): string => `${fix.repo}#${fix.pull}`;

@@ -61,6 +61,8 @@ async function main(argv: string[]): Promise<void> {
       also: { type: "string", multiple: true },
       at: { type: "string" },
       shows: { type: "string" },
+      updates: { type: "boolean", default: false },
+      check: { type: "string", multiple: true },
       days: { type: "string", default: "7" },
       json: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
@@ -142,7 +144,7 @@ async function main(argv: string[]): Promise<void> {
     case "proofs":
       return proofs(rest[0], rest[1], values);
     case "merges":
-      return merges(rest[0], rest[1], values.app);
+      return merges(rest[0], rest[1], values);
     case "staging":
       return staging(rest[0], rest[1], { ...values, commitAt: values["commit-at"] });
     case "roots":

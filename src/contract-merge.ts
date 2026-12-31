@@ -15,10 +15,20 @@ export type LiveFix = {
   /** The fix's own branch, and the default branch it goes into. */
   branch: string;
   base: string;
+  /**
+   * A dependency update instead, which nobody approved and that isn't live:
+   * Wake merges it only when the change itself says that it is safe
+   * (merge/updates.ts), and where this machine's owner allowed that apart.
+   */
+  rule?: "update";
 };
 
 /** Why one wasn't merged; `wordsOf` (merge/shown.ts) has each in words. */
-export const NOT_MERGED = ["head", "conflict", "checks", "closed", "rights", "branch"] as const;
+export const NOT_MERGED = [
+  ...(["head", "conflict", "checks", "closed", "rights", "branch"] as const),
+  // Of an update alone.
+  ...(["diff", "major", "behind"] as const),
+] as const;
 export type NotMerged = (typeof NOT_MERGED)[number];
 /** `commit` is what the default branch got. */
 export type MergeOutcome = { merged: true; commit: string } | { merged: false; why: NotMerged };
@@ -38,7 +48,7 @@ export const mergedRef = makeFunctionReference<
 
 const FIX_BRANCH = /^[a-z0-9][a-z0-9-]*-incident-fix-[1-9][0-9]{0,2}$/;
 
-/** A branch named as an incident's fix (the spec): no other is ever merged. */
+/** A branch named as an incident's fix (the spec): the only one a fix is merged from, and never an update. */
 export function isFixBranch(v: unknown): v is string {
   return isBranch(v) && FIX_BRANCH.test(v);
 }
@@ -48,8 +58,11 @@ function asLiveFix(v: unknown): LiveFix | null {
   if (typeof v.pull !== "number" || !Number.isSafeInteger(v.pull) || v.pull < 1) return null;
   // Any branch is read: one that is no fix's is answered so, not left waiting (judge.ts).
   if (!isBranch(v.branch) || !isBranch(v.base)) return null;
+  // Another kind, from an app that is newer than this Wake: never taken for a fix.
+  if (v.rule !== undefined && v.rule !== "update") return null;
+  const rule = v.rule === "update" ? { rule: "update" as const } : {};
   const { id, repo, pull, head, branch, base } = v;
-  return { id, repo: repo.toLowerCase(), pull, head, branch, base };
+  return { id, repo: repo.toLowerCase(), pull, head, branch, base, ...rule };
 }
 
 /** The fixes Wake can read, and how many it can't. */

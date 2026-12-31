@@ -64,6 +64,8 @@ export type StatusJson = {
   staging: Record<string, StagingSetting[]>;
   /** Where Wake merges a fix once it is live (`wakectl merges`). */
   merges: Record<string, string[]>;
+  /** Where Wake merges dependency updates, with the checks each has to pass. */
+  updates: Record<string, Record<string, string[]>>;
   runs: RunJson[];
   settings: {
     run: RunMode;
@@ -142,6 +144,7 @@ export function statusJson(input: {
     proofs: config.proofs,
     staging: config.staging,
     merges: config.merges,
+    updates: config.updates,
     runs,
     settings: {
       run: config.run,

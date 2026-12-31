@@ -61,17 +61,17 @@ const QUERY = `query($owner: String!, $name: String!, $pull: Int!) {
   }
 }`;
 
-/** Thrown and caught in here: a part of GitHub's answer isn't there, or isn't what it should be. */
-class Unread extends Error {}
+/** Thrown while an answer is read, and caught there: a part of GitHub's answer isn't there, or isn't what it should be. */
+export class Unread extends Error {}
 
 // Each reads one field in its one expected shape. A field that is missing is
 // never a "none": only GitHub's own null is, where it means that.
 type Fields = Record<string, unknown>;
-function record(v: unknown): Fields {
+export function record(v: unknown): Fields {
   if (!isRecord(v)) throw new Unread();
   return v;
 }
-function text(v: unknown): string {
+export function text(v: unknown): string {
   if (typeof v !== "string" || v === "") throw new Unread();
   return v;
 }
@@ -79,11 +79,11 @@ function flag(v: unknown): boolean {
   if (typeof v !== "boolean") throw new Unread();
   return v;
 }
-function commitId(v: unknown): string {
+export function commitId(v: unknown): string {
   if (!isCommit(v)) throw new Unread();
   return v;
 }
-function list(v: unknown): unknown[] {
+export function list(v: unknown): unknown[] {
   if (!Array.isArray(v)) throw new Unread();
   return v;
 }
@@ -92,7 +92,8 @@ function oneOf<T extends string>(known: readonly T[], v: unknown): T {
   if (!found) throw new Unread();
   return found;
 }
-const orNull = <T>(v: unknown, read: (v: unknown) => T): T | null => (v === null ? null : read(v));
+export const orNull = <T>(v: unknown, read: (v: unknown) => T): T | null =>
+  v === null ? null : read(v);
 
 const STATES = ["OPEN", "CLOSED", "MERGED"] as const;
 const REVIEWS = ["APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"] as const;
@@ -203,7 +204,7 @@ export function pullOf(answer: unknown): Pull | null {
   }
 }
 
-function jsonOf(done: Spawned): unknown {
+export function jsonOf(done: Spawned): unknown {
   try {
     return JSON.parse(done.stdout.toString("utf8"));
   } catch {
@@ -226,7 +227,7 @@ function unseen(done: Spawned, answer: unknown): boolean {
   return kinds.some((one) => one === "NOT_FOUND" || one === "FORBIDDEN");
 }
 
-const HOST = ["--hostname", "github.com"];
+export const HOST = ["--hostname", "github.com"];
 
 export function github(gh: Gh): GitHub {
   return {

@@ -24,6 +24,11 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
   of each (`mergeOutcome`, `takes`, `settles`). Wake merges at exactly the commit you name, on
   a machine whose owner allowed it. Leave them out and nothing changes. That needs the Wake release
   after 0.8.0.
+- **An entry of `exposeMerges` can be a dependency update.** With `rule: "update"` Wake reads the
+  change itself and merges it only when it is versions alone within their major and the checks that
+  the machine's owner named passed. `why` can then also be `diff`, `major` or `behind`, so
+  `mergeOutcome` has those too. After Wake brought the branch up to date, list its new head under a
+  new `id`.
 
 ## 0.6.0 — 2026-12-30
 

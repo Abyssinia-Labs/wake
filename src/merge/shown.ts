@@ -65,11 +65,14 @@ export async function show(file: string, one: Shown): Promise<void> {
 const isMerged = (found: Found): boolean => "outcome" in found && found.outcome.merged;
 
 const WHY: Record<Exclude<NotMerged, "rights">, string> = {
-  head: "it isn't at the commit that went live any more",
+  head: "it isn't at the commit the app named any more",
   conflict: "it no longer applies to the default branch without a conflict",
   checks: "GitHub's checks, reviews or rules hold it",
   closed: "it was closed without being merged",
-  branch: "it isn't from an incident's fix branch of that repository into its default branch",
+  branch: "it isn't from a branch of that repository that Wake may merge into its default branch",
+  diff: "it changes more than the versions of dependencies",
+  major: "it brings a new major version, which may break something",
+  behind: "the default branch moves on faster than its checks run",
 };
 
 /** What was found, in words for the log and for `wakectl merges`, to be read after the pull request's name. */

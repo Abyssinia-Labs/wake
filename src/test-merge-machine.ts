@@ -4,6 +4,7 @@ import { type Config, defaults } from "./config";
 import { type MergePlace, Merges, type MergesDeps } from "./merge/merges";
 import type { Shown } from "./merge/shown";
 import { fix, MADE } from "./test-merge";
+import { fakeUpdates } from "./test-merge-updates";
 
 export const DOMAIN = "acme.dev";
 export const REPO = fix.repo;
@@ -34,6 +35,7 @@ export function machine(
   const shown: Shown[] = [];
   const merges = new Merges({
     github,
+    updates: fakeUpdates().hub,
     readConfig: async () => state.config,
     isPaused: () => state.paused,
     show: async (one) => void shown.push(one),

@@ -46,6 +46,7 @@ export function programOnDisk(
     mark: () => {
       try {
         accessSync(execPath, constants.X_OK);
+        for (const file of files.slice(1)) accessSync(file, constants.R_OK);
         return files
           .map((file) => statSync(file))
           .map((found) => `${found.ino}:${found.size}:${found.mtimeMs}`)

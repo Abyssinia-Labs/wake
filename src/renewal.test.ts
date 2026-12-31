@@ -216,6 +216,12 @@ describe("programOnDisk", () => {
     expect(program?.mark()).not.toBeNull();
     await program?.version();
     expect(asked).toEqual([[bun, script, "--version"]]);
+    for (const file of [script, join(dir, "package.json")]) {
+      await chmod(file, 0o000);
+      expect(program?.mark()).toBeNull();
+      await chmod(file, 0o644);
+      expect(program?.mark()).not.toBeNull();
+    }
     await rm(script);
     expect(program?.mark()).toBeNull();
   });

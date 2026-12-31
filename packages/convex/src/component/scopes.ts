@@ -5,11 +5,7 @@
 import { v } from "convex/values";
 import { mutation } from "./_generated/server.js";
 
-/**
- * Rows one call deletes at most. A prompt is up to 196 KB and is read twice
- * on its way out, so 25 of the largest are 10 MB of the 16 MiB Convex reads.
- */
-const BATCH = 25;
+const BATCH = 200;
 const TABLES = ["prompts", "summonses", "codes", "places", "watchCodes", "devices"] as const;
 
 export const deleteScope = mutation({

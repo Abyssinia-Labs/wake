@@ -42,18 +42,12 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
   `mergeOutcome` has those too. After Wake brought the branch up to date, list its new head under a
   new `id`.
 
-### Changed
-
-- **What a revoked agent or a forgotten place leaves behind ends right after, not in the same
-  transaction.** Its keys and codes are refused from that transaction on, as before. `onEnded` hears
-  of each end a moment later, so don't read those summonses back in the mutation that revokes.
-
 ### Fixed
 
-- **Revoking an agent, forgetting a machine and `deleteScope` work however much there is.** With
-  dozens of the largest prompts there, each passed what Convex reads in one transaction and changed
-  nothing, so the agent stayed usable. And a machine forgotten with over 100 runs left the
-  rest claimed. `migrate` goes by size as well.
+- **`migrate` works however large the old prompts are.** With dozens of the largest, a page passed
+  what Convex reads in one transaction, and failed the same way each time it was resumed.
+- **A revoked agent's devices get no alert, however many there are.** Past the first hundred, one
+  could still get an alert that you sent in the moment of the revoking.
 - **Work your app itself called `incident` or `incident-check` before 0.6.0 stays ordinary work.**
   It was hidden from every machine and failed after an hour.
 

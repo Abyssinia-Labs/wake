@@ -12,7 +12,7 @@ import {
   type QueryCtx,
   query,
 } from "./_generated/server.js";
-import { ASK_MS, deadlineOf, INCIDENT_OPEN_MS, OPEN_MS, PLACE_FORGOTTEN } from "./deadlines.js";
+import { ASK_MS, deadlineOf, INCIDENT_OPEN_MS, OPEN_MS } from "./deadlines.js";
 import { endSummons, lapse } from "./ends.js";
 import { hasIncident, incidentInfo, isIncident } from "./incidents.js";
 import { isRevoked } from "./revoke.js";
@@ -116,11 +116,6 @@ export const summon = mutation({
       // Past its wait (a claim made before leases, or one whose job is
       // late): it ends now, so it can't block this ask.
       await lapse(ctx, live, now);
-      live = undefined;
-    }
-    if (live?.place && (await ctx.db.get(live.place))?.forgottenAt !== undefined) {
-      // Its machine was just forgotten, and this run is about to end for it.
-      await endSummons(ctx, live, "failed", PLACE_FORGOTTEN, now);
       live = undefined;
     }
     if (live) {

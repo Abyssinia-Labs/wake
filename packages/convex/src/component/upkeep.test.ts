@@ -114,24 +114,10 @@ describe("a claim", () => {
     const id = await t.mutation(api.summonses.summon, ask);
     await t.mutation(api.wire.claim, { key, id });
     await t.mutation(api.places.forgetKey, { keyHash: await hashSecret(key) });
-    await wait(t, 1);
     expect(await stateOf(t)).toMatchObject({
       state: "failed",
       reason: "The machine was forgotten.",
     });
-  });
-
-  test("of a place just forgotten doesn't take a new ask with it", async () => {
-    const t = convexTest(schema, modules);
-    const key = await placeKey(t);
-    const id = await t.mutation(api.summonses.summon, ask);
-    await t.mutation(api.wire.claim, { key, id });
-    await t.mutation(api.places.forget, { keyHash: await hashSecret(key) });
-    // Before the step that fails its runs.
-    const again = await t.mutation(api.summonses.summon, ask);
-    expect(again).not.toBe(id);
-    await wait(t, 1);
-    expect(await stateOf(t)).toMatchObject({ id: again, state: "open" });
   });
 });
 

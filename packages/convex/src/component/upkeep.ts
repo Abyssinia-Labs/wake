@@ -9,12 +9,8 @@ import { internalMutation, type MutationCtx } from "./_generated/server.js";
 import { deadlineOf, FORGOTTEN_KEEP_MS, PLACE_FORGOTTEN } from "./deadlines.js";
 import { endSummons, lapse } from "./ends.js";
 
-/**
- * Summonses one transaction ends at most, wherever many end together. Ending
- * one reads and deletes its prompt, up to 196 KB read twice, and runs the
- * host's `onEnded`: 25 of the largest are 10 MB of the 16 MiB Convex reads.
- */
-export const ENDS_PER_STEP = 25;
+/** Runs a place could have at once, and more: Wake runs two at a time. */
+const RUNS_PER_PLACE = 100;
 
 const kept = v.union(
   v.literal("codes"),
@@ -38,48 +34,25 @@ export async function dropAt(ctx: MutationCtx, table: Kept, id: string, at: numb
   await ctx.scheduler.runAt(hop, internal.upkeep.drop, { table, id, at });
 }
 
-/** A place or device stops working from here on, and is deleted a month on. */
-export async function closeRow(
-  ctx: MutationCtx,
-  table: "places" | "devices",
-  row: Doc<"places"> | Doc<"devices">,
-  now: number,
-): Promise<void> {
-  await ctx.db.patch(row._id, { forgottenAt: now });
-  await dropAt(ctx, table, row._id, now + FORGOTTEN_KEEP_MS);
-}
-
-/**
- * The same for one its owner forgets. A place's runs fail right after, in
- * transactions of their own: whatever they are, its key is refused already.
- */
+/** A place or device stops working, and is deleted a month on. A place's runs fail. */
 export async function forgetRow(
   ctx: MutationCtx,
   table: "places" | "devices",
   row: Doc<"places"> | Doc<"devices">,
   now: number,
+  reason = PLACE_FORGOTTEN,
 ): Promise<void> {
-  await closeRow(ctx, table, row, now);
-  const place = table === "places" ? ctx.db.normalizeId(table, row._id) : null;
-  if (place) await ctx.scheduler.runAfter(0, internal.upkeep.failRuns, { place });
+  await ctx.db.patch(row._id, { forgottenAt: now });
+  await dropAt(ctx, table, row._id, now + FORGOTTEN_KEEP_MS);
+  if (table !== "places") return;
+  const place = ctx.db.normalizeId("places", row._id);
+  if (!place) return;
+  const running = await ctx.db
+    .query("summonses")
+    .withIndex("by_place_state", (q) => q.eq("place", place).eq("state", "claimed"))
+    .take(RUNS_PER_PLACE);
+  for (const one of running) await endSummons(ctx, one, "failed", reason, now);
 }
-
-/** Fails what a forgotten place still runs, a step at a time until nothing is left. */
-export const failRuns = internalMutation({
-  args: { place: v.id("places") },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    const running = await ctx.db
-      .query("summonses")
-      .withIndex("by_place_state", (q) => q.eq("place", args.place).eq("state", "claimed"))
-      .take(ENDS_PER_STEP);
-    for (const one of running) await endSummons(ctx, one, "failed", PLACE_FORGOTTEN, Date.now());
-    if (running.length === ENDS_PER_STEP) {
-      await ctx.scheduler.runAfter(0, internal.upkeep.failRuns, args);
-    }
-    return null;
-  },
-});
 
 /**
  * Moves a live summons's one chain to `at`: the job is scheduled, and

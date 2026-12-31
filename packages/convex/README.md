@@ -401,7 +401,7 @@ nothing: when GitHub tells you of its new head, list that under a new `id`.
 | `wake.places(ctx, agent)` / `wake.forgetPlace(ctx, { agent, place })` | An agent's machines, on your agents screen. |
 | `ctx.runQuery(components.wake.places.ofKey, { key })` | Which of them a place key is, when your `claim` or `finish` goes by the machine that called. Don't tell it from `lastSeenAt`, which moves at most every five minutes. |
 | `wake.devices(ctx, agent)` / `wake.forgetDevice(ctx, { agent, device })` | The devices watching an agent, for its owner to see and remove. |
-| `wake.revokeAgent(ctx, agent)` | In the same mutation that revokes an agent, for good: its keys open nothing at once, a code for it answers `403 agent_unavailable`. What waits is dropped and what runs fails right after, in steps of their own, however much it is. A revoked agent id can't pair again. |
+| `wake.revokeAgent(ctx, agent)` | In the same mutation that revokes an agent, for good: its keys open nothing at once, a code for it answers `403 agent_unavailable`, what waits is dropped and what runs fails. A revoked agent id can't pair again. |
 | `wake.deleteScope(ctx, scope)` | A tenant (workspace) is deleted: one batch of its rows; call again until `done`. Pass `scope` when you pair and summon. |
 | `wake.migrate(ctx)` | Once, after upgrading from 0.4 or earlier (below). |
 
@@ -415,7 +415,7 @@ scans a table.
 | What | When it ends |
 | --- | --- |
 | A claimed run with no word from Wake (claim, `wake:started`, `wake:waiting`) | Fails after 24 hours, or 7 days while it waits on its owner: "No word from the machine in 24 hours." |
-| A run whose place is forgotten | Fails right after: "The machine was forgotten." |
+| A run whose place is forgotten | Fails at once: "The machine was forgotten." |
 | An ask nobody answers | Dropped after 7 days: "Nobody answered in 7 days." |
 | An open summons nobody claims | Dropped after 7 days: "No machine took it in 7 days." |
 | A pair or watch code | Deleted an hour after it expires. |

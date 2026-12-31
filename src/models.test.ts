@@ -8,6 +8,7 @@ import { changeConfig, defaults, loadConfig } from "./config";
 import type { Exec } from "./exec";
 import { nativeArgs } from "./herdr";
 import {
+  claudeModels,
   codexModels,
   cursorModels,
   describeModel,
@@ -133,6 +134,44 @@ describe("the lists setup offers", () => {
       { value: "gpt-6.1-sol", label: "GPT-6.1-Sol", efforts: ["low", "max"] },
     ]);
     expect(await codexModels(join(home, "nowhere"))).toEqual([]);
+  });
+
+  test("Claude Code's aliases, each with the model it means today", async () => {
+    const levels = ["low", "medium", "high", "xhigh", "max"];
+    const models = [
+      { value: "default", displayName: "Default (recommended)" },
+      { value: "opus", displayName: "Opus 5.6", supportedEffortLevels: [...levels, "beyond"] },
+      { value: "claude-opus-5-5", displayName: "Opus 5.5", supportedEffortLevels: levels },
+      { value: "sonnet", displayName: "Sonnet\u001b[31m 5.6" },
+      { value: "haiku", displayName: "Haiku 5.5", supportedEffortLevels: ["low", "high"] },
+      null,
+    ];
+    const answer = { type: "control_response", response: { response: { models } } };
+    const asked: { cmd: string[]; stdin?: string }[] = [];
+    const run: Exec = async (cmd, options) => {
+      asked.push({ cmd, stdin: options?.stdin });
+      return { code: 0, stdout: `{"type":"system"}\n${JSON.stringify(answer)}\n`, stderr: "" };
+    };
+    expect(await claudeModels(run)).toEqual([
+      { value: "opus", label: "Opus 5.6", efforts: levels },
+      { value: "sonnet", label: "sonnet" },
+      { value: "fable", label: "fable" },
+      { value: "haiku", label: "Haiku 5.5", efforts: ["low", "high"] },
+    ]);
+    // It asks before any prompt, so nothing reaches a model.
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.stdin).not.toContain('"user"');
+  });
+
+  test("a Claude Code that doesn't answer leaves the aliases", async () => {
+    const bare = ["opus", "sonnet", "fable", "haiku"].map((one) => ({ value: one, label: one }));
+    const said =
+      (stdout: string): Exec =>
+      async () => ({ code: 1, stdout, stderr: "" });
+    expect(await claudeModels(said(""))).toEqual(bare);
+    expect(await claudeModels(said('{"type":"control_response","resp'))).toEqual(bare);
+    expect(await claudeModels(said('{"type":"control_response","response":null}'))).toEqual(bare);
+    expect(await claudeModels(() => Promise.reject(new Error("ENOENT")))).toEqual(bare);
   });
 
   test("cursor-agent models, read past its colours", async () => {

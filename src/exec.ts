@@ -11,6 +11,8 @@ export type ExecOptions = {
   env?: Record<string, string>;
   /** Ended after this long, as a failure; for as long as it takes when absent. */
   timeoutMs?: number;
+  /** What it reads, to the end; nothing when absent. */
+  stdin?: string;
 };
 export type Exec = (cmd: string[], options?: ExecOptions) => Promise<Result>;
 
@@ -27,6 +29,7 @@ export const exec: Exec = async (cmd, options) => {
     // One with a time limit is ended with all it started (proc-end.ts).
     detached: options?.timeoutMs !== undefined,
     ...(options?.env ? { env: { ...process.env, ...options.env } } : {}),
+    ...(options?.stdin === undefined ? {} : { stdin: new Blob([options.stdin]) }),
     stdout: "pipe",
     stderr: "pipe",
   });

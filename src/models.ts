@@ -3,7 +3,7 @@
 // text (the pattern's "What a run may do"), and the model is a matter of
 // cost. With nothing chosen, no flag is passed and the tool's own default
 // applies, the one the person gets at the keyboard.
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { AGENT_TOOLS, type AgentTool } from "./contract";
 import type { Exec } from "./exec";
@@ -112,6 +112,67 @@ export async function codexModels(home = homedir()): Promise<Listed[]> {
   }
 }
 
+/** What a program asks Claude Code before any prompt, as its own menu of models is filled. */
+const ASK_CLAUDE = `${JSON.stringify({
+  type: "control_request",
+  request_id: "models",
+  request: { subtype: "initialize" },
+})}\n`;
+const CLAUDE_MS = 15_000;
+
+/** The models in Claude Code's answer to it, by the name each is chosen with. */
+function claudeAnswer(stdout: string): Map<unknown, Record<string, unknown>> {
+  for (const line of stdout.split("\n")) {
+    if (!line.includes('"control_response"')) continue;
+    try {
+      const said = JSON.parse(line) as { response?: { response?: { models?: unknown } } } | null;
+      const models = said?.response?.response?.models;
+      if (!Array.isArray(models)) continue;
+      const known = models.filter(
+        (one: unknown): one is Record<string, unknown> => typeof one === "object" && one !== null,
+      );
+      return new Map(known.map((one) => [one.value, one]));
+    } catch {
+      // A line cut short, or not its answer.
+    }
+  }
+  return new Map();
+}
+
+/**
+ * Claude Code's aliases, each with the model it means today, as `Opus 5.6`.
+ * Claude Code says which itself; nothing is sent to a model, so it costs no
+ * tokens. In safe mode no hook, plugin or MCP server starts for it. One that
+ * doesn't answer, or not so, leaves the aliases bare.
+ */
+export async function claudeModels(run: Exec): Promise<Listed[]> {
+  const result = await run(
+    [
+      ...["claude", "-p", "--input-format", "stream-json"],
+      ...["--output-format", "stream-json", "--verbose", "--no-session-persistence"],
+    ],
+    {
+      cwd: tmpdir(),
+      env: { CLAUDE_CODE_SAFE_MODE: "1" },
+      stdin: ASK_CLAUDE,
+      timeoutMs: CLAUDE_MS,
+    },
+  ).catch(() => null);
+  const said = claudeAnswer(result?.stdout ?? "");
+  return CLAUDE_MODELS.map((alias): Listed => {
+    const { displayName, supportedEffortLevels } = said.get(alias) ?? {};
+    const isName = typeof displayName === "string" && /^[\w. ()-]{1,40}$/.test(displayName);
+    const efforts = CLAUDE_EFFORTS.filter(
+      (level) => Array.isArray(supportedEffortLevels) && supportedEffortLevels.includes(level),
+    );
+    return {
+      value: alias,
+      label: isName ? displayName : alias,
+      ...(efforts.length > 0 ? { efforts } : {}),
+    };
+  });
+}
+
 /** The models `cursor-agent models` lists for the account, one `id - Label` a line. */
 export async function cursorModels(run: Exec): Promise<Listed[]> {
   const result = await run(["cursor-agent", "models"]).catch(() => null);
@@ -127,7 +188,7 @@ export async function cursorModels(run: Exec): Promise<Listed[]> {
 
 /** What setup offers for a tool: its own default first, then its models. */
 export async function modelChoices(tool: AgentTool, run: Exec, home?: string): Promise<Listed[]> {
-  if (tool === "claude") return CLAUDE_MODELS.map((alias) => ({ value: alias, label: alias }));
+  if (tool === "claude") return await claudeModels(run);
   if (tool === "codex") return await codexModels(home);
   return await cursorModels(run);
 }

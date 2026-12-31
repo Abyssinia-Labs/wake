@@ -10,6 +10,8 @@ export type Method = "merge" | "squash" | "rebase";
 export type Pull = {
   repo: string;
   defaultBranch: string;
+  /** The commit the default branch is at: a tag or another branch can have its name. */
+  defaultHead: string;
   archived: boolean;
   /** Whether the sign-in here may write to the repository. */
   mayWrite: boolean;

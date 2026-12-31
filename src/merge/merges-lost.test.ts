@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { fakeApp, fakeGitHub, fix, HEAD, MADE, NEWER } from "../test-merge";
 import { allowing, DOMAIN, MINUTE, machine, no, yes } from "../test-merge-machine";
-import { NoAnswer } from "./github";
+import { NoAnswer } from "./gh";
 
 describe("GitHub's answer gets lost", () => {
   test("it is looked at before a word is said, and merged once", async () => {

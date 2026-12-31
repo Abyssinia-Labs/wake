@@ -391,7 +391,7 @@ default branch got, or `{ "merged": false, "why": "…" }` with one of:
 | `rights` | The GitHub sign-in on that machine can't see it or can't merge it. |
 | `diff` | Of an update: it changes more than the versions of dependencies. |
 | `major` | Of an update: it brings a new major version. |
-| `behind` | Of an update: the default branch moves on faster than its checks run. |
+| `behind` | Of an update: it still lacks commits of the default branch after Wake had it brought up to date five times. |
 | `branch` | It isn't what Wake may merge: not a fix's branch (or an update from one), not of that same repository, not into its default branch, or not the `branch` and `base` listed. |
 
 `merged: true` is also the answer when somebody else merged it with exactly
@@ -1245,15 +1245,18 @@ and by nothing that the app or the agent says of it:
   merges allow … --updates`), and named the checks that have to pass. That
   consent and the one for live fixes don't bring each other. This one doesn't
   need incidents.
-- Each named check passed on `head`, every other one that failed has passed
-  since, and none still runs. A named one that isn't there is waited for as
-  one that runs is.
-- Only `package.json` files and lockfiles (`bun.lock`, `package-lock.json`,
-  `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`) change, and none is
-  added, removed or renamed. In a `package.json` only versions of dependencies
-  it already has change, each written the same way (`1.2.3`, `^1.2.3` or
-  `~1.2.3`) and going up. In a lockfile no new line names a package from
-  outside npm's registry. Else it is `diff`.
+- Each named check passed on `head`, and none still runs. It counts only from
+  who reported it when its owner named it (the workflow or the app, as GitHub
+  has it); the same name from anybody else is one that failed. Every other
+  check that failed has passed since, run again by the same reporter. A named
+  one that isn't there is waited for as one that runs is.
+- Only `package.json`, `package-lock.json` and `bun.lock` files change, and none
+  is added, removed, renamed, a link or newly executable. In a `package.json`
+  only versions of dependencies it already has change, each written the same way
+  (`1.2.3`, `^1.2.3` or `~1.2.3`) and going up. A lockfile changes only in what
+  those versions and their dependencies need, names nothing new from outside
+  npm's registry, and fits the manifests it is for. What Wake can't read for
+  certain is a change like any other. Else it is `diff`.
 - No version leaves its major. Below 1.0 the minor counts as one, and below 0.1
   every step does. Else it is `major`.
 - `diff` and `major` are said at once, while checks may still run.
@@ -1262,10 +1265,13 @@ and by nothing that the app or the agent says of it:
   the head is another one then, so the app SHOULD list that one, under a new
   `id`, when it hears of it. As long as the app lists the old one, a head that
   GitHub itself made by merging the default branch into it (its signature says
-  so) is waited for. Any other head is `head`. After five times it is `behind`:
-  each merge commit in the pull request counts, and each time GitHub was asked
-  and hasn't done it. That is written down before GitHub is asked, so a lost
-  answer or a restart changes nothing, and it isn't asked again for ten minutes.
+  so) is waited for. Any other head is `head`. After five times it is `behind`,
+  counted for the pull request whatever its head: by the merge commits in it, or
+  by how often GitHub was asked, whichever is more. That is written down before
+  GitHub is asked, so a lost answer or a restart changes nothing, and it isn't
+  asked again for the same head for ten minutes.
+- Right before Wake has GitHub change the branch, as before a merge, it asks the
+  app for its list anew and reads its owner's consent again.
 
 A new version can be a bad one, and a check only finds what it looks for. An
 app MUST NOT list an update where the merge deploys to production, unless its
@@ -1274,7 +1280,8 @@ owner said so for that very repository.
 An approval that is taken back in the moment between the app's answer and
 GitHub's merge comes too late. And only the head is held to: the default
 branch can get other commits between Wake's look and the merge, as with any
-merge on GitHub. Where a push to the default branch deploys, the merge starts
+merge on GitHub. Of an update the change as a whole is judged, not each of its
+commits or what their messages say. Where a push to the default branch deploys, the merge starts
 that deploy, and an app SHOULD say so before.
 
 An incident Wake won't run ends `failed`, with a reason that says what to

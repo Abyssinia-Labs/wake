@@ -1,8 +1,10 @@
 // A dependency update for the merge tests, and what GitHub says of it.
+import type { NamedCheck, Source } from "./consent";
 import type { LiveFix } from "./contract-merge";
-import type { Asked } from "./merge/asked";
-import type { Change, Check, GitHubUpdates } from "./merge/github-update";
-import type { Changed } from "./merge/update-diff";
+import type { Ask, Asked } from "./merge/asked";
+import type { Check } from "./merge/checks";
+import type { Changed } from "./merge/files/judge-files";
+import type { Change, GitHubUpdates } from "./merge/github-update";
 import { fix, NEWER } from "./test-merge";
 
 export const FROM = "d".repeat(40);
@@ -16,10 +18,22 @@ export const update: LiveFix = {
 export const REFRESHED = NEWER;
 
 const zod = (version: string): string => JSON.stringify({ dependencies: { zod: version } });
-export const SAFE: Changed = { path: "package.json", before: zod("^4.5.4"), after: zod("^4.6.7") };
+export const SAFE: Changed = {
+  ...{ path: "package.json", isPlain: true },
+  ...{ before: zod("^4.5.4"), after: zod("^4.6.7") },
+};
 export const MAJOR: Changed = { ...SAFE, after: zod("^5.0.0") };
 
-export const passed = (name: string): Check => ({ name, state: "passed" });
+/** Who reports the checks there, and somebody else who may write to it. */
+export const CI: Source = { id: "app:1/workflow:2", name: "CI, GitHub Actions" };
+export const OTHER: Source = { id: "status:ada", name: "ada" };
+export const named = (...names: string[]): NamedCheck[] =>
+  names.map((name) => ({ name, from: CI }));
+export const check = (name: string, state: Check["state"], over: Partial<Check> = {}): Check => ({
+  ...{ name, state, from: CI, at: 1 },
+  ...over,
+});
+export const passed = (name: string): Check => check(name, "passed");
 
 export function fakeUpdates(start: Partial<{ behind: number; files: Changed[] }> = {}) {
   const at = {
@@ -64,11 +78,11 @@ export function fakeUpdates(start: Partial<{ behind: number; files: Changed[] }>
 }
 
 /** What a machine keeps on its disk, also when Wake is restarted. */
-export function fakeAsked(): Asked & { all: Map<string, number[]> } {
-  const all = new Map<string, number[]>();
+export function fakeAsked(): Asked & { all: Map<string, Ask[]> } {
+  const all = new Map<string, Ask[]>();
   return {
     all,
-    times: async (about) => all.get(about) ?? [],
-    add: async (about, at) => void all.set(about, [...(all.get(about) ?? []), at]),
+    of: async (pull) => all.get(pull) ?? [],
+    add: async (pull, ask) => void all.set(pull, [...(all.get(pull) ?? []), ask]),
   };
 }

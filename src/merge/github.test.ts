@@ -2,8 +2,9 @@
 // answers are gh's own, as it printed them for a real pull request.
 import { describe, expect, test } from "bun:test";
 import type { Spawned } from "../clean-git";
-import { fix, HEAD, MADE, NEWER, open } from "../test-merge";
-import { github, NoAnswer, pullOf } from "./github";
+import { BASE, fix, HEAD, MADE, NEWER, open } from "../test-merge";
+import { NoAnswer } from "./gh";
+import { github, pullOf } from "./github";
 import { judge } from "./judge";
 
 type Fields = Record<string, unknown>;
@@ -16,7 +17,7 @@ const answer = (pull: Fields = {}, repository: Fields = {}, baseRef: Fields = {}
       mergeCommitAllowed: true,
       squashMergeAllowed: true,
       rebaseMergeAllowed: true,
-      defaultBranchRef: { name: "main" },
+      defaultBranchRef: { name: "main", target: { oid: BASE } },
       ...repository,
       pullRequest: {
         state: "OPEN",

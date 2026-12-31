@@ -6,22 +6,24 @@ import { asLiveFixes, type LiveFix } from "../contract-merge";
 import { fakeApp, fakeGitHub, fix, HEAD, MADE } from "../test-merge";
 import { allowing, DOMAIN, MINUTE, machine, REPO } from "../test-merge-machine";
 import {
+  check,
   fakeAsked,
   fakeUpdates,
   MAJOR,
+  named,
+  OTHER,
   passed,
   REFRESHED,
   SAFE,
   update,
 } from "../test-merge-updates";
 import type { Asked } from "./asked";
-import { NoAnswer } from "./github";
-import type { Check } from "./github-update";
+import { NoAnswer } from "./gh";
 import type { Pull } from "./judge";
 import { WAIT_MS } from "./merges";
-import { MOST_REFRESHED, REFRESH_MS, standingOf } from "./updates";
+import { MOST_REFRESHED, REFRESH_MS } from "./updates";
 
-const updates = { [DOMAIN]: { [REPO]: ["web"] } };
+const updates = { [DOMAIN]: { [REPO]: named("web") } };
 /** Its owner allowed updates alone: no incidents, no live fixes. */
 const alone = allowing({ incidents: {}, merges: {}, updates });
 
@@ -94,10 +96,10 @@ describe("one is never the other", () => {
 test("what a person has to look at is said at once, while the checks still run", async () => {
   for (const [files, reason] of [
     [[MAJOR], "major"],
-    [[SAFE, { path: "src/auth.ts", before: "a", after: "b" }], "diff"],
+    [[SAFE, { path: "src/auth.ts", before: "a", after: "b", isPlain: true }], "diff"],
   ] as const) {
     const { hub, its, app, tick } = scene({ status: "BLOCKED" }, { files: [...files] });
-    its.at.checks = [{ name: "web", state: "runs" }];
+    its.at.checks = [check("web", "runs")];
     await tick();
     expect(app.told as unknown).toEqual(why(reason));
     expect(hub.made).toEqual([]);
@@ -110,26 +112,12 @@ test("what a person has to look at is said at once, while the checks still run",
 });
 
 describe("the checks", () => {
-  const web = (state: Check["state"]): Check => ({ name: "web", state });
-  test("each that was named has to pass, and none may fail", () => {
-    const cases: [Check[], string][] = [
-      [[web("passed")], "SUCCESS"],
-      // GitHub calls this one a failure as a whole.
-      [[web("skipped"), web("passed")], "SUCCESS"],
-      [[web("passed"), { name: "changelog", state: "skipped" }], "SUCCESS"],
-      [[web("passed"), { name: "e2e", state: "failed" }], "FAILURE"],
-      [[web("passed"), { name: "e2e", state: "failed" }, passed("e2e")], "SUCCESS"],
-      [[web("passed"), web("failed")], "FAILURE"],
-      [[web("passed"), { name: "e2e", state: "runs" }], "PENDING"],
-      [[web("skipped")], "PENDING"],
-      [[passed("e2e")], "PENDING"],
-      [[], "PENDING"],
-    ];
-    for (const [checks, stands] of cases) {
-      expect([checks, standingOf(checks, ["web"])]).toEqual([checks, stands]);
-    }
-    expect(standingOf([passed("web")], ["web", "types"])).toBe("PENDING");
-    expect(standingOf([passed("web")], [])).toBe("PENDING");
+  test("one reported by anybody else than who the owner named it from is the owner's to see", async () => {
+    const { its, hub, app, tick } = scene();
+    its.at.checks = [passed("web"), check("web", "passed", { from: OTHER })];
+    await tick();
+    expect(app.told as unknown).toEqual(why("checks"));
+    expect(hub.made).toEqual([]);
   });
 
   test("one that never comes is waited for, then it is the owner's", async () => {
@@ -285,7 +273,7 @@ describe("behind the default branch", () => {
 
 test("the files are read once for the same two commits, however long the checks run", async () => {
   const { its, tick } = scene();
-  its.at.checks = [{ name: "web", state: "runs" }];
+  its.at.checks = [check("web", "runs")];
   for (let i = 0; i < 3; i += 1) await tick(MINUTE);
   expect(its.calls.filter((call) => call === "change")).toHaveLength(3);
   expect(its.calls.filter((call) => call === "file package.json")).toHaveLength(1);

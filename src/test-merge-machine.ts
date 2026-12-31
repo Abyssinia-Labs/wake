@@ -1,7 +1,8 @@
 // A listener's Merges on a machine of the test's own, for the merge tests:
 // its clock, its config and what `wakectl merges` would show there.
 import { type Config, defaults } from "./config";
-import { type MergePlace, Merges, type MergesDeps } from "./merge/merges";
+import type { MergePlace } from "./merge/lists";
+import { Merges, type MergesDeps } from "./merge/merges";
 import type { Shown } from "./merge/shown";
 import { fix, MADE } from "./test-merge";
 import { fakeAsked, fakeUpdates } from "./test-merge-updates";

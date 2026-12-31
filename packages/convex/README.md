@@ -392,6 +392,7 @@ nothing: when GitHub tells you of its new head, list that under a new `id`.
 | `wake.forSubject(ctx, subject)` | Show each agent's latest summons where it was made: state, reason, `unclaimed` after thirty minutes, and `run` once Wake says it started (`name`, `tool`, `machine`, `startedAt`, and `session`, which only the agent's owner should see). |
 | `wake.forOwner(ctx, { owner, scope?, limit? })` | A person's runs list, outside the comments: their agents' summonses, newest first, without the dropped, each with its `target` and `run`. Check the caller is `owner`. |
 | `wake.places(ctx, agent)` / `wake.forgetPlace(ctx, { agent, place })` | An agent's machines, on your agents screen. |
+| `ctx.runQuery(components.wake.places.ofKey, { key })` | Which of them a place key is, when your `claim` or `finish` goes by the machine that called. Don't tell it from `lastSeenAt`, which moves at most every five minutes. |
 | `wake.devices(ctx, agent)` / `wake.forgetDevice(ctx, { agent, device })` | The devices watching an agent, for its owner to see and remove. |
 | `wake.revokeAgent(ctx, agent)` | In the same mutation that revokes an agent, for good: its keys open nothing at once, a code for it answers `403 agent_unavailable`, what waits is dropped and what runs fails. A revoked agent id can't pair again. |
 | `wake.deleteScope(ctx, scope)` | A tenant (workspace) is deleted: one batch of its rows; call again until `done`. Pass `scope` when you pair and summon. |

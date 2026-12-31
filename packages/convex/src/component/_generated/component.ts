@@ -165,6 +165,21 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         }>,
         Name
       >;
+      ofKey: FunctionReference<
+        "query",
+        "internal",
+        { key: string },
+        {
+          agent: string;
+          id: string;
+          lastSeenAt?: number;
+          machine: string;
+          pairedAt: number;
+          platform: string;
+          tool?: "claude" | "codex" | "cursor";
+        },
+        Name
+      >;
       pair: FunctionReference<
         "mutation",
         "internal",

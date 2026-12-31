@@ -21,6 +21,7 @@ import type { GitHubUpdates } from "./github-update";
 import { type Judged, judge } from "./judge";
 import { Lists, type MergePlace, type Watched } from "./lists";
 import { fixKey, has, nameOf, notAllowed } from "./named";
+import type { Registry } from "./registry";
 import { type Found, type Shown, wordsOf } from "./shown";
 import { Updates } from "./updates";
 
@@ -29,6 +30,7 @@ export type MergesDeps = {
   /** What a dependency update needs beside it. */
   updates: GitHubUpdates;
   asked: Asked;
+  registry: Registry;
   /** Read again before each merge, so taking the consent back holds at once. */
   readConfig: () => Promise<Config>;
   isPaused: () => boolean;
@@ -80,7 +82,7 @@ export class Merges {
   private readonly updates: Updates;
 
   constructor(private readonly o: MergesDeps) {
-    this.updates = new Updates(o.updates, o.asked, () => this.now());
+    this.updates = new Updates(o.updates, o.asked, o.registry, () => this.now());
     this.lists = new Lists({
       once: (about, line) => this.once(about, line),
       heard: (domain) => {
@@ -215,8 +217,11 @@ export class Merges {
   /** What GitHub says of it now, by the rule it is listed under. */
   private async judged(look: Look): Promise<Judged | { later: string } | { held: Held }> {
     const { fix, checks } = look;
+    const isUpdate = fix.rule === "update";
+    const stops = isUpdate ? await this.updates.stops(fix) : null;
+    if (stops) return stops;
     const seen = await this.o.github.look(fix);
-    if (fix.rule !== "update") return judge(fix, seen);
+    if (!isUpdate) return judge(fix, seen);
     return await this.updates.judge(fix, seen, checks, {
       held: () => this.held(look),
       mayList: (pull) => this.lists.mayList(pull),
@@ -237,6 +242,15 @@ export class Merges {
       return "stopped";
     }
     const look: Look = { one, fix, key, checks };
+    const step = await this.tryIt(look);
+    // A refusal may end it, so it has to hold by what the app and the owner say now.
+    const isRefused = typeof step === "object" && "outcome" in step && !step.outcome.merged;
+    return (isRefused ? await this.held(look) : null) ?? step;
+  }
+
+  /** Merges it when it may be, and says what became of it. */
+  private async tryIt(look: Look): Promise<Step | "withdrawn" | "stopped"> {
+    const { fix, key } = look;
     try {
       const judged = await this.judged(look);
       if (!("merge" in judged)) return this.found(judged, key);

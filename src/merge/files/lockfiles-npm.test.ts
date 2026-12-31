@@ -41,7 +41,7 @@ describe("package-lock.json", () => {
   const judge = (change: Case<Npm>[1]): Verdict => {
     const [was, is] = [npm("4.5.4", "a"), npm("4.6.7", "b")];
     change(is, was);
-    return npmLock(JSON.stringify(was), JSON.stringify(is));
+    return npmLock(JSON.stringify(was), JSON.stringify(is))?.verdict ?? "diff";
   };
   const of = (lock: Npm, key: string, fields: Fields): void => {
     lock.packages[key] = { ...lock.packages[key], ...fields };
@@ -112,6 +112,12 @@ describe("package-lock.json", () => {
           "a place outside",
           (is) => {
             is.packages["../node_modules/tiny"] = packed("tiny", "2.0.0", "u");
+          },
+        ],
+        [
+          "a place that only ends like one",
+          (is) => {
+            is.packages["xnode_modules/a/node_modules/tiny"] = packed("tiny", "2.0.0", "u");
           },
         ],
         [

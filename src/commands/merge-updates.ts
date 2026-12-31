@@ -71,8 +71,8 @@ export const consentLines = (repo: string, checks: readonly NamedCheck[]): strin
   `  · Only once this passed there: ${saidOf(checks)}`,
   "    A check of that name from anybody else holds it.",
   "  · Only package.json, package-lock.json and bun.lock files change. In a package.json versions only",
-  "    go up, none to a new major (below 1.0, a new minor). A lockfile may name nothing from outside",
-  "    npm's registry.",
+  "    go up, none to a new major (below 1.0, a new minor), and its lockfile goes along. What that",
+  "    says of a package is what npm's registry has published.",
   "  · It is on top of the default branch as it is then. The rest stays yours, and no run can do it.",
   `${mark.warn()} Wake can't tell a good version from a bad one: a package that somebody took over an hour ago`,
   "  passes too, as does any version of what your dependencies bring along, new majors among them.",
@@ -108,7 +108,8 @@ export async function mergeUpdates(
   }
   // Refused, nothing is asked.
   mayAllow(config, domain, repo, names);
-  // It is the owner's own yes: a script or a run, which has no terminal, can't give it.
+  // It is meant to be the owner's own yes. A run can't give it: its sandbox keeps Wake's folder
+  // from it. Another program that runs as the owner can, with a terminal of its own making.
   const io = (o.open ?? ownTerminal)();
   if (!io) {
     throw new Error(

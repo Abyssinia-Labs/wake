@@ -55,7 +55,7 @@ describe("GitHub's answer", () => {
       ),
     );
     expect((await checksAt(ask, update)).map((one) => `${one.name} ${one.state}`)).toEqual([
-      ...["web passed", "web skipped", "e2e runs", "lint failed", "deploy skipped"],
+      ...["web passed", "web cancelled", "e2e runs", "lint failed", "deploy skipped"],
       ...["ci/build passed", "ci/test runs", "ci/old failed"],
     ]);
     expect(asked[0]).toContain(`head=${HEAD}`);
@@ -138,6 +138,21 @@ describe("how they stand", () => {
     }
     const renamed = { ...CI, name: "Checks, GitHub Actions" };
     expect(standingOf([web("passed", { from: renamed })], named("web"))).toBe("SUCCESS");
+  });
+
+  test("a named one that was stopped holds until it has run again", () => {
+    const web_ = (state: Check["state"], at: number, from: Check["from"] = CI) =>
+      web(state, { at, from });
+    const all = (...checks: Check[]) => standingOf(checks, named("web"));
+    expect(all(web_("cancelled", 1))).toBe("PENDING");
+    // Beside one that passed before it or at the same moment, of another workflow say.
+    expect(all(web_("passed", 1), web_("cancelled", 2))).toBe("PENDING");
+    expect(all(web_("passed", 1), web_("cancelled", 1))).toBe("PENDING");
+    expect(all(web_("cancelled", 1), web_("passed", 2))).toBe("SUCCESS");
+    expect(all(web_("cancelled", 1), web_("failed", 2))).toBe("FAILURE");
+    expect(all(web_("cancelled", 1, OTHER), web_("passed", 2))).toBe("FAILURE");
+    // Any other that was stopped says nothing, as ever.
+    expect(all(web_("passed", 1), e2e("cancelled", 2))).toBe("SUCCESS");
   });
 
   test("another one that failed is made good only by the same one, run again since", () => {

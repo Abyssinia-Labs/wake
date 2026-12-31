@@ -5,6 +5,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { LOCKFILE, registry, type Tool } from "../../test-registry";
 import { bunLock, npmLock } from "./lockfiles";
+import { isAsPublished } from "./published";
 
 type Packages = Record<string, unknown>;
 /** Changes the packages of an update's lockfile; `old` are those of a version below the one it is from. */
@@ -49,6 +50,14 @@ const WAYS: Record<Tool, Way[]> = {
       },
       false,
     ],
+    [
+      "one that is said to be for no machine",
+      (is) => {
+        const [id, registry, info, hash] = is.zod as unknown[];
+        is.zod = [id, registry, { ...Object(info), cpu: "none" }, hash];
+      },
+      false,
+    ],
   ],
   npm: [
     ["as npm wrote it", () => undefined, true],
@@ -73,6 +82,23 @@ const WAYS: Record<Tool, Way[]> = {
       },
       false,
     ],
+    [
+      "the older one's hash",
+      (is, old) => {
+        const { integrity } = Object(old["node_modules/zod"]);
+        is["node_modules/zod"] = { ...Object(is["node_modules/zod"]), integrity };
+      },
+      false,
+    ],
+    [
+      "a need it doesn't have",
+      (is) => {
+        const its = Object(is["node_modules/zod"]);
+        const dependencies = { ...its.dependencies, hono: "^4.0.0" };
+        is["node_modules/zod"] = { ...its, dependencies };
+      },
+      false,
+    ],
   ],
 };
 
@@ -89,14 +115,21 @@ describe.each(Object.keys(LOCKFILE) as Tool[])("%s", (tool) => {
   test.skipIf(!Bun.which(tool))(
     "what passes is what is installed",
     async () => {
-      const judge = tool === "bun" ? bunLock : npmLock;
+      const read = tool === "bun" ? bunLock : npmLock;
+      const judge = (before: string, after: string) => {
+        const lock = read(before, after);
+        const isTrue = lock?.claims.every((one) =>
+          isAsPublished(one, there.published(one.name, one.version)),
+        );
+        return isTrue ? lock?.verdict : "diff";
+      };
       const [old, was, is] = [
         await there.install(tool, "4.5.3"),
         await there.install(tool, "4.5.4"),
         await there.install(tool, "4.6.7"),
       ];
       expect([old.code, was.code, is.code, is.says]).toEqual([0, 0, 0, is.says]);
-      for (const [what, change, passes] of WAYS[tool]) {
+      const held = WAYS[tool].map(async ([what, change, passes]) => {
         const lock = parsed(is.lockfile);
         change(lock.packages, parsed(old.lockfile).packages);
         const lockfile = JSON.stringify(lock, null, 2);
@@ -107,7 +140,8 @@ describe.each(Object.keys(LOCKFILE) as Tool[])("%s", (tool) => {
         if (passes) expect([what, made.code, ...got]).toEqual([what, 0, ...good]);
         // Bun installs an older one without a word, so nothing else would hold it.
         else if (tool === "bun") expect([what, ...got]).not.toEqual([what, ...good]);
-      }
+      });
+      await Promise.all(held);
     },
     60_000,
   );

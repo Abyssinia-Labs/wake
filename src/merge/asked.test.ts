@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HEAD, NEWER } from "../test-merge";
-import { askedIn } from "./asked";
+import { askedIn, HistoryUnread } from "./asked";
 
 const home = mkdtempSync(join(tmpdir(), "wake-asked-"));
 const file = join(home, "refreshes.json");
@@ -51,7 +51,7 @@ test("a file that can't be read isn't an empty one", async () => {
     JSON.stringify({ [A]: [good], [B]: [{ head: HEAD, at: "2" }] }),
   ]) {
     writeFileSync(file, text);
-    await expect(asked.of(A)).rejects.toThrow("refreshes.json can't be read");
-    await expect(asked.add(A, good, none)).rejects.toThrow("refreshes.json can't be read");
+    await expect(asked.of(A)).rejects.toBeInstanceOf(HistoryUnread);
+    await expect(asked.add(A, good, none)).rejects.toBeInstanceOf(HistoryUnread);
   }
 });

@@ -11,7 +11,16 @@ import { oneAtATime } from "../turns";
 /** `head`: the commit the pull request was at then. */
 export type Ask = { head: string; at: number };
 
-/** By pull request, `owner/name#12`. Each throws when what was kept can't be read: nobody knows then how often it was asked. */
+/** What was kept can't be read, so nobody knows how often GitHub was asked. Its message says what to do. */
+export class HistoryUnread extends Error {
+  constructor(file: string) {
+    super(
+      `Wake can't read how often it asked GitHub to bring pull requests up to date. Remove ${file}, and it counts anew`,
+    );
+  }
+}
+
+/** By pull request, `owner/name#12`. Each throws HistoryUnread when what was kept can't be read. */
 export type Asked = {
   /** Oldest first. */
   of(pull: string): Promise<Ask[]>;
@@ -31,20 +40,18 @@ async function read(file: string): Promise<Map<string, Ask[]>> {
   } catch (error) {
     // Nothing was ever asked.
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return new Map();
-    throw error;
+    throw new HistoryUnread(file);
   }
-  const unread = () =>
-    new Error(`Wake can't tell how often it asked GitHub: ${file} can't be read. Remove it?`);
   let raw: unknown;
   try {
     raw = JSON.parse(text);
   } catch {
-    throw unread();
+    throw new HistoryUnread(file);
   }
-  if (!isRecord(raw)) throw unread();
+  if (!isRecord(raw)) throw new HistoryUnread(file);
   return new Map(
     Object.entries(raw).map(([pull, asks]) => {
-      if (!Array.isArray(asks) || !asks.every(isAsk)) throw unread();
+      if (!Array.isArray(asks) || !asks.every(isAsk)) throw new HistoryUnread(file);
       return [pull, asks];
     }),
   );

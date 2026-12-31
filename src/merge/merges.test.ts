@@ -164,8 +164,8 @@ test("one that can't be done is said once, with its reason", async () => {
   const one = machine(hub.github);
   for (let i = 0; i < 3; i += 1) await one.tick({ [DOMAIN]: app.place }, MINUTE);
   expect([hub.calls, app.told]).toEqual([["look"], no("conflict") as never]);
-  // Nothing of the app's matters for that: it isn't asked for its list again.
-  expect(app.app.asked).toBe(0);
+  // Before it is said, that the app still lists it: it may end it there.
+  expect(app.app.asked).toBe(1);
   expect(one.notes).toEqual([
     "acme.dev: acme/widgets#12 not merged: it no longer applies to the default branch without a conflict",
   ]);

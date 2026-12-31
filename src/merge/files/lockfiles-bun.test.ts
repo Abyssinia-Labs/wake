@@ -54,7 +54,7 @@ describe("bun.lock", () => {
   const judge = (change: Case<Bun>[1]): Verdict => {
     const [was, is] = [bun("4.5.4", "a"), bun("4.6.7", "b")];
     change(is, was);
-    return bunLock(written(was), written(is));
+    return bunLock(written(was), written(is))?.verdict ?? "diff";
   };
 
   describe("an update", () => {
@@ -225,7 +225,7 @@ describe("bun.lock", () => {
 
   test("what two readers could take differently isn't read", () => {
     const [was, is] = [written(bun("4.5.4", "a")), written(bun("4.6.7", "b"))];
-    expect(bunLock(was, is)).toBe("ok");
+    expect(bunLock(was, is)?.verdict).toBe("ok");
     const twice = `"zod": ["zod@https://evil.dev/zod.tgz", "", {}, "${hash("x")}"],\n    "zod": [`;
     for (const other of [
       is.replace('"zod": [', twice),
@@ -237,7 +237,7 @@ describe("bun.lock", () => {
       "",
     ]) {
       expect(other).not.toBe(is);
-      expect([other, bunLock(was, other)]).toEqual([other, "diff"]);
+      expect([other, bunLock(was, other)]).toEqual([other, null]);
     }
   });
 });

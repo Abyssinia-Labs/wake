@@ -8,8 +8,18 @@ import { join } from "node:path";
 import type { Config } from "../config";
 import { fakeApp, fakeGitHub, NEWER } from "../test-merge";
 import { allowing, DOMAIN, MINUTE, machine, REPO } from "../test-merge-machine";
-import { fakeAsked, fakeUpdates, named, OTHER, update } from "../test-merge-updates";
-import { askedIn } from "./asked";
+import {
+  check,
+  fakeAsked,
+  fakeUpdates,
+  named,
+  OTHER,
+  published,
+  update,
+} from "../test-merge-updates";
+import { type Asked, askedIn } from "./asked";
+import { NoAnswer } from "./gh";
+import type { Registry } from "./registry";
 import { MOST_REFRESHED } from "./updates";
 
 const consent = (updates: Config["updates"]): Config =>
@@ -18,11 +28,11 @@ const alone = consent({ [DOMAIN]: { [REPO]: named("web") } });
 const home = mkdtempSync(join(tmpdir(), "wake-held-"));
 afterAll(() => rmSync(home, { recursive: true, force: true }));
 
-function scene(behind: number, asked: ReturnType<typeof askedIn> = fakeAsked()) {
+function scene(behind: number, asked: Asked = fakeAsked(), registry: Registry = published) {
   const hub = fakeGitHub({ branch: update.branch });
   const its = fakeUpdates({ behind });
   const app = fakeApp([update]);
-  const one = machine(hub.github, alone, { updates: its.hub, asked });
+  const one = machine(hub.github, alone, { updates: its.hub, asked, registry });
   const tick = (after = 0) => one.tick({ [DOMAIN]: app.place }, after);
   const asks = () => its.calls.filter((call) => call === "refresh").length;
   return { hub, its, app, one, tick, asks };
@@ -66,6 +76,37 @@ describe("while GitHub is looked at, and before anything changes there", () => {
     }
   });
 
+  test.each(cases)(
+    "%s, as it is written down that GitHub is asked: it isn't",
+    async (_, change) => {
+      const asked = fakeAsked();
+      const s = scene(1, {
+        of: asked.of,
+        add: async (...one) => {
+          await asked.add(...one);
+          change(s);
+        },
+      });
+      await s.tick();
+      expect([s.asks(), asked.all.size, s.app.told]).toEqual([0, 1, []]);
+    },
+  );
+
+  test.each(cases)("%s: nothing is refused by what held before", async (_, change) => {
+    const s = scene(0);
+    s.its.at.checks = [check("web", "failed")];
+    s.hub.hooks.look = () => change(s);
+    await s.tick();
+    expect([s.app.reports, s.one.shown.filter((one) => "outcome" in one)]).toEqual([[], []]);
+  });
+
+  test("the same refusal is said when all that still holds", async () => {
+    const s = scene(0);
+    s.its.at.checks = [check("web", "failed")];
+    await s.tick();
+    expect(s.app.told).toEqual([["up1", { merged: false, why: "checks" }]]);
+  });
+
   test("with nothing in the way it is", async () => {
     const [late, ready] = [scene(1), scene(0)];
     await late.tick();
@@ -98,14 +139,70 @@ describe("how often one is brought up to date", () => {
     expect([s.asks(), s.app.told]).toEqual([1, []]);
   });
 
-  test("with what was kept of it unreadable, GitHub isn't asked, and that is said once", async () => {
-    writeFileSync(join(home, "refreshes.json"), "{");
-    const s = scene(1, askedIn({ home }));
+  test("says neither more than it did, nor who did it", async () => {
+    const s = scene(1);
+    s.its.at.refreshed = MOST_REFRESHED;
     await s.tick();
-    await Bun.sleep(20);
-    await s.tick(60 * MINUTE);
-    await Bun.sleep(20);
-    expect([s.asks(), s.hub.made, s.app.told]).toEqual([0, [], []]);
-    expect(s.one.notes.filter((line) => line.includes("can't be read"))).toHaveLength(1);
+    expect([s.asks(), s.app.told]).toEqual([0, [["up1", { merged: false, why: "behind" }]]]);
+    expect(s.one.notes.join()).toContain("still behind the default branch after five tries");
+  });
+});
+
+describe("what was kept of it can't be read, or is of an earlier Wake", () => {
+  const file = join(home, "refreshes.json");
+  test.each([
+    ["cut off", "{"],
+    ["times alone", JSON.stringify({ [`${REPO}#12 ${update.head}`]: [1, 2] })],
+  ])("%s: wakectl merges says what to do, and GitHub is left alone", async (_, text) => {
+    writeFileSync(file, text);
+    const s = scene(1, askedIn({ home }));
+    const tick = async (after = 0) => {
+      await s.tick(after);
+      await Bun.sleep(15);
+    };
+    await tick();
+    const looked = s.hub.calls.length;
+    for (let i = 0; i < 4; i += 1) await tick(120 * MINUTE);
+    expect([s.asks(), s.hub.made, s.app.told, s.hub.calls.length]).toEqual([0, [], [], looked]);
+    expect(s.one.shown.map((one) => "later" in one && one.later)).toContainEqual(
+      expect.stringContaining(`Remove ${file}`),
+    );
+    expect(s.one.notes.filter((line) => line.includes(`Remove ${file}`))).toHaveLength(1);
+
+    rmSync(file);
+    await tick(120 * MINUTE);
+    expect(s.asks()).toBe(1);
+  });
+
+  test("one that has all of the default branch needs none of it", async () => {
+    writeFileSync(file, "{");
+    const s = scene(0, askedIn({ home }));
+    await s.tick();
+    expect(s.hub.made).toHaveLength(1);
+  });
+});
+
+describe("npm's registry", () => {
+  test("says something else than the lockfile: a person looks at it", async () => {
+    const s = scene(0, fakeAsked(), async (name, version) => {
+      const its = await published(name, version);
+      return { published: { ...Object(its?.published), dependencies: { evil: "*" } } };
+    });
+    await s.tick();
+    expect([s.hub.made, s.app.told]).toEqual([[], [["up1", { merged: false, why: "diff" }]]]);
+  });
+
+  test("doesn't answer: nothing is merged or refused, and it is tried again", async () => {
+    const at = { isDown: true };
+    const s = scene(0, fakeAsked(), async (name, version) => {
+      if (at.isDown) throw new NoAnswer("npm's registry didn't say what zod@4.6.7 is");
+      return await published(name, version);
+    });
+    await s.tick();
+    expect([s.hub.made, s.app.told]).toEqual([[], []]);
+    expect(s.one.notes.join()).toContain("not known yet: npm's registry didn't say");
+    at.isDown = false;
+    await s.tick(2 * MINUTE);
+    expect(s.hub.made).toHaveLength(1);
   });
 });

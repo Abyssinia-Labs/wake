@@ -19,11 +19,12 @@ import {
 
 /**
  * `from` is null where GitHub doesn't say who reported it, `at` when it ended
- * or, while it runs, 0. `skipped` says nothing either way.
+ * or, while it runs, 0. `skipped` says nothing either way, and `cancelled` that
+ * nobody waited for what it would have said.
  */
 export type Check = {
   name: string;
-  state: "passed" | "failed" | "runs" | "skipped";
+  state: "passed" | "failed" | "runs" | "skipped" | "cancelled";
   from: Source | null;
   at: number;
 };
@@ -43,8 +44,13 @@ export const CHECKS = `statusCheckRollup {
   }
 }`;
 
-/** Skipped, or stopped for a newer run of the same: it says nothing either way. */
-const NOTHING_SAID = ["SKIPPED", "NEUTRAL", "CANCELLED", "STALE"];
+/** How a check ended, where it didn't fail. */
+const ENDED: Record<string, Check["state"]> = {
+  SUCCESS: "passed",
+  ...{ SKIPPED: "skipped", NEUTRAL: "skipped" },
+  // Stopped, for a newer run of the same or by hand.
+  ...{ CANCELLED: "cancelled", STALE: "cancelled" },
+};
 
 const timeOf = (v: unknown): number => {
   const at = Date.parse(text(v));
@@ -87,10 +93,7 @@ function checkOf(v: unknown): Check {
   if (kind !== "CheckRun") throw new NoAnswer("GitHub named a kind of check Wake doesn't know");
   const its = { name: text(one.name), from: reporterOf(one.checkSuite) };
   if (text(one.status) !== "COMPLETED") return { ...its, state: "runs", at: 0 };
-  const ended = text(one.conclusion);
-  const at = timeOf(one.completedAt);
-  if (ended === "SUCCESS") return { ...its, state: "passed", at };
-  return { ...its, state: NOTHING_SAID.includes(ended) ? "skipped" : "failed", at };
+  return { ...its, state: ENDED[text(one.conclusion)] ?? "failed", at: timeOf(one.completedAt) };
 }
 
 /** All checks of a commit asked for with CHECKS. */
@@ -134,25 +137,29 @@ export async function checksAt(gh: Gh, { repo, head }: LiveFix): Promise<Check[]
  */
 export function standingOf(checks: readonly Check[], named: readonly NamedCheck[]): string {
   if (checks.some((one) => one.state === "runs")) return "PENDING";
-  const said = checks.filter((one) => one.state !== "skipped");
-  const holds = said.some((one) => {
-    const its = named.filter(({ name }) => name === one.name);
+  const sourceOf = (name: string) => named.find((one) => one.name === name)?.from.id;
+  const isMended = (one: Check) => checks.some((other) => isMendedBy(one, other));
+  const isNamed = (one: Check) => sourceOf(one.name) !== undefined && one.state !== "skipped";
+  const holds = checks.some((one) =>
     // One the owner named never fails and passes, and nobody else reports it.
-    if (its.length > 0) {
-      return one.state === "failed" || its.some(({ from }) => from.id !== one.from?.id);
-    }
-    return one.state === "failed" && !said.some((other) => isMendedBy(one, other));
-  });
+    isNamed(one)
+      ? one.state === "failed" || sourceOf(one.name) !== one.from?.id
+      : one.state === "failed" && !isMended(one),
+  );
   if (holds) return "FAILURE";
-  // One that isn't there yet may still come.
-  const isMissing = named.some(({ name }) => !said.some((one) => one.name === name));
-  return named.length === 0 || isMissing ? "PENDING" : "SUCCESS";
+  const hasPassed = ({ name }: NamedCheck) =>
+    checks.some((one) => one.name === name && one.state === "passed");
+  // One that isn't there yet may still come, and one that was stopped may be run again.
+  const isWaited = checks.some(
+    (one) => isNamed(one) && one.state === "cancelled" && !isMended(one),
+  );
+  return named.length === 0 || isWaited || !named.every(hasPassed) ? "PENDING" : "SUCCESS";
 }
 
 /** Run again since, by the same, and passed. */
-const isMendedBy = (failed: Check, other: Check): boolean =>
+const isMendedBy = (one: Check, other: Check): boolean =>
   other.state === "passed" &&
-  other.name === failed.name &&
-  failed.from !== null &&
-  other.from?.id === failed.from.id &&
-  other.at > failed.at;
+  other.name === one.name &&
+  one.from !== null &&
+  other.from?.id === one.from.id &&
+  other.at > one.at;

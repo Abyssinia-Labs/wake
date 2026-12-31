@@ -3,19 +3,23 @@
 // approved its commit, so Wake reads the change itself: what the app or the
 // agent says of it counts for nothing. Pure: github-update.ts fetches it.
 // Whatever isn't clearly such an update is a person's to look at.
-import { bunLock, npmLock } from "./lockfiles";
+import { bunLock, changedRanges, type Lock, npmLock } from "./lockfiles";
+import type { Claim } from "./published";
 import { type JsonObject, readObject } from "./read-json";
-import { LISTS, step, type Verdict, worst } from "./versions";
+import { areTogether, type LockAt, type ManifestAt } from "./together";
+import { LISTS, type Range, step, type Verdict, worst } from "./versions";
 
 /** One file the pull request changes, whole, on both sides. `isPlain`: no link and nothing that became executable. */
 export type Changed = { path: string; before: string; after: string; isPlain: boolean };
 
 /**
- * The files an update may change, and who reads each. Another lockfile is a
- * person's to look at until it has a reader of its own here.
+ * What was found: what a person has to look at, or nothing but versions, as
+ * long as what the lockfiles say of `claims` is true (registry.ts).
  */
-const READERS: Record<string, (before: string, after: string) => Verdict> = {
-  "package.json": manifest,
+export type Files = { why: "diff" | "major" } | { claims: Claim[] };
+
+/** Who reads each lockfile. Another one is a person's to look at until it has a reader of its own here. */
+const LOCKFILES: Record<string, (before: string, after: string) => Lock | null> = {
   "package-lock.json": npmLock,
   "bun.lock": bunLock,
 };
@@ -23,7 +27,8 @@ const nameOf = (path: string): string => path.split("/").at(-1) ?? "";
 
 /** Whether an update may change this file at all. */
 export const isUpdateFile = (path: string): boolean =>
-  !path.split("/").includes("node_modules") && Object.hasOwn(READERS, nameOf(path));
+  !path.split("/").includes("node_modules") &&
+  (nameOf(path) === "package.json" || Object.hasOwn(LOCKFILES, nameOf(path)));
 
 type Listed = { value: string; from: number; to: number };
 
@@ -49,12 +54,12 @@ function without(text: string, versions: readonly Listed[]): string {
 }
 
 /** Its very text is the same but for the versions it lists, and each of those is a step on at most. */
-function manifest(before: string, after: string): Verdict {
+function manifest(before: string, after: string): { verdict: Verdict; ranges: Range[] } | null {
   const [was, is] = [readObject(before), readObject(after)];
-  if (!was || !is) return "diff";
+  if (!was || !is) return null;
   const [old, now] = [versionsIn(was), versionsIn(is)];
-  if (old.length !== now.length || without(before, old) !== without(after, now)) return "diff";
-  return worst(
+  if (old.length !== now.length || without(before, old) !== without(after, now)) return null;
+  const verdict = worst(
     old.map((one, i) => {
       const other = now[i];
       // As it is written, too: a version needs no escape.
@@ -63,16 +68,25 @@ function manifest(before: string, after: string): Verdict {
       return other && raw === `"${other.value}"` ? step(one.value, other.value) : "diff";
     }),
   );
+  return { verdict, ranges: changedRanges(was, is) };
 }
 
-/** Null when Wake may merge it as an update; else what a person has to look at. */
-export function judgeFiles(files: readonly Changed[]): "diff" | "major" | null {
-  if (files.length === 0) return "diff";
-  const found = worst(
-    files.map(({ path, before, after, isPlain }) => {
-      const read = isUpdateFile(path) && isPlain ? READERS[nameOf(path)] : undefined;
-      return read ? read(before, after) : "diff";
-    }),
-  );
-  return found === "ok" ? null : found;
+/** What the files of a change come to together. */
+export function judgeFiles(files: readonly Changed[]): Files {
+  const manifests: ManifestAt[] = [];
+  const locks: LockAt[] = [];
+  const found: Verdict[] = files.map(({ path, before, after, isPlain }) => {
+    if (!isUpdateFile(path) || !isPlain) return "diff";
+    const lock = LOCKFILES[nameOf(path)]?.(before, after);
+    if (lock) locks.push({ path, lock });
+    const its = lock === undefined ? manifest(before, after) : null;
+    if (its) manifests.push({ path, ranges: its.ranges });
+    return lock?.verdict ?? its?.verdict ?? "diff";
+  });
+  const verdict = worst(found);
+  if (files.length === 0 || verdict === "diff" || !areTogether(manifests, locks)) {
+    return { why: "diff" };
+  }
+  if (verdict === "major") return { why: "major" };
+  return { claims: locks.flatMap((one) => one.lock.claims) };
 }

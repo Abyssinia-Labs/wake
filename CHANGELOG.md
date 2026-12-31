@@ -53,12 +53,14 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
   <owner/name> --updates --check <name>`, an app that has your agent update dependencies can have
   Wake merge the pull request with nobody looking. Wake reads the change on GitHub itself: only
   `package.json`, `package-lock.json` and `bun.lock` files, only versions that go up there, none to
-  a new major, each check you named passed as reported by who reports it now, and all of it on top
-  of the default branch as it is then, which Wake brings in first when it is missing. Anything else
-  stays yours, with the reason in `wakectl merges`. That is about the versions in `package.json`:
-  what they bring along can move further in the lockfile, and Wake can't tell a good new version
-  from a bad one. It asks you first, in a terminal. It is apart from the consent to merge live
-  fixes, and nothing changes until you allow it.
+  a new major, each with its lockfile, and only packages that lockfile describes as npm's registry
+  has them published, each check you named passed as reported by who reports it now, and all of it
+  on top of the default branch as it is then, which Wake brings in first when it is missing.
+  Anything else stays yours, with the reason in `wakectl merges`. That is about the versions in
+  `package.json`: what they bring along can move further in the lockfile, and Wake can't tell a
+  good new version from a bad one. It asks you first, in a terminal, and a repository without one
+  of those lockfiles stays yours. It is apart from the consent to merge live fixes, and nothing
+  changes until you allow it.
 
 ## 0.8.0 — 2026-12-30
 

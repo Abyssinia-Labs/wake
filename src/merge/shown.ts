@@ -72,7 +72,7 @@ const WHY: Record<Exclude<NotMerged, "rights">, string> = {
   branch: "it isn't from a branch of that repository that Wake may merge into its default branch",
   diff: "it changes more than the versions of dependencies",
   major: "it brings a new major version, which may break something",
-  behind: "it still isn't up to date with the default branch after Wake asked GitHub five times",
+  behind: "it is still behind the default branch after five tries to bring it up to date",
 };
 
 /** What was found, in words for the log and for `wakectl merges`, to be read after the pull request's name. */

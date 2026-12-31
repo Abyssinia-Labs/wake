@@ -95,8 +95,8 @@ describe("one is never the other", () => {
 
 test("what a person has to look at is said at once, while the checks still run", async () => {
   for (const [files, reason] of [
-    [[MAJOR], "major"],
-    [[SAFE, { path: "src/auth.ts", before: "a", after: "b", isPlain: true }], "diff"],
+    [MAJOR, "major"],
+    [[...SAFE, { path: "src/auth.ts", before: "a", after: "b", isPlain: true }], "diff"],
   ] as const) {
     const { hub, its, app, tick } = scene({ status: "BLOCKED" }, { files: [...files] });
     its.at.checks = [check("web", "runs")];
@@ -215,9 +215,10 @@ describe("behind the default branch", () => {
   test("it is written down before GitHub is asked, and not asked when it can't be", async () => {
     const s = scene({}, { behind: 1 });
     const asked = fakeAsked();
-    s.its.hooks.refresh = () => expect([...asked.all.values()]).toEqual([[expect.any(Number)]]);
+    const kept: unknown[] = [];
+    s.its.hooks.refresh = () => void kept.push(...asked.all);
     await (await restart(s, asked)).tick({ [DOMAIN]: s.app.place });
-    expect(asks(s)).toBe(1);
+    expect(kept).toEqual([[`${REPO}#${update.pull}`, [{ head: HEAD, at: expect.any(Number) }]]]);
 
     const full = { ...fakeAsked(), add: () => Promise.reject(new Error("disk full")) };
     const next = scene({}, { behind: 1 });

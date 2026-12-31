@@ -451,34 +451,49 @@ wakectl merges remove acme/widgets --updates              # take it back
 ```
 
 It looks up who reports each check there, says what you are about to allow, and
-asks for a yes in a terminal, so run it yourself. `acme/widgets` has to be approved (`wakectl repos
-allow`), and its incidents don't have to be. Wake reads the change on GitHub itself, whatever the app or
-the agent says of it, and merges only when all of it holds, beside what holds
-for a fix:
+asks for a yes in a terminal, so run it yourself. That keeps a run out, whose
+sandbox can't reach Wake's settings. It doesn't keep out another program that
+runs as you: one that can type into a terminal, or change your files, could say
+yes too. `acme/widgets` has to be approved (`wakectl repos allow`), and its
+incidents don't have to be. Wake reads the change on GitHub itself, whatever
+the app or the agent says of it, and merges only when all of it holds, beside
+what holds for a fix:
 
-- Each check you named passed, nothing else failed, and nothing still runs. A
-  check counts only from who reported it when you named it: the workflow or the
-  app that `wakectl merges` shows beside it. After you move one, allow it again.
+- Each check you named passed, nothing else failed, and nothing still runs. One
+  that was cancelled has to run again. A check counts only from who reported it
+  when you named it: the workflow or the app that `wakectl merges` shows beside
+  it. After you move one, allow it again.
 - Only `package.json`, `package-lock.json` and `bun.lock` files change. In a
-  `package.json` that is no script, no new or removed dependency and no override.
-  In a lockfile it is what those versions and their dependencies need, and
-  nothing from outside npm's registry. pnpm's and Yarn's lockfiles and
-  `npm-shrinkwrap.json` stay yours to look at.
-- The versions in `package.json` only go up, and none to a new major. Below 1.0 a
-  new minor counts as one. What they bring along isn't held to that: a lockfile can
-  bring in any package that npm has as somebody's dependency, also a new major or
-  an older one.
+  `package.json` that is no script, no new or removed dependency and no
+  override. pnpm's and Yarn's lockfiles and `npm-shrinkwrap.json` stay yours to
+  look at.
+- A version raised in a `package.json` is raised in its lockfile too, and what
+  that installs for it comes from npm's registry. So a repository without one
+  of those lockfiles is always yours.
+- What a lockfile says of each new package is what npm's registry has published
+  under that name and version: Wake asks it for every one, with nothing about
+  you in it. While it doesn't answer, Wake waits.
+- The versions in `package.json` only go up, and none to a new major. Below 1.0
+  a new minor counts as one. What they bring along isn't held to that: a
+  lockfile can bring in any package that npm has, also a new major or an older
+  one.
 - It has all of your default branch in it. When it hasn't, Wake brings it up to
-  date first, five times at most, and waits for the checks to run on that. The
-  default branch can still move between that look and the merge.
+  date first and waits for the checks to run on that, up to five times from
+  each of your machines. The default branch can still move between that look
+  and the merge.
 
-Anything else stays yours, and the app and `wakectl merges` say why. That
-includes a lockfile that names any other address, such as a package's new
-funding page. Wake reads what the change comes to, not its commits one by one or
-what their messages say. What this can't tell is whether a new version is a good one: a package that was taken over
-an hour ago passes as well as any. A minimum age for new releases helps there,
-such as `minimumReleaseAge` in Bun's `bunfig.toml`. Leave a repository out where
-the merge deploys to production, unless you want exactly that.
+Anything else stays yours, and the app and `wakectl merges` say why. Notes for
+people in npm's lockfile, such as a licence or a funding address, may change
+with a version and aren't looked at. Nor are the single commits and what their
+messages say: Wake reads what the change comes to. A repository whose checks
+want more in the same pull request, such as a line in a changelog, always
+leaves its updates to you, and Wake's own is one.
+
+What this can't tell is whether a new version is a good one: a package that was
+taken over an hour ago passes as well as any. A minimum age for new releases
+helps there, such as `minimumReleaseAge` in Bun's `bunfig.toml`. Leave a
+repository out where the merge deploys to production, unless you want exactly
+that.
 
 **Worktrees are tidied.** The listener removes the run worktrees it made
 once they are finished with: a day after their branch is merged (squash

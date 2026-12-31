@@ -5,12 +5,13 @@
 // branch as it is now, since two updates that pass apart can break each other.
 import type { NamedCheck } from "../consent";
 import type { LiveFix } from "../contract-merge";
-import type { Asked } from "./asked";
+import { type Ask, type Asked, HistoryUnread } from "./asked";
 import { standingOf } from "./checks";
-import { isUpdateFile, judgeFiles } from "./files/judge-files";
+import { type Files, isUpdateFile, judgeFiles } from "./files/judge-files";
 import { type GitHubUpdates, TooMany } from "./github-update";
 import { type Judged, judge, type Pull } from "./judge";
 import { nameOf } from "./named";
+import { Published, type Registry } from "./registry";
 
 /** How often one pull request is brought up to date, at any of its commits, before it is a person's. */
 export const MOST_REFRESHED = 5;
@@ -32,11 +33,43 @@ export class Updates {
   /** What was found of a change between two commits, which is that for good. */
   private readonly judged = new Map<string, "diff" | "major" | null>();
 
+  private readonly published: Published;
+  /** Pull requests that wait for `refreshes.json` to be readable again. */
+  private readonly stuck = new Set<string>();
+
   constructor(
     private readonly hub: GitHubUpdates,
     private readonly asked: Asked,
+    registry: Registry,
     private readonly now: () => number,
-  ) {}
+  ) {
+    this.published = new Published(registry);
+  }
+
+  /** Why GitHub doesn't have to be asked at all about this one now; null when it does. */
+  async stops(fix: LiveFix): Promise<{ later: string } | null> {
+    if (!this.stuck.has(nameOf(fix))) return null;
+    return await this.withHistory(fix, async () => null);
+  }
+
+  /** Runs `then`, or says what has to be done first when what was asked before can't be read. */
+  private async withHistory<T>(
+    fix: LiveFix,
+    then: (asks: Ask[]) => Promise<T>,
+  ): Promise<T | { later: string }> {
+    const pull = nameOf(fix);
+    try {
+      const its = await then(await this.asked.of(pull));
+      this.stuck.delete(pull);
+      return its;
+    } catch (error) {
+      if (!(error instanceof HistoryUnread)) throw error;
+      this.stuck.add(pull);
+      return {
+        later: `not merged yet: it lacks commits of the default branch, and ${error.message}`,
+      };
+    }
+  }
 
   /** `named`: the checks that have to pass, from this machine's owner. */
   async judge<T>(
@@ -81,7 +114,9 @@ export class Updates {
           (one) => one.status === "modified" && isUpdateFile(one.path),
         );
         // Read only when all of them may change at all.
-        found = its ? judgeFiles(await this.files(fix, change)) : "diff";
+        const files: Files = its ? judgeFiles(await this.files(fix, change)) : { why: "diff" };
+        if ("why" in files) found = files.why;
+        else found = (await this.published.areTrue(files.claims)) ? null : "diff";
         this.judged.set(key, found);
       }
       if (found) return no(found);
@@ -90,8 +125,16 @@ export class Updates {
       throw error;
     }
     if (behind === 0) return judged;
-    const pull = nameOf(fix);
-    const asks = await this.asked.of(pull);
+    return await this.withHistory(fix, (asks) => this.refresh(fix, refreshed, asks, leave));
+  }
+
+  /** Has GitHub bring it up to date, unless it still has to or has done so often enough. */
+  private async refresh<T>(
+    fix: LiveFix,
+    refreshed: number,
+    asks: readonly Ask[],
+    leave: Leave<T>,
+  ): Promise<Found<T>> {
     const ofThis = asks.filter((one) => one.head === fix.head);
     if (this.now() - (ofThis.at(-1)?.at ?? Number.NEGATIVE_INFINITY) < REFRESH_MS) {
       return {
@@ -101,9 +144,13 @@ export class Updates {
     // What GitHub did of it is in the branch, unless somebody rewrote that; what it was asked is kept here.
     const times = Math.max(asks.length, refreshed + ofThis.length);
     if (times >= MOST_REFRESHED) return no("behind");
+    // Held already, it isn't counted.
     const held = await leave.held();
     if (held !== null) return { held };
-    await this.asked.add(pull, { head: fix.head, at: this.now() }, leave.mayList);
+    await this.asked.add(nameOf(fix), { head: fix.head, at: this.now() }, leave.mayList);
+    // And again: writing that down took its time, and this is what counts.
+    const heldSince = await leave.held();
+    if (heldSince !== null) return { held: heldSince };
     await this.hub.refresh(fix);
     return {
       later: "not merged yet, because Wake brings it up to date with the default branch first",

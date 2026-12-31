@@ -17,6 +17,9 @@ export const LISTS = [
   "peerDependencies",
 ];
 
+/** One range that a manifest has, after the change, in one of LISTS. */
+export type Range = { list: string; name: string; range: string };
+
 type Version = { operator: string; parts: [number, number, number] };
 
 /** `1.2.3`, `^1.2.3` or `~1.2.3`; null for a tag, a range, a prerelease, an address or an alias. */

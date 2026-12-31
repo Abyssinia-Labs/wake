@@ -97,7 +97,11 @@ export async function registry() {
     const args =
       tool === "bun"
         ? [process.execPath, "install", "--ignore-scripts", ...frozen]
-        : ["npm", lockfile === undefined ? "install" : "ci", "--registry", origin, "--no-audit"];
+        : [
+            ...["npm", lockfile === undefined ? "install" : "ci", "--registry", origin],
+            // A wrong hash isn't tried for minutes.
+            ...["--no-audit", "--no-fund", "--fetch-retries=0"],
+          ];
     const { code, says } = await run(args, at);
     /** The version that the app, or its package, gets when it asks for `name`. */
     const gets = (folder: "" | "packages/ui", name: string): string | null => {
@@ -118,5 +122,7 @@ export async function registry() {
     await server.stop(true);
     rmSync(home, { recursive: true, force: true });
   };
-  return { install, close, origin };
+  /** What it says of one version. */
+  const published = (name: string, version: string): unknown => about.get(name)?.[version];
+  return { install, close, origin, published };
 }

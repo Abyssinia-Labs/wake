@@ -53,7 +53,11 @@ export async function setupNow(): Promise<SetupJson> {
   const config = await loadConfig();
   const found = await probe();
   const choices: Partial<Record<AgentTool, Listed[]>> = {};
-  for (const tool of pairedTools(config)) choices[tool] = await modelChoices(tool, exec);
+  await Promise.all(
+    pairedTools(config).map(async (tool) => {
+      choices[tool] = await modelChoices(tool, exec);
+    }),
+  );
   return setupJson({
     machine: await machineChecks(exec, found),
     config,

@@ -44,6 +44,10 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
   `gh` sign-in: it merges only at exactly the commit that is live, only from an incident's fix
   branch, and never past a check, a review or a rule. `wakectl merges` says what it merged, and why
   something wasn't or what it waits for. No agent's run can do it, and nothing changes until you allow it.
+- **The list of models says which version of Claude each one is.** Setup, and Wake for Mac's list of
+  models, showed only `opus` or `sonnet`. Now each also says the model it means today, such as Opus
+  5.6, and the efforts that one takes. Claude Code says so itself, without using tokens. The choice
+  still follows the newest one.
 - **`wakectl status` says where Wake merges a live fix.** With `--json` it is `merges`, by app.
 - **Wake can merge safe dependency updates, where you allow it.** After `wakectl merges allow
   <owner/name> --updates --check <name>`, an app that has your agent update dependencies can have

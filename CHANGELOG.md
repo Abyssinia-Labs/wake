@@ -8,6 +8,8 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
 
 ## Unreleased
 
+## 0.9.0 — 2026-12-30
+
 ### Added
 
 - **Wake can look at a fix on staging itself, where you allow it.** After `wakectl staging allow
@@ -60,7 +62,7 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
   `package.json`: what they bring along can move further in the lockfile, and Wake can't tell a
   good new version from a bad one. It asks you first, in a terminal, and a repository without one
   of those lockfiles stays yours. It is apart from the consent to merge live fixes, and nothing
-  changes until you allow it.
+  changes until you allow it. The app has to offer it too, and Gatherd doesn't yet.
 
 ## 0.8.0 — 2026-12-30
 

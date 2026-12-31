@@ -8,7 +8,11 @@ import { type Check, type GitHubUpdates, TooMany } from "./github-update";
 import { type Judged, judge, type Pull } from "./judge";
 import { isUpdateFile, judgeDiff } from "./update-diff";
 
-/** How often Wake brings one pull request up to date before it is a person's. */
+/**
+ * How often one pull request is brought up to date before it is a person's.
+ * What GitHub has done of it is counted there, so a lost answer or a restart
+ * forgets none.
+ */
 export const MOST_REFRESHED = 5;
 
 /**
@@ -32,8 +36,8 @@ const no = (why: "diff" | "major" | "behind"): Judged => ({ outcome: { merged: f
 export class Updates {
   /** What was found of a change between two commits, which is that for good. */
   private readonly judged = new Map<string, "diff" | "major" | null>();
-  /** The heads each pull request had when Wake brought it up to date. */
-  private readonly refreshed = new Map<string, Set<string>>();
+  /** How often GitHub was asked to bring a commit up to date. It says yes first, and does it later or never. */
+  private readonly asked = new Map<string, number>();
 
   constructor(private readonly hub: GitHubUpdates) {}
 
@@ -44,9 +48,11 @@ export class Updates {
     named: readonly string[],
   ): Promise<Judged | { later: string }> {
     if (seen?.state !== "OPEN") return judge(fix, seen);
-    const heads = this.refreshed.get(pullKey(fix)) ?? new Set<string>();
     if (seen.head !== fix.head) {
-      if (!heads.has(fix.head)) return judge(fix, seen);
+      const judged = judge(fix, seen);
+      const isMoved =
+        "outcome" in judged && !judged.outcome.merged && judged.outcome.why === "head";
+      if (!isMoved || !(await this.hub.isRefreshed(fix, seen.head))) return judged;
       return { later: "brought up to date, and waits for the app to list its new commit" };
     }
     const checks = standingOf(await this.hub.checks(fix), named);
@@ -55,18 +61,15 @@ export class Updates {
     const judged = judge(fix, { ...seen, checks, ...(passed ? { status: "CLEAN" } : {}) });
     const goesOn = "merge" in judged || ("wait" in judged && judged.wait === "checks");
     // While the checks run, the rest is found out already: nobody waits two hours to hear "major".
-    return goesOn ? await this.change(fix, heads, judged) : judged;
+    return goesOn ? await this.change(fix, judged) : judged;
   }
 
-  private async change(
-    fix: LiveFix,
-    heads: Set<string>,
-    judged: Judged,
-  ): Promise<Judged | { later: string }> {
+  private async change(fix: LiveFix, judged: Judged): Promise<Judged | { later: string }> {
     let behind: number;
+    let refreshed: number;
     try {
       const change = await this.hub.change(fix);
-      behind = change.behind;
+      ({ behind, refreshed } = change);
       const key = `${fix.repo} ${change.from} ${fix.head}`;
       let found = this.judged.get(key);
       if (found === undefined) {
@@ -83,9 +86,12 @@ export class Updates {
       throw error;
     }
     if (behind === 0) return judged;
-    if (heads.size >= MOST_REFRESHED) return no("behind");
+    const key = `${fix.repo}#${fix.pull} ${fix.head}`;
+    const asked = this.asked.get(key) ?? 0;
+    if (refreshed + asked >= MOST_REFRESHED) return no("behind");
+    // Counted before GitHub answers: an answer that gets lost was asked for all the same.
+    this.asked.set(key, asked + 1);
     await this.hub.refresh(fix);
-    this.refreshed.set(pullKey(fix), heads.add(fix.head));
     return {
       later: "not merged yet, because Wake brings it up to date with the default branch first",
     };
@@ -95,5 +101,3 @@ export class Updates {
     return await Promise.all(change.files.map(({ path }) => this.hub.file(fix, change.from, path)));
   }
 }
-
-const pullKey = (fix: LiveFix): string => `${fix.repo}#${fix.pull}`;

@@ -1,6 +1,6 @@
 // The owner's own consent to merges, and what `wakectl` shows of them.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { nextUpdates } from "../commands/merge-updates";
+import { consentLines, nextUpdates } from "../commands/merge-updates";
 import { mergesLines, nextMerges } from "../commands/merges";
 import { withoutRepo } from "../commands/repos";
 import { statusLines } from "../commands/status";
@@ -103,9 +103,20 @@ describe("consent to dependency updates", () => {
     expect(readUpdates("yes")).toEqual({});
   });
 
+  test("says before the yes what no check can tell", () => {
+    const lines = consentLines("acme/widgets").join("\n");
+    expect(lines).toContain("nobody looks at them first");
+    expect(lines).toContain("a package that somebody took over an hour ago");
+    expect(lines).toContain("new majors among them");
+    expect(lines).toContain("If a push to the default branch deploys");
+  });
+
   test("is shown with what has to pass", () => {
     const config = allow(running, "acme/widgets", "web");
-    expect(mergesLines(config, [], 0).join("\n")).toContain("acme/widgets once passed: web");
+    const lines = mergesLines(config, [], 0).join("\n");
+    expect(lines).toContain("acme/widgets once passed: web");
+    // It merges those, so not "nothing".
+    expect(lines).toContain("Wake merges no live fixes here. To let it merge a fix");
     const input = { config, paused: false, state: null };
     expect(statusLines({ ...input, now: 0 }).join("\n")).toContain("Wake merges safe updates in");
     expect(statusJson(input).updates).toEqual({ [APP]: { "acme/widgets": ["web"] } });

@@ -1260,7 +1260,10 @@ and by nothing that the app or the agent says of it:
 - `head` has all of the default branch in it. When it hasn't, Wake has GitHub
   merge the default branch into the pull request's branch, and says nothing:
   the head is another one then, so the app SHOULD list that one, under a new
-  `id`, when it hears of it. After five times it is `behind`.
+  `id`, when it hears of it. As long as the app lists the old one, a head that
+  is the default branch merged into it is waited for, and not `head`, whoever
+  asked for that merge. After five times it is `behind`: each such merge in the
+  pull request counts, and each time GitHub was asked and hasn't done it.
 
 A new version can be a bad one, and a check only finds what it looks for. An
 app MUST NOT list an update where the merge deploys to production, unless its

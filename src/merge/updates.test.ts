@@ -6,6 +6,7 @@ import { asLiveFixes, type LiveFix } from "../contract-merge";
 import { fakeApp, fakeGitHub, fix, HEAD, MADE } from "../test-merge";
 import { allowing, DOMAIN, MINUTE, machine, REPO } from "../test-merge-machine";
 import { fakeUpdates, MAJOR, passed, REFRESHED, SAFE, update } from "../test-merge-updates";
+import { NoAnswer } from "./github";
 import type { Check } from "./github-update";
 import type { Pull } from "./judge";
 import { WAIT_MS } from "./merges";
@@ -145,14 +146,24 @@ describe("the checks", () => {
 });
 
 describe("behind the default branch", () => {
+  /** GitHub merges the default branch into it: another head, with the listed one in it. */
+  const refreshes = ({ hub, its }: ReturnType<typeof scene>, head = REFRESHED) => {
+    if (hub.at.pull) hub.at.pull = { ...hub.at.pull, head, status: "CLEAN" };
+    its.at.made = head;
+    its.at.refreshed += 1;
+  };
+  const asks = ({ its }: ReturnType<typeof scene>) =>
+    its.calls.filter((call) => call === "refresh").length;
+
   test("it is brought up to date first, and merged at the commit that made", async () => {
-    const { hub, its, app, one, tick } = scene({ status: "BEHIND" }, { behind: 3 });
+    const s = scene({ status: "BEHIND" }, { behind: 3 });
+    const { hub, its, app, one, tick } = s;
     its.hooks.refresh = () => {
-      if (hub.at.pull) hub.at.pull = { ...hub.at.pull, head: REFRESHED, status: "CLEAN" };
+      refreshes(s);
       its.at.behind = 0;
     };
     await tick();
-    expect(its.calls.filter((call) => call === "refresh")).toHaveLength(1);
+    expect(asks(s)).toBe(1);
     // The app hasn't heard of the new commit yet: nothing is said of the old one.
     await tick(MINUTE);
     expect([app.told, hub.made]).toEqual([[], []]);
@@ -163,19 +174,51 @@ describe("behind the default branch", () => {
     expect(app.told).toEqual([["up2", { merged: true, commit: MADE }]]);
   });
 
-  test("a default branch that never rests makes it the owner's", async () => {
-    const { hub, its, app, tick } = scene({}, { behind: 1 });
-    for (let i = 0; i <= MOST_REFRESHED; i += 1) {
-      const head = String(i).repeat(40);
-      if (hub.at.pull) hub.at.pull = { ...hub.at.pull, head };
-      app.list([{ ...update, id: `up${i}`, head }]);
-      await tick();
-    }
-    expect(its.calls.filter((call) => call === "refresh")).toHaveLength(MOST_REFRESHED);
-    expect(app.told).toEqual([[`up${MOST_REFRESHED}`, { merged: false, why: "behind" }]]);
+  test("the same when GitHub's answer got lost, or Wake was restarted since", async () => {
+    const lost = scene({}, { behind: 3 });
+    lost.its.hooks.refresh = () => {
+      refreshes(lost);
+      throw new NoAnswer("connection reset");
+    };
+    await lost.tick();
+    await lost.tick(MINUTE);
+    expect([asks(lost), lost.app.told]).toEqual([1, []]);
+
+    const restarted = scene({}, { behind: 3 });
+    refreshes(restarted);
+    await restarted.tick();
+    expect([asks(restarted), restarted.app.told]).toEqual([0, []]);
+    expect(restarted.one.notes.join()).toContain("waits for the app to list its new commit");
   });
 
-  test("another push to it isn't Wake's own", async () => {
+  test("GitHub says yes and does nothing: asked five times, then it is the owner's", async () => {
+    const s = scene({}, { behind: 1 });
+    for (let i = 0; i < 12; i += 1) await s.tick(60 * MINUTE);
+    expect(asks(s)).toBe(MOST_REFRESHED);
+    expect(s.app.told.slice(0, 1) as unknown).toEqual(why("behind"));
+  });
+
+  test("a default branch that never rests makes it the owner's, also across restarts", async () => {
+    for (const restarts of [false, true]) {
+      const s = scene({}, { behind: 1 });
+      let { one } = s;
+      for (let i = 0; i <= MOST_REFRESHED; i += 1) {
+        const head = String(i).repeat(40);
+        if (i > 0) refreshes(s, head);
+        else if (s.hub.at.pull) s.hub.at.pull = { ...s.hub.at.pull, head };
+        if (restarts) {
+          await one.tick({});
+          one = machine(s.hub.github, alone, { updates: s.its.hub });
+        }
+        s.app.list([{ ...update, id: `up${i}`, head }]);
+        await one.tick({ [DOMAIN]: s.app.place });
+      }
+      expect(asks(s)).toBe(MOST_REFRESHED);
+      expect(s.app.told).toEqual([[`up${MOST_REFRESHED}`, { merged: false, why: "behind" }]]);
+    }
+  });
+
+  test("another push to it isn't that", async () => {
     const { app, tick } = scene({ head: REFRESHED });
     await tick();
     expect(app.told as unknown).toEqual(why("head"));

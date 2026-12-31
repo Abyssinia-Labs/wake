@@ -456,12 +456,14 @@ the agent says of it, and merges only when all of it holds, beside what holds
 for a fix:
 
 - Each check you named passed, nothing else failed, and nothing still runs.
-- Only `package.json` files and lockfiles change. No script, no new or removed
-  dependency, no override, and nothing from outside npm's registry.
-- Versions only go up, and none to a new major. Below 1.0 a new minor counts as
-  one.
+- Only `package.json` files and lockfiles change. In a `package.json` that is no
+  script, no new or removed dependency and no override. In a lockfile it is
+  nothing from outside npm's registry.
+- The versions in `package.json` only go up, and none to a new major. Below 1.0 a
+  new minor counts as one. What they bring along isn't held to that: it can be
+  new or a new major in the lockfile.
 - It has all of your default branch in it. When it hasn't, Wake brings it up to
-  date first, and waits for the checks to run on that.
+  date first, five times at most, and waits for the checks to run on that.
 
 Anything else stays yours, and the app and `wakectl merges` say why. What this
 can't tell is whether a new version is a good one: a package that was taken over

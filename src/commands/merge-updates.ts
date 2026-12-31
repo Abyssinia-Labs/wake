@@ -49,29 +49,42 @@ export function nextUpdates(
   return { ...config, updates };
 }
 
+/** What its owner says yes to, and what no check here can tell them. */
+export const consentLines = (repo: string): string[] => [
+  `Dependency updates in ${repo} will merge with your GitHub sign-in, and nobody looks at them first:`,
+  "  · Only package.json files and lockfiles change. In a package.json versions only go up, none to",
+  "    a new major (below 1.0, a new minor). A lockfile may name nothing from outside npm's registry.",
+  "  · It is on top of the default branch as it is then. The rest stays yours, and no run can do it.",
+  `${mark.warn()} Wake can't tell a good version from a bad one: a package that somebody took over an hour ago`,
+  "  passes too, as do new versions of what your dependencies bring along, new majors among them.",
+  "  A minimum age for new releases in your package manager helps.",
+  `${mark.warn()} If a push to the default branch deploys, each of these merges starts that deploy.`,
+];
+
 export function mergeUpdates(
+  config: Config,
   action: "allow" | "remove",
   domain: string,
   repo: string,
   checks: readonly string[],
 ): void {
-  const after = changeConfig((now) => nextUpdates(now, action, domain, repo, checks));
+  const change = () => changeConfig((now) => nextUpdates(now, action, domain, repo, checks));
   const name = bold(repo.toLowerCase());
   if (action === "remove") {
+    change();
     say(`${mark.ok()} Wake no longer merges ${bold(domain)}'s dependency updates in ${name}`);
     return;
   }
-  const named = (updateChecks(after, domain, repo) ?? []).join(", ");
+  // What it is a yes to comes first. Refused, nothing of it is said.
+  nextUpdates(config, action, domain, repo, checks);
+  say(consentLines(name).join("\n"));
+  const named = (updateChecks(change(), domain, repo) ?? []).join(", ");
   say(
     `${mark.ok()} Wake merges a dependency update ${bold(domain)} lists in ${name} once this passed: ${named}`,
   );
   say(
     dim(
-      "  With your GitHub sign-in, and nobody looks at it first. Only when package.json files and\n" +
-        "  lockfiles alone change, versions only go up, none to a new major (below 1.0, a new minor),\n" +
-        "  and all of it on top of the default branch as it is then. The rest stays yours. No run can do it.\n" +
-        "  If a push to the default branch deploys, this merge starts that deploy too.\n" +
-        `  Take it back with wakectl merges remove ${repo.toLowerCase()} --updates --app ${domain}`,
+      `  Take it back with wakectl merges remove ${repo.toLowerCase()} --updates --app ${domain}`,
     ),
   );
 }

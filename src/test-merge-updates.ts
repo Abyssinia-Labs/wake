@@ -24,7 +24,10 @@ export function fakeUpdates(start: Partial<{ behind: number; files: Changed[] }>
   const at = {
     checks: [passed("web")] as Check[],
     behind: 0,
+    refreshed: 0,
     from: FROM,
+    /** The commit that bringing it up to date made, once GitHub did. */
+    made: null as string | null,
     files: [SAFE],
     status: "modified",
     ...start,
@@ -39,7 +42,7 @@ export function fakeUpdates(start: Partial<{ behind: number; files: Changed[] }>
     change: async (): Promise<Change> => {
       calls.push("change");
       const files = at.files.map(({ path }) => ({ path, status: at.status }));
-      return { behind: at.behind, from: at.from, files };
+      return { behind: at.behind, from: at.from, refreshed: at.refreshed, files };
     },
     file: async (_fix, _from, path) => {
       calls.push(`file ${path}`);
@@ -50,6 +53,10 @@ export function fakeUpdates(start: Partial<{ behind: number; files: Changed[] }>
     refresh: async () => {
       calls.push("refresh");
       hooks.refresh?.();
+    },
+    isRefreshed: async (_fix, head) => {
+      calls.push("isRefreshed");
+      return head === at.made;
     },
   };
   return { hub, at, calls, hooks };

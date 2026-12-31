@@ -25,6 +25,8 @@ export type Change = {
   behind: number;
   /** The commit both come from: what the change is measured against. */
   from: string;
+  /** How often the base was merged into it, by whomever. */
+  refreshed: number;
   files: { path: string; status: string }[];
 };
 
@@ -34,8 +36,10 @@ export type GitHubUpdates = {
   change(fix: LiveFix): Promise<Change>;
   /** Both sides of one changed file. */
   file(fix: LiveFix, from: string, path: string): Promise<Changed>;
-  /** Merges the base into the pull request's branch, as GitHub's own button does. */
+  /** Asks GitHub to merge the base into the pull request's branch, as its own button does. It does so later. */
   refresh(fix: LiveFix): Promise<void>;
+  /** Whether `head` is what that makes of the listed commit: another one merged into it, and nothing else. */
+  isRefreshed(fix: LiveFix, head: string): Promise<boolean>;
 };
 
 const CHECKS = `query($owner: String!, $name: String!, $head: GitObjectID!) {
@@ -92,11 +96,17 @@ function changeOf(answer: unknown): Change {
   if (typeof behind !== "number" || !Number.isSafeInteger(behind) || behind < 0) {
     throw new NoAnswer("GitHub didn't say how far it is behind");
   }
-  if (files.length >= MOST_FILES) throw new TooMany();
-  return { behind, from: commitId(record(compared.merge_base_commit).sha), files };
+  const commits = list(compared.commits);
+  // Not all of them in the answer: how often it was brought up to date can't be told.
+  if (files.length >= MOST_FILES || compared.total_commits !== commits.length) throw new TooMany();
+  const refreshed = commits.filter((one) => parentsOf(one).length > 1).length;
+  return { behind, from: commitId(record(compared.merge_base_commit).sha), refreshed, files };
 }
 
-/** More files than GitHub lists: no dependency update, whatever they are. */
+const parentsOf = (commit: unknown): string[] =>
+  list(record(commit).parents).map((one) => commitId(record(one).sha));
+
+/** More files or commits than GitHub lists: no dependency update, whatever they are. */
 export class TooMany extends Error {}
 
 const pathOf = (path: string): string => path.split("/").map(encodeURIComponent).join("/");
@@ -155,6 +165,11 @@ export function githubUpdates(gh: Gh): GitHubUpdates {
         // Refused when the branch has moved since: then it isn't the commit Wake judged.
         ...["-f", `expected_head_sha=${fix.head}`],
       ]);
+    },
+    isRefreshed: async (fix, head) => {
+      const done = await ask([...HOST, `repos/${fix.repo}/commits/${commitId(head)}`]);
+      const parents = read(() => parentsOf(jsonOf(done)));
+      return parents.length === 2 && parents[0] === fix.head;
     },
   };
 }

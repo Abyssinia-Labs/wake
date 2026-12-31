@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Spawned } from "../clean-git";
 import { HEAD } from "../test-merge";
-import { FROM, update } from "../test-merge-updates";
+import { FROM, REFRESHED, update } from "../test-merge-updates";
 import { NoAnswer } from "./github";
 import { githubUpdates, TooMany } from "./github-update";
 
@@ -84,22 +84,30 @@ describe("the checks", () => {
 
 describe("the change", () => {
   const file = { filename: "package.json", status: "modified" };
-  const compared = { behind_by: 2, merge_base_commit: { sha: FROM }, files: [file] };
+  const commit = (...parents: string[]) => ({ parents: parents.map((sha) => ({ sha })) });
+  // One of its own, and one that brought the base in.
+  const commits = [commit(FROM), commit(HEAD, FROM)];
+  const compared = {
+    ...{ behind_by: 2, merge_base_commit: { sha: FROM }, files: [file] },
+    ...{ commits, total_commits: 2 },
+  };
 
   test("is what the head has that the base hasn't", async () => {
     const { hub, asked } = gh(ran(compared));
     const files = [{ path: "package.json", status: "modified" }];
-    expect(await hub.change(update)).toEqual({ behind: 2, from: FROM, files });
+    expect(await hub.change(update)).toEqual({ behind: 2, from: FROM, refreshed: 1, files });
     expect(asked[0]?.at(-1)).toBe(`repos/acme/widgets/compare/main...${HEAD}`);
   });
 
   test("with a part missing it is no answer, and with too many files no update", async () => {
-    for (const gone of ["behind_by", "merge_base_commit", "files"]) {
+    for (const gone of ["behind_by", "merge_base_commit", "files", "commits"]) {
       const { [gone]: _, ...rest } = compared as Record<string, unknown>;
       expect(gh(ran(rest)).hub.change(update)).rejects.toBeInstanceOf(NoAnswer);
     }
-    const many = { ...compared, files: Array(300).fill(file) };
-    expect(gh(ran(many)).hub.change(update)).rejects.toBeInstanceOf(TooMany);
+    for (const many of [{ files: Array(300).fill(file) }, { total_commits: 300 }]) {
+      const all = gh(ran({ ...compared, ...many }));
+      expect(all.hub.change(update)).rejects.toBeInstanceOf(TooMany);
+    }
   });
 
   test("a file is read whole at both commits, and one that can't be is no answer", async () => {
@@ -122,4 +130,14 @@ test("bringing it up to date names the one commit it may be at", async () => {
     ...["-f", `expected_head_sha=${HEAD}`],
   ]);
   expect(hub.refresh(update)).rejects.toBeInstanceOf(NoAnswer);
+});
+
+test("a head is that one brought up to date when it is a merge into it, and nothing else", async () => {
+  const at = (...parents: string[]) => ran({ parents: parents.map((sha) => ({ sha })) });
+  const { hub, asked } = gh(at(HEAD, FROM), at(FROM, HEAD), at(HEAD), at(), ran({}));
+  const isRefreshed = () => hub.isRefreshed(update, REFRESHED);
+  expect(await isRefreshed()).toBe(true);
+  expect(asked[0]?.at(-1)).toBe(`repos/acme/widgets/commits/${REFRESHED}`);
+  for (let i = 0; i < 3; i += 1) expect(await isRefreshed()).toBe(false);
+  expect(isRefreshed()).rejects.toBeInstanceOf(NoAnswer);
 });

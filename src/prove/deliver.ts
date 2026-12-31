@@ -44,8 +44,10 @@ async function send(
   const taken = await once();
   if (taken) return taken;
   // The same one sent again changes nothing (the spec), so one lost answer costs no proof.
-  await soon(new Promise<never>(() => {}), Math.min(AGAIN_MS, left()), null, signal);
-  return await once();
+  const wait = left();
+  await soon(new Promise<never>(() => {}), Math.min(AGAIN_MS, wait), null, signal);
+  // A timer can end a moment before the clock says so, so what is left then can't tell.
+  return wait > AGAIN_MS ? await once() : null;
 }
 
 type How = {

@@ -79,3 +79,17 @@ test("its time ends it too, and a call that fails is one the app didn't answer",
   expect([taken, tries]).toEqual([null, 1]);
   expect(took).toBeLessThan(1_000);
 });
+
+test("a wait that took all its time ends it, though the clock has a moment left", async () => {
+  // A timer may fire just before the clock gets there, as it did in CI.
+  const until = Date.now() + 100;
+  let tries = 0;
+  const { taken } = await send(
+    async () => {
+      tries += 1;
+      return null;
+    },
+    { left: () => Math.max(1, until - Date.now()) },
+  );
+  expect([taken, tries]).toEqual([null, 1]);
+});

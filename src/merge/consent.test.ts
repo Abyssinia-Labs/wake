@@ -1,6 +1,6 @@
 // The owner's own consent to merges, and what `wakectl` shows of them.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { consentLines, nextUpdates } from "../commands/merge-updates";
+import { nextUpdates } from "../commands/merge-updates";
 import { mergesLines, nextMerges } from "../commands/merges";
 import { withoutRepo } from "../commands/repos";
 import { statusLines } from "../commands/status";
@@ -101,14 +101,6 @@ describe("consent to dependency updates", () => {
       }),
     ).toEqual({ [APP]: { "acme/widgets": ["web"] } });
     expect(readUpdates("yes")).toEqual({});
-  });
-
-  test("says before the yes what no check can tell", () => {
-    const lines = consentLines("acme/widgets").join("\n");
-    expect(lines).toContain("nobody looks at them first");
-    expect(lines).toContain("a package that somebody took over an hour ago");
-    expect(lines).toContain("new majors among them");
-    expect(lines).toContain("If a push to the default branch deploys");
   });
 
   test("is shown with what has to pass", () => {

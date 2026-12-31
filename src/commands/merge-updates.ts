@@ -6,6 +6,7 @@
 import { type Config, changeConfig, repoApproved } from "../config";
 import { isCheckName, updateChecks } from "../consent";
 import { say } from "../log";
+import { confirm, type Io, terminalIo } from "../prompt";
 import { bold, dim, mark } from "../ui";
 import { approveLine } from "./repos";
 
@@ -50,8 +51,9 @@ export function nextUpdates(
 }
 
 /** What its owner says yes to, and what no check here can tell them. */
-export const consentLines = (repo: string): string[] => [
+export const consentLines = (repo: string, checks: readonly string[]): string[] => [
   `Dependency updates in ${repo} will merge with your GitHub sign-in, and nobody looks at them first:`,
+  `  · Only once this passed there: ${checks.join(", ")}`,
   "  · Only package.json files and lockfiles change. In a package.json versions only go up, none to",
   "    a new major (below 1.0, a new minor). A lockfile may name nothing from outside npm's registry.",
   "  · It is on top of the default branch as it is then. The rest stays yours, and no run can do it.",
@@ -61,26 +63,54 @@ export const consentLines = (repo: string): string[] => [
   `${mark.warn()} If a push to the default branch deploys, each of these merges starts that deploy.`,
 ];
 
-export function mergeUpdates(
+/** This command's own terminal, or null where nobody sits at one. */
+const ownTerminal = (): Io | null =>
+  process.stdin.isTTY && process.stdout.isTTY ? terminalIo() : null;
+
+/**
+ * It is the owner's own yes: asked for after what it is a yes to, and kept
+ * only then. So a script or a run, which has no terminal, can't give it.
+ */
+async function saysYes(repo: string, checks: readonly string[], open: typeof ownTerminal) {
+  const io = open();
+  if (!io) {
+    throw new Error(
+      "Nothing is changed: this needs a yes from a person, so run it yourself in a terminal.",
+    );
+  }
+  try {
+    for (const line of consentLines(repo, checks)) io.say(line);
+    return await confirm(io, "Let Wake merge these?", false);
+  } finally {
+    io.close();
+  }
+}
+
+export async function mergeUpdates(
   config: Config,
   action: "allow" | "remove",
   domain: string,
   repo: string,
   checks: readonly string[],
-): void {
+  open = ownTerminal,
+): Promise<void> {
   const change = () => changeConfig((now) => nextUpdates(now, action, domain, repo, checks));
   const name = bold(repo.toLowerCase());
   if (action === "remove") {
     change();
-    say(`${mark.ok()} Wake no longer merges ${bold(domain)}'s dependency updates in ${name}`);
-    return;
+    return say(
+      `${mark.ok()} Wake no longer merges ${bold(domain)}'s dependency updates in ${name}`,
+    );
   }
-  // What it is a yes to comes first. Refused, nothing of it is said.
-  nextUpdates(config, action, domain, repo, checks);
-  say(consentLines(name).join("\n"));
-  const named = (updateChecks(change(), domain, repo) ?? []).join(", ");
+  // Refused, nothing is asked.
+  const asked = updateChecks(nextUpdates(config, action, domain, repo, checks), domain, repo) ?? [];
+  const stands = updateChecks(config, domain, repo) ?? [];
+  if (!Bun.deepEquals([...asked].sort(), [...stands].sort())) {
+    if (!(await saysYes(name, asked, open))) return say("Nothing is changed.");
+    change();
+  }
   say(
-    `${mark.ok()} Wake merges a dependency update ${bold(domain)} lists in ${name} once this passed: ${named}`,
+    `${mark.ok()} Wake merges a dependency update ${bold(domain)} lists in ${name} once this passed: ${asked.join(", ")}`,
   );
   say(
     dim(

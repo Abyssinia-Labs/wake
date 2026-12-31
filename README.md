@@ -450,8 +450,9 @@ wakectl merges allow acme/widgets --updates --check web   # once for each check:
 wakectl merges remove acme/widgets --updates              # take it back
 ```
 
-`acme/widgets` has to be approved (`wakectl repos allow`), and its incidents
-don't have to be. Wake reads the change on GitHub itself, whatever the app or
+It says what you are about to allow and asks, so run it yourself in a terminal: a
+script can't say yes for you. `acme/widgets` has to be approved (`wakectl repos
+allow`), and its incidents don't have to be. Wake reads the change on GitHub itself, whatever the app or
 the agent says of it, and merges only when all of it holds, beside what holds
 for a fix:
 

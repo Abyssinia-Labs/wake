@@ -56,7 +56,7 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
   named passed, and all of it on top of the default branch as it is then, which Wake brings in first
   when it is missing. Anything else stays yours, with the reason in `wakectl merges`. That is about
   the versions in `package.json`: what they bring along can move further in the lockfile, and Wake
-  can't tell a good new version from a bad one. It is apart from the consent to merge live fixes,
+  can't tell a good new version from a bad one. It asks you first, in a terminal. It is apart from the consent to merge live fixes,
   and nothing changes until you allow it.
 
 ## 0.8.0 — 2026-12-30

@@ -152,7 +152,9 @@ export const onWakeEnded = internalMutation({
 `lapsed` is there only when a wait ran out ("What it keeps" below has each):
 `unanswered`, `untaken`, `incidentUntaken`, `quiet` or `quietWaiting`. Only
 Wake's own clock sets it, never a `settle` or a run's finish, so go by it and
-not by the words of `reason`. `forSubject` and `forOwner` answer it too.
+not by the words of `reason`. `forSubject` and `forOwner` answer it too. A
+later release may add to the five (the type `Lapsed` stays open), so treat a
+value you don't know as: it ended by itself.
 
 It is kept on each summons as a function handle when `summon` makes it,
 so summonses made before you passed it learn it the next time they are
@@ -399,7 +401,7 @@ nothing: when GitHub tells you of its new head, list that under a new `id`.
 | `wake.places(ctx, agent)` / `wake.forgetPlace(ctx, { agent, place })` | An agent's machines, on your agents screen. |
 | `ctx.runQuery(components.wake.places.ofKey, { key })` | Which of them a place key is, when your `claim` or `finish` goes by the machine that called. Don't tell it from `lastSeenAt`, which moves at most every five minutes. |
 | `wake.devices(ctx, agent)` / `wake.forgetDevice(ctx, { agent, device })` | The devices watching an agent, for its owner to see and remove. |
-| `wake.revokeAgent(ctx, agent)` | In the same mutation that revokes an agent, for good: its keys open nothing at once, a code for it answers `403 agent_unavailable`, what waits is dropped and what runs fails. A revoked agent id can't pair again. |
+| `wake.revokeAgent(ctx, agent)` | In the same mutation that revokes an agent, for good: its keys open nothing at once, a code for it answers `403 agent_unavailable`. What waits is dropped and what runs fails right after, in steps of their own, however much it is. A revoked agent id can't pair again. |
 | `wake.deleteScope(ctx, scope)` | A tenant (workspace) is deleted: one batch of its rows; call again until `done`. Pass `scope` when you pair and summon. |
 | `wake.migrate(ctx)` | Once, after upgrading from 0.4 or earlier (below). |
 
@@ -413,7 +415,7 @@ scans a table.
 | What | When it ends |
 | --- | --- |
 | A claimed run with no word from Wake (claim, `wake:started`, `wake:waiting`) | Fails after 24 hours, or 7 days while it waits on its owner: "No word from the machine in 24 hours." |
-| A run whose place is forgotten | Fails at once: "The machine was forgotten." |
+| A run whose place is forgotten | Fails right after: "The machine was forgotten." |
 | An ask nobody answers | Dropped after 7 days: "Nobody answered in 7 days." |
 | An open summons nobody claims | Dropped after 7 days: "No machine took it in 7 days." |
 | A pair or watch code | Deleted an hour after it expires. |
@@ -432,16 +434,10 @@ and deleted once claimed or ended.
    deadlines and deletions, up to 100 rows a page through the scheduler. It
    deletes at once summonses that ended over 90 days ago, places and
    devices forgotten over 30 days ago, and expired codes. It runs once:
-   a call while it runs or after it is done answers false and changes only
-   the mutation below, and a call after a step failed resumes it there.
-   `wake.migrated(ctx)` says whether it is done.
-
-   From that first call on, your `onEnded` is told of the end of every
-   summons made before it that has no mutation of its own. Those already
-   past their deadline end now, all at once, so pass another mutation as
-   `migrate`'s second argument if yours sends notifications. To change it
-   later, call `migrate` again with another. Keep the mutation you gave
-   deployed, under its name, until the last of those summonses has ended.
+   a call while it runs or after it is done answers false and does
+   nothing, and a call after a step failed resumes it there.
+   `wake.migrated(ctx)` says whether it is done. Summonses from before the
+   upgrade that end by themselves are told to nobody, so let them end first.
 3. Call `wake.revokeAgent` again for every agent you revoked under 0.4:
    0.4 kept no revoked row, so a new code for one would still pair.
 

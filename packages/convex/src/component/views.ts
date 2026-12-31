@@ -1,8 +1,17 @@
 // A summons as the host reads it back: the same shape from `forSubject`
 // (where it was made) and `runs.forOwner` (what a person's agents did).
-import { type Infer, v } from "convex/values";
+import { type Infer, type VString, v } from "convex/values";
 import type { Doc } from "./_generated/dataModel.js";
-import { lapsed, run, state, target } from "./schema.js";
+import type { Lapse } from "./deadlines.js";
+import { run, state, target } from "./schema.js";
+
+/**
+ * Which wait ran out, as a host reads it. A later release may know more, so
+ * read one you don't know as "ended by itself". Any text passes, so that such
+ * a release can't make a host's `onEnded` throw.
+ */
+export type Lapsed = Lapse | (string & {});
+const lapsed = v.string() as VString<Lapsed>;
 
 export const summonsView = v.object({
   id: v.string(),

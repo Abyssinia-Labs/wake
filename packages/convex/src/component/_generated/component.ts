@@ -120,13 +120,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
     };
     migrate: {
       isDone: FunctionReference<"query", "internal", {}, boolean, Name>;
-      run: FunctionReference<
-        "mutation",
-        "internal",
-        { onEnded?: string },
-        boolean,
-        Name
-      >;
+      run: FunctionReference<"mutation", "internal", {}, boolean, Name>;
     };
     pictures: {
       uploadable: FunctionReference<
@@ -248,12 +242,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           at: number;
           id: string;
           kind: string;
-          lapsed?:
-            | "unanswered"
-            | "untaken"
-            | "incidentUntaken"
-            | "quiet"
-            | "quietWaiting";
+          lapsed?: string;
           owner: string;
           reason?: string;
           run?: {
@@ -301,12 +290,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           at: number;
           id: string;
           kind: string;
-          lapsed?:
-            | "unanswered"
-            | "untaken"
-            | "incidentUntaken"
-            | "quiet"
-            | "quietWaiting";
+          lapsed?: string;
           owner: string;
           reason?: string;
           run?: {

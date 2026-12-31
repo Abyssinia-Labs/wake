@@ -12,9 +12,9 @@ import {
   type QueryCtx,
   query,
 } from "./_generated/server.js";
-import { ASK_MS, deadlineOf, INCIDENT_OPEN_MS, OPEN_MS } from "./deadlines.js";
+import { ASK_MS, deadlineOf, INCIDENT_OPEN_MS, OPEN_MS, PLACE_FORGOTTEN } from "./deadlines.js";
 import { endSummons, lapse } from "./ends.js";
-import { incidentInfo, isIncident } from "./incidents.js";
+import { hasIncident, incidentInfo, isIncident } from "./incidents.js";
 import { isRevoked } from "./revoke.js";
 import { target } from "./schema.js";
 import { checkSummons } from "./shape.js";
@@ -118,6 +118,11 @@ export const summon = mutation({
       await lapse(ctx, live, now);
       live = undefined;
     }
+    if (live?.place && (await ctx.db.get(live.place))?.forgottenAt !== undefined) {
+      // Its machine was just forgotten, and this run is about to end for it.
+      await endSummons(ctx, live, "failed", PLACE_FORGOTTEN, now);
+      live = undefined;
+    }
     if (live) {
       // Joined: nothing changes, so nothing is written (a write re-runs
       // every `wake:pending` that reads the row), unless it is the owner's
@@ -197,7 +202,8 @@ export const settle = mutation({
     for (const row of await liveFor(ctx, args.subject, args.agent)) {
       if (row.state === "claimed" || (args.kind !== undefined && row.kind !== args.kind)) continue;
       // Only its own run answers a check, so the host ends one without an answer.
-      const state = row.kind === "incident-check" ? "dropped" : args.state;
+      const isCheck = hasIncident(row) && row.kind === "incident-check";
+      const state = isCheck ? "dropped" : args.state;
       await endSummons(ctx, row, state, args.reason, now);
       ended += 1;
     }

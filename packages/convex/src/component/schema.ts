@@ -103,8 +103,6 @@ export default defineSchema({
     cursor: v.optional(v.union(v.string(), v.null())),
     job: v.optional(v.id("_scheduled_functions")),
     doneAt: v.optional(v.number()),
-    /** The host's mutation for the ends of older summonses without their own (migrated.ts). */
-    onEnded: v.optional(v.string()),
   }).index("by_name", ["name"]),
 
   // A pair code: one use, ten minutes, kept as a hash.

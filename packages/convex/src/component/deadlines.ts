@@ -6,8 +6,10 @@
 import type { Infer } from "convex/values";
 import type { Doc } from "./_generated/dataModel.js";
 import type { Ended } from "./ends.js";
-import { isIncident } from "./incidents.js";
+import { hasIncident } from "./incidents.js";
 import type { lapsed } from "./schema.js";
+
+export type Lapse = Infer<typeof lapsed>;
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -48,8 +50,7 @@ export function deadlineOf(row: Doc<"summonses">): number | null {
     return row.updatedAt + (row.waiting ? WAITING_LEASE_MS : LEASE_MS);
   }
   if (row.state === "asking") return row.updatedAt + ASK_MS;
-  if (row.state === "open")
-    return row.updatedAt + (isIncident(row.kind) ? INCIDENT_OPEN_MS : OPEN_MS);
+  if (row.state === "open") return row.updatedAt + (hasIncident(row) ? INCIDENT_OPEN_MS : OPEN_MS);
   return null;
 }
 
@@ -57,14 +58,14 @@ export function deadlineOf(row: Doc<"summonses">): number | null {
 export function endingOf(row: Doc<"summonses">): {
   state: Ended;
   reason: string;
-  lapsed: Infer<typeof lapsed>;
+  lapsed: Lapse;
 } {
   if (row.state === "claimed") {
     return row.waiting
       ? { state: "failed", reason: QUIET_WAITING, lapsed: "quietWaiting" }
       : { state: "failed", reason: QUIET, lapsed: "quiet" };
   }
-  if (isIncident(row.kind)) {
+  if (hasIncident(row)) {
     return { state: "failed", reason: INCIDENT_UNTAKEN, lapsed: "incidentUntaken" };
   }
   return row.state === "asking"

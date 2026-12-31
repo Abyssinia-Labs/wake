@@ -38,6 +38,7 @@ export { WEB_PUSH_HOSTS } from "../component/shape.js";
 export {
   type EndedSummons,
   endedArgs,
+  type Lapsed,
   pictureProofFields,
   proofFields,
   requestProofFields,
@@ -253,14 +254,10 @@ export class Wake {
    * deletes at once what is past keeping (summonses ended over 90 days
    * ago, places and devices forgotten over 30). It runs once: true when it
    * started, or resumed one whose step died; false while it runs and once
-   * it is done (`migrated` says which). Summonses made before it end on their
-   * own from then on, and `onEnded`, or your `Wake`'s own, is told of each end
-   * from this call on unless the summons has a mutation of its own. Call it
-   * again at any time to give another one: the last one given counts.
+   * it is done (`migrated` says which).
    */
-  async migrate(ctx: RunMutation, onEnded = this.onEnded): Promise<boolean> {
-    const told = onEnded ? { onEnded: await createFunctionHandle(onEnded) } : {};
-    return await ctx.runMutation(this.component.migrate.run, told);
+  async migrate(ctx: RunMutation): Promise<boolean> {
+    return await ctx.runMutation(this.component.migrate.run, {});
   }
 
   /** Whether `migrate` went through every old row. */

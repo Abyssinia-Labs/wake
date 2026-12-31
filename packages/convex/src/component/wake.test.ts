@@ -180,6 +180,7 @@ describe("a summons's life", () => {
 
 describe("keys that open nothing", () => {
   test("unknown, forgotten, revoked: UNPAIRED; revoking drops what waits", async () => {
+    vi.useFakeTimers();
     const t = convexTest(schema, modules);
     await expect(t.query(api.wire.pending, { key: newPlaceKey(), app: "example" })).rejects.toThrow(
       "UNPAIRED",
@@ -198,6 +199,8 @@ describe("keys that open nothing", () => {
     await expect(t.query(api.wire.pending, { key: two.key, app: "example" })).rejects.toThrow(
       "UNPAIRED",
     );
+    vi.advanceTimersByTime(1);
+    await t.finishInProgressScheduledFunctions();
     const [row] = await t.query(api.summonses.forSubject, { subject: "ticket-1" });
     expect(row?.state).toBe("dropped");
   });

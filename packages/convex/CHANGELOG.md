@@ -28,21 +28,34 @@ that serves wake/v1 from Convex. What changed in `wakectl` is in
   or `finish` goes by the machine that called: its id, name, tool and agent. A key that opens
   nothing throws `UNPAIRED`. If you told it from which `lastSeenAt` had changed, use this instead:
   since 0.5.0 that moves at most every five minutes.
-- **`migrate` tells your `onEnded` of old summonses too.** Those from before 0.5.0 end on their own
-  since then, and nobody was told. Now every summons made before `migrate` that has no mutation of
-  its own is told to your `onEnded` when it ends. Pass another mutation as its second argument if
-  yours sends notifications: what is long past its deadline ends all at once. Ran `migrate` already?
-  Call it again, and the mutation is taken without a second migration. Keep that mutation deployed
-  until those summonses have ended. `wake.migrated(ctx)` says whether the migration is done.
+- **`wake.migrated(ctx)` says whether `migrate` is done.** Summonses from before the upgrade that end
+  by themselves are told to nobody, so let them end first.
 - **`lapsed` says that a wait ran out, and which:** `unanswered`, `untaken`, `incidentUntaken`,
   `quiet` or `quietWaiting`, in what `onEnded` gets and in `forSubject` and `forOwner`. Only Wake's
   own clock sets it, so it tells such an end from the owner's no, your `settle` or a run's finish,
-  whatever their `reason` says. If your `onEnded` lists its args by hand, use `endedArgs` or add it.
+  whatever their `reason` says. If your `onEnded` lists its args by hand, use `endedArgs` or add it
+  as `v.optional(v.string())`: a later release may add to the five (the type `Lapsed` stays open),
+  so treat a value you don't know as "it ended by itself".
 - **An entry of `exposeMerges` can be a dependency update.** With `rule: "update"` Wake reads the
   change itself and merges it only when it is versions alone within their major and the checks that
   the machine's owner named passed. `why` can then also be `diff`, `major` or `behind`, so
   `mergeOutcome` has those too. After Wake brought the branch up to date, list its new head under a
   new `id`.
+
+### Changed
+
+- **What a revoked agent or a forgotten place leaves behind ends right after, not in the same
+  transaction.** Its keys and codes are refused from that transaction on, as before. `onEnded` hears
+  of each end a moment later, so don't read those summonses back in the mutation that revokes.
+
+### Fixed
+
+- **Revoking an agent, forgetting a machine and `deleteScope` work however much there is.** With
+  dozens of the largest prompts there, each passed what Convex reads in one transaction and changed
+  nothing, so the agent stayed usable. And a machine forgotten with over 100 runs left the
+  rest claimed. `migrate` goes by size as well.
+- **Work your app itself called `incident` or `incident-check` before 0.6.0 stays ordinary work.**
+  It was hidden from every machine and failed after an hour.
 
 ## 0.6.0 — 2026-12-30
 

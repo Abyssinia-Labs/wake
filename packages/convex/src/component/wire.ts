@@ -8,7 +8,7 @@ import type { Doc } from "./_generated/dataModel.js";
 import { type MutationCtx, mutation, type QueryCtx, query } from "./_generated/server.js";
 import { deadlineOf, LEASE_MS } from "./deadlines.js";
 import { endSummons, lapse, takePrompt } from "./ends.js";
-import { INCIDENT_KINDS, isIncident, outcomeOf } from "./incidents.js";
+import { hasIncident, INCIDENT_KINDS, outcomeOf } from "./incidents.js";
 import { hashSecret, KEY_SHAPE } from "./keys.js";
 import { proofFor } from "./proof.js";
 import { isRevoked } from "./revoke.js";
@@ -90,7 +90,7 @@ export const pending = query({
       .query("summonses")
       .withIndex("by_agent_state", (q) => q.eq("agent", place.agent).eq("state", "open"))
       // Not here: a Wake from before incidents would run a fix without its owner's consent.
-      .filter((q) => q.and(...INCIDENT_KINDS.map((kind) => q.neq(q.field("kind"), kind))))
+      .filter((q) => q.eq(q.field("incident"), undefined))
       .take(PENDING_LIMIT);
     return rows.map((row) => pendingOf(row, args.app));
   },
@@ -125,6 +125,7 @@ export const incidents = query({
           .withIndex("by_agent_state_kind", (q) =>
             q.eq("agent", place.agent).eq("state", "open").eq("kind", kind),
           )
+          .filter((q) => q.neq(q.field("incident"), undefined))
           .take(INCIDENTS_LIMIT)),
       );
     }
@@ -165,7 +166,7 @@ async function take(
   const id = ctx.db.normalizeId("summonses", args.id);
   const row = id ? await ctx.db.get(id) : null;
   if (!row || row.agent !== place.agent || row.state !== "open") return { claimed: false };
-  if (isIncident(row.kind) !== incident) return { claimed: false };
+  if (hasIncident(row) !== incident) return { claimed: false };
   const now = Date.now();
   // Past its time, though the job that ends it is late: it ends here, and nobody runs it.
   if ((deadlineOf(row) ?? now) < now) {

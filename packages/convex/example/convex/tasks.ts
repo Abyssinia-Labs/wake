@@ -38,16 +38,6 @@ export const onEnded = internalMutation({
   },
 });
 
-/** The same for what was asked before an upgrade: a real host would tell nobody of these. */
-export const onOldEnded = internalMutation({
-  args: endedArgs,
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    await ctx.db.insert("ended", { ...args, old: true });
-    return null;
-  },
-});
-
 /** Once, after upgrading from a release before 0.5.0. */
 export const upgrade = internalMutation({
   args: {},

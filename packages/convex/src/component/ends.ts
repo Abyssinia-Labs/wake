@@ -3,11 +3,9 @@
 // place for it, so every ending does the same upkeep.
 import type { Doc } from "./_generated/dataModel.js";
 import type { MutationCtx } from "./_generated/server.js";
-import { ENDED_KEEP_MS, endingOf } from "./deadlines.js";
-import { toldOf } from "./migrated.js";
+import { ENDED_KEEP_MS, endingOf, type Lapse } from "./deadlines.js";
 import { tellHost } from "./tell.js";
 import { dropAt } from "./upkeep.js";
-import type { EndedSummons } from "./views.js";
 
 export type Ended = "done" | "failed" | "dropped";
 
@@ -25,7 +23,7 @@ export async function takePrompt(ctx: MutationCtx, row: Doc<"summonses">): Promi
   return kept?.text ?? row.prompt ?? "";
 }
 
-type Ending = { state: Ended; reason?: string; lapsed?: EndedSummons["lapsed"] };
+type Ending = { state: Ended; reason?: string; lapsed?: Lapse };
 
 /** Ends `row` as `state`, with a reason people read; a run's end is its finish. */
 export async function endSummons(
@@ -63,7 +61,6 @@ async function end(
   await dropAt(ctx, "summonses", row._id, dropAtTime);
   // The host's own record of the summons (a task's "live") moves with ours;
   // a host that fails is tried again, and the end stands (tell.ts).
-  const told = await toldOf(ctx, row);
-  if (told === undefined) return;
-  await tellHost(ctx, told, { id: row._id, subject: row.subject, agent: row.agent, ...how });
+  if (row.onEnded === undefined) return;
+  await tellHost(ctx, row.onEnded, { id: row._id, subject: row.subject, agent: row.agent, ...how });
 }

@@ -28,8 +28,17 @@ export type IncidentShape = {
 /** What a summons keeps of it, beside its repository and branch. */
 export type IncidentInfo = { commit: string; base?: string; staging?: string; tools?: string[] };
 
+/** Whether a summons that is asked for is to be one. For a row, ask `hasIncident`. */
 export function isIncident(kind: string): boolean {
   return INCIDENT_KINDS.some((one) => one === kind);
+}
+
+/**
+ * Whether a kept summons is one: by what is kept of it, never by its kind
+ * alone. Before 0.6.0 an app could call any work of its own `incident`.
+ */
+export function hasIncident(row: { incident?: IncidentInfo }): boolean {
+  return row.incident !== undefined;
 }
 
 /** The first field of an incident's the spec refuses, or null; a field of an incident's on anything else is one. */
@@ -94,9 +103,9 @@ export function outcomeOf(
   outcome: "done" | "failed",
   reason: string | undefined,
 ): { outcome: "done" | "failed"; reason?: string } {
-  if (row.kind === "incident-check" && outcome === "done") {
+  if (row.incident && row.kind === "incident-check" && outcome === "done") {
     const commit = (reason ?? "").match(ANSWER)?.[1];
-    if (commit === undefined || commit !== row.incident?.commit) {
+    if (commit === undefined || commit !== row.incident.commit) {
       return { outcome: "failed", reason: NO_ANSWER };
     }
   }

@@ -350,6 +350,15 @@ Wake calls the first only on a machine whose owner ran `wakectl merges allow`
 for that repository, so you can't tell a machine that doesn't allow it from
 one that is asleep: show the owner the pull request until an outcome comes.
 
+**Updates.** With `rule: "update"` an entry is a dependency update your owner's
+agent made, open and approved by nobody. List it only where the owner switched
+that on in your app, and never where the merge deploys to production without
+their word. Wake reads the change on GitHub itself ([the
+rules](../../docs/spec/wake-v1.md#incidents)) and merges it only on a machine whose
+owner ran `wakectl merges allow <owner/name> --updates --check <name>`. When the
+default branch moved on, Wake brings the pull request up to date and says
+nothing: when GitHub tells you of its new head, list that under a new `id`.
+
 **Keep your own record in step: `hooks.ended`.** A summons ends in many
 ways, some of them on its own: a run's finish, your `settle`, the owner's
 no, a deadline or a lease in the sweep, a forgotten place, a revoke. If

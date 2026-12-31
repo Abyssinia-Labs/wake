@@ -6,9 +6,10 @@ export const MERGE_COMMIT = "c".repeat(40);
 export const mergeCases: readonly (readonly [outcome: unknown, fits: boolean])[] = [
   [{ merged: true, commit: MERGE_COMMIT }, true],
   [{ merged: true, commit: "c".repeat(64) }, true],
-  ...["head", "conflict", "checks", "closed", "rights", "branch"].map(
-    (why) => [{ merged: false, why }, true] as const,
-  ),
+  ...[
+    ...["head", "conflict", "checks", "closed", "rights", "branch"],
+    ...["diff", "major", "behind"],
+  ].map((why) => [{ merged: false, why }, true] as const),
   [{ merged: true }, false],
   [{ merged: true, commit: "c".repeat(7) }, false],
   [{ merged: true, commit: MERGE_COMMIT, why: "head" }, false],

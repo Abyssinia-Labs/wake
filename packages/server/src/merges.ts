@@ -15,9 +15,19 @@ export type LiveFix = {
   /** The fix's own branch, `<name>-incident-fix-<n>`, and the default branch it goes into. */
   branch: string;
   base: string;
+  /**
+   * A dependency update instead (the spec's "Updates"): nobody approved it, so
+   * Wake reads the change itself and merges only a safe one, where the
+   * machine's owner allowed that apart. Its branch is named any other way.
+   */
+  rule?: "update";
 };
 
-const WHYS = ["head", "conflict", "checks", "closed", "rights", "branch"] as const;
+const WHYS = [
+  ...(["head", "conflict", "checks", "closed", "rights", "branch"] as const),
+  // Of an update alone.
+  ...(["diff", "major", "behind"] as const),
+] as const;
 /** Why Wake didn't merge one; the spec has each. */
 export type NotMerged = (typeof WHYS)[number];
 /** `commit` is what the default branch got. */
@@ -31,6 +41,8 @@ export type MergeHooks = {
    * The fixes of `who.owner` alone that are live and that nothing has
    * settled yet (`settles`), oldest first. List one only once the owner
    * approved exactly `head` and it is live and well: Wake merges what is here.
+   * A dependency update (`rule: "update"`) needs neither: list it once its
+   * pull request is open, where your owner switched that on.
    * It looks again for as long as you list one, so end that some day. When
    * anything in an entry changes, give it a new `id`.
    */

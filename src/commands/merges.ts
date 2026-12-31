@@ -2,15 +2,18 @@
 // merges a fix once the version its owner approved is live (merge/merges.ts),
 // and what became of the last ones. Off until this machine's owner says so,
 // on top of `wakectl incidents allow`. It changes only that consent: nothing
-// here merges, whoever calls it, and no other command does.
+// here merges, whoever calls it, and no other command does. Dependency
+// updates are a consent of their own, with `--updates` (merge-updates.ts).
 import { type Config, changeConfig, incidentsAllowed, loadConfig, paths } from "../config";
 import { isRepo } from "../contract";
 import { say } from "../log";
 import { mergesFile, readShown, type Shown, wordsOf } from "../merge/shown";
 import { ago, bold, cyan, dim, mark } from "../ui";
+import { mergeUpdates, updatesLines } from "./merge-updates";
 import { domainOf, incidentsLine, withoutRepo } from "./repos";
 
-const USAGE = "usage: wakectl merges [allow|remove <owner/name>] [--app <domain>]";
+const USAGE =
+  "usage: wakectl merges [allow|remove <owner/name>] [--updates --check <name>] [--app <domain>]";
 const SHOWN = 10;
 
 function shownLines(one: Shown, now: number): string[] {
@@ -35,8 +38,9 @@ export function mergesLines(config: Config, shown: readonly Shown[], now: number
           bold(domain),
           ...repos.map((repo) => `  ${mark.ok()} ${repo}`),
         ]);
+  lines.push(...updatesLines(config));
   const last = shown.slice(-SHOWN).reverse();
-  if (last.length > 0) lines.push("", bold("Last fixes"));
+  if (last.length > 0) lines.push("", bold("Last ones"));
   return [...lines, ...last.flatMap((one) => shownLines(one, now))];
 }
 
@@ -59,7 +63,7 @@ export function nextMerges(
 export async function merges(
   action: string | undefined,
   repo: string | undefined,
-  app: string | undefined,
+  o: { app?: string | undefined; updates?: boolean; check?: string[] | undefined } = {},
 ): Promise<void> {
   const config = await loadConfig();
   if (action === undefined) {
@@ -67,7 +71,9 @@ export async function merges(
   }
   if ((action !== "allow" && action !== "remove") || !repo) throw new Error(USAGE);
   if (!isRepo(repo)) throw new Error(`${repo} isn't owner/name, as on GitHub.`);
-  const domain = domainOf(config, app);
+  const domain = domainOf(config, o.app);
+  if (o.updates) return mergeUpdates(action, domain, repo, o.check ?? []);
+  if (o.check) throw new Error(`--check is for dependency updates: add --updates.\n${USAGE}`);
   changeConfig((now) => nextMerges(now, action, domain, repo));
   const name = bold(repo.toLowerCase());
   if (action === "remove") {

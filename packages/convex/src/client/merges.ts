@@ -44,6 +44,8 @@ export type MergeHooks<DataModel extends GenericDataModel> = {
    * The fixes of `who.owner` alone that are live and that nothing has
    * settled yet (`settles`), oldest first. List one only once the owner
    * approved exactly `head` and it is live and well: Wake merges what is here.
+   * A dependency update (`rule: "update"`) needs neither: list it once its
+   * pull request is open, where your owner switched that on.
    * It looks again for as long as you list one, so end that some day. When
    * anything in an entry changes, give it a new `id`.
    */

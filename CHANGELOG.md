@@ -45,6 +45,13 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
   branch, and never past a check, a review or a rule. `wakectl merges` says what it merged, and why
   something wasn't or what it waits for. No agent's run can do it, and nothing changes until you allow it.
 - **`wakectl status` says where Wake merges a live fix.** With `--json` it is `merges`, by app.
+- **Wake can merge safe dependency updates, where you allow it.** After `wakectl merges allow
+  <owner/name> --updates --check <name>`, an app that has your agent update dependencies can have
+  Wake merge the pull request with nobody looking. Wake reads the change on GitHub itself: only
+  `package.json` files and lockfiles, only versions that go up, none to a new major, each check you
+  named passed, and all of it on top of the default branch as it is then, which Wake brings in first
+  when it is missing. Anything else stays yours, with the reason in `wakectl merges`. It is apart
+  from the consent to merge live fixes, and nothing changes until you allow it.
 
 ## 0.8.0 — 2026-12-30
 

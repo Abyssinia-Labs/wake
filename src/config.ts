@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { approvedRepos, consented, domainKey } from "./consent";
+import { approvedRepos, consented, domainKey, readUpdates } from "./consent";
 import { type Agent, type AgentTool, isRepo, type Transport } from "./contract";
 import { hold } from "./lock";
 import { type Models, readModels } from "./models";
@@ -68,6 +68,8 @@ export type Config = {
   staging: Record<string, StagingSetting[]>;
   /** Where Wake merges a fix once it is live, spelled as `incidents` is: nowhere until said (`wakectl merges`). */
   merges: Record<string, string[]>;
+  /** Where Wake merges dependency updates, and the checks each has to pass (`wakectl merges allow --updates`). */
+  updates: Record<string, Record<string, string[]>>;
   apps: Record<string, PairedApp>;
 };
 
@@ -184,6 +186,7 @@ export function defaults(): Config {
     proofs: {},
     staging: {},
     merges: {},
+    updates: {},
     apps: {},
   };
 }
@@ -225,6 +228,7 @@ function readConfig(): Config {
     proofs: readProofs(v.proofs, domainKey, isRepo),
     staging: readStaging(v.staging, domainKey, isRepo),
     merges: approvedRepos(v.merges),
+    updates: readUpdates(v.updates),
     // Anything else in the file, bypassPermissions included, is read as the default.
     permissionMode:
       PERMISSION_MODES.find((mode) => mode === v.permissionMode) ?? base.permissionMode,

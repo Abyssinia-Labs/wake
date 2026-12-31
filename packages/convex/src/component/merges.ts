@@ -17,9 +17,19 @@ export type LiveFix = {
   /** The fix's own branch, `<name>-incident-fix-<n>`, and the default branch it goes into. */
   branch: string;
   base: string;
+  /**
+   * A dependency update instead (the spec's "Updates"): nobody approved it, so
+   * Wake reads the change itself and merges only a safe one, where the
+   * machine's owner allowed that apart. Its branch is named any other way.
+   */
+  rule?: "update";
 };
 
-const WHYS = ["head", "conflict", "checks", "closed", "rights", "branch"] as const;
+const WHYS = [
+  ...(["head", "conflict", "checks", "closed", "rights", "branch"] as const),
+  // Of an update alone.
+  ...(["diff", "major", "behind"] as const),
+] as const;
 /** Why Wake didn't merge one; the spec has each. */
 export type NotMerged = (typeof WHYS)[number];
 /** `commit` is what the default branch got. */

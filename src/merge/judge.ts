@@ -56,7 +56,8 @@ export function judge(fix: LiveFix, seen: Pull | null): Judged {
     return seen.commit ? { outcome: { merged: true, commit: seen.commit } } : { wait: "github" };
   }
   const its =
-    isFixBranch(fix.branch) &&
+    // An update never passes for a fix, nor a fix for an update: each has its own consent.
+    isFixBranch(fix.branch) === (fix.rule !== "update") &&
     seen.repo.toLowerCase() === fix.repo &&
     seen.from?.toLowerCase() === fix.repo &&
     seen.branch === fix.branch &&

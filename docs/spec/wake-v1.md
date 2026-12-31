@@ -346,8 +346,8 @@ made it, and the finish says that there is none.
 
 ### `wake:toMerge` (query) and `wake:merged` (mutation), both optional
 
-The fixes that are live and whose pull requests Wake may merge, and what
-became of each ([What Wake merges](#incidents)). Only together, and only
+The fixes that are live and whose pull requests Wake may merge, the dependency
+updates that it may, and what became of each ([What Wake merges](#incidents)). Only together, and only
 Wake makes these calls: no agent holds the place key.
 
 `wake:toMerge`, `{ key }` → an array, oldest first, of which Wake reads the
@@ -359,10 +359,11 @@ first 20:
 | `repo` | `owner/name` on GitHub. |
 | `pull` | The pull request's number. |
 | `head` | The whole id of the commit that is live, `^([0-9a-f]{40}\|[0-9a-f]{64})$`: the pull request's head when its owner approved it. |
-| `branch` | The fix's own branch, as the `incident` summons named it. It MUST match `^[a-z0-9][a-z0-9-]*-incident-fix-[1-9][0-9]{0,2}$`: Wake merges no other. |
+| `branch` | The fix's own branch, as the `incident` summons named it. It MUST match `^[a-z0-9][a-z0-9-]*-incident-fix-[1-9][0-9]{0,2}$`: Wake merges a fix from no other, and an update from any but one of these. |
 | `base` | The branch the pull request goes into, which is the repository's default branch. |
+| `rule` | Optional. `update` for a dependency update instead of a live fix ([Updates](#incidents)); then `head` is the pull request's head, and `branch` MUST NOT be named as a fix's is. Wake skips an entry with a rule it doesn't know. |
 
-The app MUST list only fixes of the place's agent's owner, and one only
+The app MUST list only fixes and updates of the place's agent's owner, and a fix only
 after that owner approved exactly `head`, signed in to the app, and once
 that version is live and well. It lists a fix no longer once an outcome that
 settles it was taken, which is any but `rights`, or once the owner took the
@@ -388,7 +389,10 @@ default branch got, or `{ "merged": false, "why": "…" }` with one of:
 | `checks` | GitHub's checks, reviews or rules hold it. Also a draft, a repository with a merge queue, and a check that failed without being required. |
 | `closed` | It was closed without a merge. |
 | `rights` | The GitHub sign-in on that machine can't see it or can't merge it. |
-| `branch` | It isn't what Wake may merge: not a fix's branch, not of that same repository, not into its default branch, or not the `branch` and `base` listed. |
+| `diff` | Of an update: it changes more than the versions of dependencies. |
+| `major` | Of an update: it brings a new major version. |
+| `behind` | Of an update: the default branch moves on faster than its checks run. |
+| `branch` | It isn't what Wake may merge: not a fix's branch (or an update from one), not of that same repository, not into its default branch, or not the `branch` and `base` listed. |
 
 `merged: true` is also the answer when somebody else merged it with exactly
 that `head`: a person, or the owner's other machine.
@@ -1230,6 +1234,37 @@ long as a fix is listed, each try looks anew.
   can't tell a machine that doesn't allow it from one that is asleep, and
   SHOULD show its owner the pull request to merge by hand until an outcome
   comes.
+
+**Updates.** An app that has agents update dependencies MAY list such a pull
+request too, with `rule: "update"`, while it is open and its owner switched
+that on in the app. Nobody approved its commit, and it isn't live. So
+everything above holds, and Wake goes by the change itself, as GitHub has it,
+and by nothing that the app or the agent says of it:
+
+- The machine's owner allowed updates for that repository apart (`wakectl
+  merges allow … --updates`), and named the checks that have to pass. That
+  consent and the one for live fixes don't bring each other. This one doesn't
+  need incidents.
+- Each named check passed on `head`, every other one that failed has passed
+  since, and none still runs. A named one that isn't there is waited for as
+  one that runs is.
+- Only `package.json` files and lockfiles (`bun.lock`, `package-lock.json`,
+  `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`) change, and none is
+  added, removed or renamed. In a `package.json` only versions of dependencies
+  it already has change, each written the same way (`1.2.3`, `^1.2.3` or
+  `~1.2.3`) and going up. In a lockfile no new line names a package from
+  outside npm's registry. Else it is `diff`.
+- No version leaves its major. Below 1.0 the minor counts as one, and below 0.1
+  every step does. Else it is `major`.
+- `diff` and `major` are said at once, while checks may still run.
+- `head` has all of the default branch in it. When it hasn't, Wake has GitHub
+  merge the default branch into the pull request's branch, and says nothing:
+  the head is another one then, so the app SHOULD list that one, under a new
+  `id`, when it hears of it. After five times it is `behind`.
+
+A new version can be a bad one, and a check only finds what it looks for. An
+app MUST NOT list an update where the merge deploys to production, unless its
+owner said so for that very repository.
 
 An approval that is taken back in the moment between the app's answer and
 GitHub's merge comes too late. And only the head is held to: the default

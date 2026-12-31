@@ -79,6 +79,10 @@ const GROUPS: readonly { title: string; entries: readonly Entry[] }[] = [
         use: "merges [allow|remove <owner/name>]",
         what: "Where Wake merges a fix once the version you approved is live; nowhere until you say. Alone, what became of the last ones",
       },
+      {
+        use: "  --updates --check <name>",
+        what: "Merge an app's dependency updates there instead: versions alone, no new major, and each check you name has to pass",
+      },
       { use: "roots [add|remove <folder>]", what: "Where Wake looks for your clones" },
       { use: "mode [headless|herdr]", what: "In the background, or a tab in herdr you can watch" },
       { use: "permissions [mode]", what: "What a run may do unasked: acceptEdits, auto, dontAsk" },

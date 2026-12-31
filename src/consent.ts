@@ -3,7 +3,7 @@
 // incidents, then Wake's own proofs, looks at staging and merges. Part of
 // config.ts, which reads and writes it.
 import type { Config } from "./config";
-import { isRepo } from "./contract";
+import { isRecord, isRepo } from "./contract";
 
 export function approvedRepos(v: unknown): Record<string, string[]> {
   if (typeof v !== "object" || v === null || Array.isArray(v)) return {};
@@ -32,6 +32,40 @@ export function incidentsAllowed(config: Config, domain: string, repo: string): 
 export function mergesAllowed(config: Config, domain: string, repo: string): boolean {
   const allowed = config.merges[domainKey(domain)]?.includes(repo.toLowerCase()) ?? false;
   return allowed && incidentsAllowed(config, domain, repo);
+}
+
+/** The checks a dependency update of `domain`'s has to pass in `repo` for Wake to merge it; null where it may not. */
+export function updateChecks(config: Config, domain: string, repo: string): string[] | null {
+  const checks = config.updates[domainKey(domain)]?.[repo.toLowerCase()];
+  return checks?.length && repoApproved(config, domain, repo) ? checks : null;
+}
+
+/** Whether Wake may merge anything of `domain`'s, so that it asks for the list at all. */
+export function mergesAny(config: Config, domain: string): boolean {
+  const updates = config.updates[domainKey(domain)] ?? {};
+  return (config.merges[domainKey(domain)]?.length ?? 0) > 0 || Object.keys(updates).length > 0;
+}
+
+type Updates = Config["updates"];
+
+/** `updates` as the file has it. A repository without a check to go by is left out: Wake merges nothing unchecked. */
+export function readUpdates(v: unknown): Updates {
+  if (!isRecord(v)) return {};
+  const out: Updates = {};
+  for (const [domain, repos] of Object.entries(v)) {
+    const kept: Record<string, string[]> = {};
+    for (const [repo, checks] of Object.entries(isRecord(repos) ? repos : {})) {
+      const names = Array.isArray(checks) ? checks.filter((one) => isCheckName(one)) : [];
+      if (isRepo(repo) && names.length > 0) kept[repo.toLowerCase()] = [...new Set(names)];
+    }
+    if (Object.keys(kept).length > 0) out[domainKey(domain)] = kept;
+  }
+  return out;
+}
+
+/** A check's name as a pull request shows it. */
+export function isCheckName(v: unknown): v is string {
+  return typeof v === "string" && v.trim() === v && v.length > 0 && v.length <= 200;
 }
 
 /** The domain as the config and the Keychain name it. */
@@ -65,5 +99,16 @@ export function consented(config: Config): Config {
     proofs: only(config.proofs, stays),
     staging: only(config.staging, stays),
     merges: only(config.merges, (domain, repo) => incidentsAllowed(kept, domain, repo)),
+    // On the approval alone: an update has nothing to do with incidents.
+    updates: Object.fromEntries(
+      Object.entries(config.updates)
+        .map(([domain, repos]): [string, Record<string, string[]>] => [
+          domain,
+          Object.fromEntries(
+            Object.entries(repos).filter(([repo]) => repoApproved(config, domain, repo)),
+          ),
+        ])
+        .filter(([, repos]) => Object.keys(repos).length > 0),
+    ),
   };
 }

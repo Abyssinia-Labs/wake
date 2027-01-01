@@ -69,7 +69,14 @@ test("status: the listener, each pairing's connection, the runs and the settings
       ],
     },
   });
-  expect(out.listener).toEqual({ running: true, pid: 7, startedAt: 100 });
+  expect(out.listener).toEqual({
+    running: true,
+    pid: 7,
+    startedAt: 100,
+    version: null,
+    next: null,
+    renews: null,
+  });
   expect(out.paused).toBe(true);
   expect(out.apps.map((one) => [one.key, one.connection, one.tool])).toEqual([
     ["gatherd.dev", "listening", "claude"],

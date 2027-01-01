@@ -3,35 +3,32 @@
 // half minute, so a `wakectl pair` or `forget` takes effect without a
 // restart.
 import { existsSync } from "node:fs";
-import { activityIn } from "./activity";
-import { recordAsked } from "./asked";
+import pkg from "../package.json";
 import { type Config, keepPrivate, loadConfig, paths } from "./config";
 import { isIncidentKind } from "./contract";
 import { dailyLedger } from "./daily-ledger";
 import { exec } from "./exec";
-import { agentName, agentOpen } from "./herdr";
-import { type RunRecord, readHistory, recordRun } from "./history";
 import { sweepLeft } from "./incident-run";
 import { incidentRefusal, incidentSlots } from "./incidents";
+import { installKindOf } from "./install-kind";
 import { becomeListener } from "./listener-lock";
+import { listenerRecords } from "./listener-records";
+import { keepTidy } from "./listener-tidy";
 import { messageOf, note } from "./log";
 import { listenerMerges } from "./merge/listener";
 import { connectPlace, type LivePlace } from "./place";
-import { sweepFolders } from "./prove/places";
+import { programOnDisk, Renewal, startsAgain } from "./renewal";
 import { realDeps, runSummons } from "./run";
 import { endAll, endLeftovers } from "./run-groups";
 import { type Place, Scheduler } from "./scheduler";
 import { keychain } from "./secrets";
 import { type ListenerState, type RunState, writeState } from "./state";
-import { takeStops } from "./stop";
-import { tidyWorktrees } from "./tidy";
+import { stopAsked } from "./stop";
 import { programOf, TOOL_NAMES, toolInstalled, toolOf } from "./tools";
+import { ownTurns } from "./turns";
 import { waitingTeller, withWaiting } from "./waiting";
 
 const RECONCILE_MS = 30_000;
-// Run worktrees that are finished with go (tidy.ts): a while after start, then four times a day.
-const TIDY_FIRST_MS = 2 * 60_000;
-const TIDY_MS = 6 * 60 * 60_000;
 /** How long a run has to end by itself when the listener stops: launchd gives the whole stop 20 seconds. */
 const LAST_GRACE_MS = 5_000;
 const WAKE_STOPPED = "Wake stopped before the run finished.";
@@ -39,6 +36,12 @@ const WAKE_STOPPED = "Wake stopped before the run finished.";
 export async function listen(): Promise<void> {
   const p = paths();
   becomeListener(p);
+  const renews = startsAgain();
+  const renewal = new Renewal({
+    program: programOnDisk(exec, installKindOf(process.argv[1]), process.execPath, process.argv[1]),
+    current: pkg.version,
+    renews,
+  });
   await keepPrivate(p);
   const left = await endLeftovers(p.groups).catch((e) => {
     note(`Could not end the runs an earlier listener left: ${messageOf(e)}`);
@@ -64,19 +67,10 @@ export async function listen(): Promise<void> {
   let config: Config = await loadConfig();
   let stopping = false;
 
-  const takeStopRequests = async (): Promise<void> => {
-    for (const id of await takeStops(p.stops)) {
-      const stopper = stoppers.get(id);
-      if (!stopper) continue;
-      note(`Stopping ${runs.get(id)?.name ?? id}: its owner asked (wakectl stop).`);
-      stopper.abort();
-    }
-  };
-  const stopRequested = (): void => {
-    takeStopRequests().catch((e) => note(`Could not take stop requests: ${messageOf(e)}`));
-  };
+  const stopRequested = (): void =>
+    void stopAsked(p.stops, stoppers, (id) => runs.get(id)?.name ?? id);
 
-  const save = async (): Promise<void> => {
+  const saveNow = async (): Promise<void> => {
     const apps: ListenerState["apps"] = {};
     for (const [domain, app] of Object.entries(config.apps)) {
       apps[domain] = {
@@ -90,28 +84,17 @@ export async function listen(): Promise<void> {
       pid: process.pid,
       startedAt,
       updatedAt: Date.now(),
+      ...renewal.state,
       apps,
       runs: [...runs.values()],
     };
     await writeState(p.state, state).catch((e) => note(`Could not write state: ${messageOf(e)}`));
   };
+  // One after the other, so the last one is what stays, and what `stop` waits for.
+  const inTurn = ownTurns();
+  const save = (): Promise<void> => inTurn(p.state, saveNow);
 
-  /** Kept by name for `wakectl open`, after the run is gone from the state. */
-  const keep = (run: RunRecord): Promise<void> =>
-    recordRun(p.history, run).catch((e) => note(`Could not record the run: ${messageOf(e)}`));
-
-  // Each run's steps, for a program that shows them; a run's file goes when the history lets the run go.
-  const activity = activityIn(p.activity);
-  const step = (app: string, summons: string, line: string): void => {
-    void activity
-      .append(app, summons, line)
-      .catch((e) => note(`Could not keep a step of ${summons}: ${messageOf(e)}`));
-  };
-  const forgetOld = async (): Promise<void> => {
-    await activity
-      .prune(await readHistory(p.history))
-      .catch((e) => note(`Could not prune run steps: ${messageOf(e)}`));
-  };
+  const records = listenerRecords(p, () => leaveForNew());
 
   const scheduler = new Scheduler({
     // The config is read again every half minute (reconcile).
@@ -129,6 +112,7 @@ export async function listen(): Promise<void> {
     ledger: dailyLedger(p.daily),
     isPaused: () => stopping || existsSync(p.paused),
     note,
+    onIdle: () => leaveForNew(),
     work: async (place, summons, run) => {
       const app = config.apps[place.domain];
       if (!app) return { id: summons.id, outcome: "failed", reason: "Wake was unpaired mid-run." };
@@ -145,7 +129,7 @@ export async function listen(): Promise<void> {
           readConfig: loadConfig,
           onEvent: (line) => {
             note(`${summons.target.ref}: ${line}`);
-            step(app.app, summons.id, line);
+            records.step(app.app, summons.id, line);
           },
           onStart: ({ sessionId, cwd, tool, name, herdr }) => {
             const known = runs.get(summons.id);
@@ -169,7 +153,7 @@ export async function listen(): Promise<void> {
             };
             // A session id learnt later keeps a question the run waits on.
             runs.set(summons.id, withWaiting(now, known?.waiting ?? null));
-            void keep({ ...now, summons: summons.id });
+            records.keep({ ...now, summons: summons.id });
             void save();
           },
           report: (run) => place.started(summons.id, run),
@@ -185,14 +169,14 @@ export async function listen(): Promise<void> {
         });
         const ran = runs.get(summons.id);
         if (ran?.name) {
-          void keep({
+          records.end({
             ...ran,
             name: ran.name,
             tool: ran.tool ?? "claude",
             summons: summons.id,
             finishedAt: Date.now(),
             outcome: outcome.outcome,
-          }).then(forgetOld);
+          });
         }
         // Ended by the stop below, not by its owner.
         const cut = stopping && outcome.outcome === "failed";
@@ -206,7 +190,16 @@ export async function listen(): Promise<void> {
     },
   });
 
-  const merges = listenerMerges(p, () => stopping);
+  const merges = listenerMerges(
+    p,
+    () => stopping,
+    () => leaveForNew(),
+  );
+  const tidy = keepTidy(p, {
+    inUse: () => [...runs.values()].map((run) => run.cwd),
+    isStopping: () => stopping,
+    onIdle: () => leaveForNew(),
+  });
 
   const disconnect = async (domain: string): Promise<void> => {
     scheduler.drop(domain);
@@ -255,6 +248,7 @@ export async function listen(): Promise<void> {
         unpaired.set(domain, app.pairedAt);
         continue;
       }
+      if (stopping) return;
       pairings.set(domain, app.pairedAt);
       live.set(
         domain,
@@ -263,11 +257,11 @@ export async function listen(): Promise<void> {
           key,
           {
             onList: (place, summonses) => {
+              // From a connection that is just being closed.
+              if (stopping) return;
               // What the app asks for, so setup offers those repositories first.
               const repos = summonses.flatMap((s) => (s.repo ? [s.repo] : []));
-              void recordAsked(p.asked, app.domain, repos).catch((e) =>
-                note(`Could not record the repositories asked for: ${messageOf(e)}`),
-              );
+              records.asked(app.domain, repos);
               scheduler.offer(place, summonses);
             },
             onUnpaired: (d) => {
@@ -288,16 +282,41 @@ export async function listen(): Promise<void> {
     await save();
   };
 
+  /**
+   * Ends this listener when a newer one waits and nothing at all is under
+   * way: on each tick, and whenever something ends. It looks, asks whether
+   * that copy is still there and stops in one go, with nothing awaited
+   * between, so no claim can begin after the look (`isPaused` holds from
+   * then on). Work that is already listed stays the app's until the new one
+   * claims it.
+   */
+  const leaveForNew = (): void => {
+    if (stopping || !renews || renewal.next === null) return;
+    if (!(scheduler.isIdle && merges.isIdle && records.isIdle && tidy.isIdle)) return;
+    const next = renewal.confirm();
+    if (next !== null) void stop(`to start again as Wake ${next}`);
+  };
+
+  const lookForNew = async (): Promise<void> => {
+    const before = renewal.next;
+    await renewal.look();
+    leaveForNew();
+    if (renewal.next !== before) await save();
+  };
+
   const tick = (): void => {
+    leaveForNew();
+    if (stopping) return;
+    lookForNew().catch((e) => note(`Could not look for a newer Wake: ${messageOf(e)}`));
     reconcile().catch((e) => note(`Could not reload: ${messageOf(e)}`));
     // A request made while no signal reached the listener is taken here.
     stopRequested();
   };
 
-  const stop = async (signal: string): Promise<void> => {
+  const stop = async (why: string): Promise<void> => {
     if (stopping) return;
     stopping = true;
-    note(`Stopping on ${signal}.`);
+    note(`Stopping ${why}.`);
     // A run cut off here would otherwise show as under way on its ticket for good.
     const told = [...active].map(([id, place]) =>
       place
@@ -311,11 +330,15 @@ export async function listen(): Promise<void> {
       endAll(LAST_GRACE_MS),
       Promise.race([Promise.all(told), Bun.sleep(LAST_GRACE_MS)]),
     ]);
-    await Promise.all([...live.keys()].map(disconnect));
+    // Nobody ends a listener that stops by itself, so a connection that won't close can't hold it.
+    await Promise.race([
+      Promise.allSettled([...[...live.keys()].map(disconnect), save()]),
+      Bun.sleep(LAST_GRACE_MS),
+    ]);
     process.exit(0);
   };
-  process.on("SIGTERM", () => void stop("SIGTERM"));
-  process.on("SIGINT", () => void stop("SIGINT"));
+  process.on("SIGTERM", () => void stop("on SIGTERM"));
+  process.on("SIGINT", () => void stop("on SIGINT"));
   // `wakectl stop` leaves its request, then wakes the listener with this.
   process.on("SIGUSR2", stopRequested);
 
@@ -323,27 +346,4 @@ export async function listen(): Promise<void> {
   await reconcile();
   if (Object.keys(config.apps).length === 0) note("Nothing paired yet: run wakectl pair.");
   setInterval(tick, RECONCILE_MS);
-
-  const tidy = async (): Promise<void> => {
-    await sweepFolders(exec, p.desks);
-    const done = await tidyWorktrees(
-      {
-        paths: p,
-        history: await readHistory(p.history),
-        inUse: new Set([...runs.values()].map((run) => run.cwd)),
-      },
-      {
-        exec,
-        now: Date.now(),
-        herdrOpen: (run) => agentOpen(exec, agentName(run.ref, run.sessionId)),
-        clones: p.clones,
-        fences: p.fences,
-      },
-    );
-    for (const { path, why } of done.removed) note(`Removed the worktree ${path}: ${why}.`);
-  };
-  const tidyNow = (): void =>
-    void tidy().catch((e) => note(`Could not tidy worktrees: ${messageOf(e)}`));
-  setTimeout(tidyNow, TIDY_FIRST_MS);
-  setInterval(tidyNow, TIDY_MS);
 }

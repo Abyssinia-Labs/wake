@@ -23,12 +23,14 @@ import { checkLines, folderCandidates, setupFlow } from "./setup";
 
 async function probe(): Promise<Probe> {
   const p = paths();
-  const state = await readState(p.state);
+  const last = await readState(p.state);
+  const state = last && isAlive(last.pid) ? last : null;
   const daemon = daemonFor();
   return realProbe({
     plist: daemon?.path ?? "",
     appAgent: (await daemon?.appAgent(exec)) ?? null,
-    listener: state && isAlive(state.pid) ? state.pid : null,
+    listener: state?.pid ?? null,
+    ...(state ? { versions: state } : {}),
     paused: existsSync(p.paused),
   });
 }

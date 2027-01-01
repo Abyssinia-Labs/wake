@@ -62,10 +62,6 @@ export async function stop(run: Exec): Promise<boolean> {
   return stopped;
 }
 
-export async function restart(run: Exec): Promise<boolean> {
-  return (await systemctl(run, ["restart", UNIT])).code === 0;
-}
-
 /** Whether the user's services keep running after they log out. */
 export async function lingers(run: Exec, user = process.env.USER ?? ""): Promise<boolean> {
   const shown = await run(["loginctl", "show-user", user, "--property=Linger"]);

@@ -98,3 +98,14 @@ test("says which repositories each app may run in, or that runs are refused", ()
   expect(some).toContain("abyssinia-labs/gatherd");
   expect(some).not.toContain("none approved");
 });
+
+test("a newer Wake that waits to take over is said, with the one that listens", () => {
+  process.env.NO_COLOR = "1";
+  const state = { pid: 7, startedAt: 0, updatedAt: 0, apps: {}, runs: [], version: "0.9.0" };
+  const said = (over: object): string =>
+    statusLines({ config, paused: false, now: 0, state: { ...state, ...over } }).join("\n");
+  expect(said({})).toContain("· 0.9.0");
+  expect(said({})).not.toContain("installed");
+  expect(said({ next: "0.9.1", renews: true })).toContain("Wake 0.9.1 is installed · takes over");
+  expect(said({ next: "0.9.1", renews: false })).toContain("start the listener again");
+});

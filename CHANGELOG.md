@@ -8,6 +8,16 @@ own: [the Convex component](packages/convex/CHANGELOG.md) and
 
 ## Unreleased
 
+### Changed
+
+- **After an update, the listener starts again as the new version by itself.** It sees within a
+  minute that Wake was replaced, by `wakectl update`, by the app that carries it or by hand, and
+  waits until no run, merge or answer is under way, so nothing is cut off. Before, it stayed the old
+  version until something restarted it, and a restart could end a run that was just beginning.
+  `wakectl status` and `wakectl doctor` say which version listens and which one waits. The listener
+  you have now can't do this yet: after this update, start it again once with `wakectl install`, or
+  with the command `wakectl doctor` shows when an app runs it.
+
 ## 0.9.0 — 2026-12-30
 
 ### Added

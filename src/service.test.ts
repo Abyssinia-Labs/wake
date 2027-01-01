@@ -35,7 +35,6 @@ function daemon(app: AppAgent | null): Daemon & { did: string[] } {
       did.push("stop");
       return true;
     },
-    restart: async () => true,
     appAgent: async () => app,
   };
 }

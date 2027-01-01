@@ -1,5 +1,5 @@
-// `wakectl update`: the newest @abyssinia-labs/wake from npm, the listener
-// restarted onto it, and what changed since the version it replaced. A
+// `wakectl update`: the newest @abyssinia-labs/wake from npm, what the
+// listener does about it, and what changed since the version it replaced. A
 // copy run from a checkout of the repository is the person's to update
 // with git, and a single binary is whatever installed it's to update, so
 // each is told so and left alone.
@@ -8,24 +8,13 @@ import pkg from "../../package.json";
 import { paths } from "../config";
 import { appRunsIt, daemonFor } from "../daemon";
 import { type Exec, exec } from "../exec";
+import { installKindOf, PACKAGE } from "../install-kind";
 import { say } from "../log";
-import { isAlive, readState } from "../state";
+import { isAlive, type ListenerState, readState } from "../state";
 import { bold, cyan, dim, mark, spin, tildify } from "../ui";
 import { installedNotes, whatsNew } from "../whats-new";
 
-const PACKAGE = "@abyssinia-labs/wake";
-const GLOBAL_MARK = `/install/global/node_modules/${PACKAGE}/`;
 const VERSION = /^\d+\.\d+\.\d+$/;
-
-/**
- * A global Bun install, a checkout of the repository, or a single binary
- * (`bun build --compile`), whose script lives in Bun's embedded files:
- * `/$bunfs/` on macOS and Linux.
- */
-export function installKindOf(script: string | undefined): "global" | "source" | "binary" {
-  if (script?.startsWith("/$bunfs/")) return "binary";
-  return script?.includes(GLOBAL_MARK) ? "global" : "source";
-}
 
 /** Whether `latest` is newer than `current`, part by part. */
 export function isNewer(latest: string, current: string): boolean {
@@ -50,23 +39,35 @@ export async function latestVersion(fetcher: typeof fetch = fetch): Promise<stri
   return latest;
 }
 
-/** Restarts the listener when it runs this install and nothing is running; says what it did. */
-async function restartListener(run: Exec, script: string): Promise<void> {
+/**
+ * What becomes of the listener that runs this install, in words. It isn't
+ * restarted from here: a claim, a merge or an answer to an app under way is
+ * in no file, so only the listener knows when nothing would be cut off.
+ */
+export function listenerAfter(state: ListenerState | null): string {
+  if (!state) return `The listener isn't running: ${cyan("wakectl install")} starts it.`;
+  if (state.renews) {
+    const going = state.runs.length;
+    if (going === 0)
+      return "The listener starts again as the new version in a minute or two, once nothing is under way.";
+    return `The listener starts again as the new version by itself, once ${going === 1 ? "the run" : `the ${going} runs`} going now ${going === 1 ? "is" : "are"} done.`;
+  }
+  return `The listener goes on as the older version until you start it again: ${cyan("wakectl install")}, while no run is going.`;
+}
+
+async function tellOfListener(run: Exec, script: string): Promise<void> {
   const daemon = daemonFor();
   const app = await daemon?.appAgent(run);
   if (app) {
     say(dim(`  ${appRunsIt(app)}, with the wakectl it carries: the app updates that one.`));
     return;
   }
-  let plist = "";
-  try {
-    if (!daemon) throw new Error("no service on this platform");
-    plist = await readFile(daemon.path, "utf8");
-  } catch {
+  const service = daemon ? await readFile(daemon.path, "utf8").catch(() => null) : null;
+  if (service === null) {
     say(dim(`  The listener isn't installed: ${cyan("wakectl install")} starts it.`));
     return;
   }
-  if (!plist.includes(script)) {
+  if (!service.includes(script)) {
     say(
       dim(
         `  Your listener runs another copy of Wake; ${cyan("wakectl install")} moves it onto this one.`,
@@ -74,21 +75,8 @@ async function restartListener(run: Exec, script: string): Promise<void> {
     );
     return;
   }
-  const state = await readState(paths().state);
-  const busy = state && isAlive(state.pid) ? state.runs.length : 0;
-  if (busy > 0) {
-    say(
-      dim(
-        `  ${busy} run${busy === 1 ? " is" : "s are"} going: restart later with ${cyan("wakectl install")}.`,
-      ),
-    );
-    return;
-  }
-  await spin("Restarting the listener", async () => {
-    if (daemon && !(await daemon.restart(run)))
-      throw new Error(`Couldn't restart its ${daemon.name}.`);
-  });
-  say(`${mark.ok()} The listener runs the new version`);
+  const last = await readState(paths().state);
+  say(dim(`  ${listenerAfter(last && isAlive(last.pid) ? last : null)}`));
 }
 
 export async function update(run: Exec = exec): Promise<void> {
@@ -127,7 +115,7 @@ export async function update(run: Exec = exec): Promise<void> {
     );
   }
   say(`${mark.ok()} Updated Wake ${current} → ${bold(latest)}`);
-  if (script) await restartListener(run, script);
+  if (script) await tellOfListener(run, script);
   // Read from the files just installed, which are the new version's.
   const notes = whatsNew(script ? await installedNotes(script) : null, current, latest);
   if (notes.length > 0) say(`\n${notes.join("\n")}`);

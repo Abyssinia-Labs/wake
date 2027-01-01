@@ -6,6 +6,7 @@
 // made while it restarts is still there when it is back.
 import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { messageOf, note } from "./log";
 import type { RunState } from "./state";
 
 /** What the app shows for a run its owner stopped. */
@@ -26,6 +27,24 @@ export async function takeStops(dir: string): Promise<string[]> {
   const ids = names.filter((name) => ID.test(name));
   await Promise.all(names.map((name) => rm(join(dir, name), { force: true })));
   return ids;
+}
+
+/** Aborts the runs asked to stop; one that isn't going any more is let be. */
+export async function stopAsked(
+  dir: string,
+  stoppers: ReadonlyMap<string, AbortController>,
+  nameOf: (summons: string) => string,
+): Promise<void> {
+  try {
+    for (const id of await takeStops(dir)) {
+      const stopper = stoppers.get(id);
+      if (!stopper) continue;
+      note(`Stopping ${nameOf(id)}: its owner asked (wakectl stop).`);
+      stopper.abort();
+    }
+  } catch (e) {
+    note(`Could not take stop requests: ${messageOf(e)}`);
+  }
 }
 
 /** A run going now, by its name, its ticket or its session id. */

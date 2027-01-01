@@ -37,6 +37,8 @@ export type MergesDeps = {
   /** For `wakectl merges` alone: nothing here reads it back. */
   show: (one: Shown) => Promise<void>;
   note: (line: string) => void;
+  /** Told when no fix is being looked at or merged any more. */
+  onIdle?: () => void;
   now?: () => number;
   /** How long the app has for a call. */
   callMs?: number;
@@ -92,6 +94,11 @@ export class Merges {
     });
   }
 
+  /** No fix is being looked at or merged. */
+  get isIdle(): boolean {
+    return this.busy.size === 0;
+  }
+
   private now(): number {
     return this.o.now?.() ?? Date.now();
   }
@@ -129,7 +136,10 @@ export class Merges {
             return false;
           })
           .then((waits) => this.pause(key, waits))
-          .finally(() => this.busy.delete(key));
+          .finally(() => {
+            this.busy.delete(key);
+            if (this.isIdle) this.o.onIdle?.();
+          });
       }
     }
   }
